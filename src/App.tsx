@@ -6,6 +6,7 @@ import ApiExplorer from "./ApiExplorer";
 import PrivateWorkspace from "./PrivateWorkspace";
 import { appConfig } from "./config";
 import { GetStartedPage, ConnectionsPage, HttpSetupPage } from "./features/site/OnboardingPages";
+const Financials = lazy(() => import('./features/financials/Financials'));
 const AccountPage = lazy(() => import('./features/account/AccountPage'));
 function PrivateAccess() {
   const [mode,setMode] = useState<'loading'|'operator'|'account'>('loading');
@@ -46,6 +47,7 @@ function App() {
         <Route path="/security" element={<SecurityPage />} />
         <Route path="/community" element={<CommunityPage />} />
         <Route path="/demo" element={<Console />} />
+        <Route path="/financials" element={<Suspense fallback={<p role="status">Loading Veycord Financials…</p>}><Financials/></Suspense>} />
         <Route path="/account" element={appConfig.publicDemo ? <SelfHosting/> : <Suspense fallback={<p role="status">Loading account access…</p>}><AccountPage/></Suspense>} />
         <Route path="/operator" element={appConfig.publicDemo ? <SelfHosting/> : <PageFrame compact title="Operator workspace" eyebrow="Private workspace" lead="Service-key access for the configured local operator."><PrivateWorkspace/></PageFrame>} />
         <Route path="/workspace" element={appConfig.publicDemo ? <SelfHosting /> : <PrivateAccess />} />

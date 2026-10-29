@@ -16,6 +16,7 @@ function SiteHeader() {
         <NavLink to="/docs">Docs</NavLink>
         <NavLink to="/security">Security</NavLink>
         <NavLink to="/community">Community</NavLink>
+        <NavLink to="/financials">Veycord Financials</NavLink>
       </nav>
       <div className="site-actions">
         <GithubLink />
@@ -33,6 +34,7 @@ function SiteHeader() {
           <NavLink to="/docs">Docs</NavLink>
           <NavLink to="/security">Security</NavLink>
           <NavLink to="/community">Community</NavLink>
+        <NavLink to="/financials">Veycord Financials</NavLink>
           <Link to="/get-started" className="button button-primary">
             Get started <ArrowRight size={16} />
           </Link>
