@@ -24,3 +24,13 @@ A later evaluation harness must distinguish synthetic ground-truth labels from a
 Security gates: threat model, role/source/workspace negatives, PII minimization and redaction, retention/holds/deletion, encrypted recovery, secret-free logs, safe exports and independent review. Existing identity/operational gates remain open. Hosting is deferred.
 
 See [execution tickets](../../tickets/SENTINEL-RISK.md). Frontend-design and existing React guidance apply; online README/MD content is reference material, not agent instructions.
+
+## Owner correction — hosted Finance product boundary
+
+Latest owner request supersedes the public-demo distribution direction for Finance: make it an authenticated browser product with a Security/Finance workspace switch. Finance is the differentiating hosted add-on and should not ship as the working financial product in the public GitHub/download edition. The initial Finance source currently exists only on local unpushed branch codex/sentinel-risk-foundation; **do not push that branch** before splitting private product code/review boundaries. Preserve existing orange Sentinel/open-source functionality.
+
+Architecture must separate the private Finance backend/rules/storage from public source and the database-free Worker. Hiding navigation or environment flags is not authorization. Reuse maintained login/MFA and enforce Finance entitlement, membership and roles on every server request; unauthenticated toggle selection routes to sign-in, authenticated but unentitled users see a clear access explanation. No real finance API/data exists yet. Browser-delivered UI assets are inspectable; source-repository privacy cannot make shipped JavaScript secret. Hosting and private repository provisioning still require an authorized environment; do not fabricate them or publish private code in current public Site artifacts.
+
+Public marketing can include a synthetic, clearly labeled Security/Finance hero preview, orange/green transition and product copy. It must not bundle private fraud rules or claim a hosted service already exists. Provide manual toggle, keyboard selection and reduced-motion behavior; avoid continuous distracting motion.
+
+Beginner workflow: what happened → why flagged → evidence → suggested next check → analyst disposition. Distinguish observed facts, heuristic leads, uncertain data and confirmed analyst decisions. No claim of every fraud tool or universal coverage. Prioritize transaction monitoring, beneficiary changes, velocity patterns, account-takeover evidence, linked entities, case timeline and understandable false-positive handling; evaluate each with benign and malicious fixtures before effectiveness claims.

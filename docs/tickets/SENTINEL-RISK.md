@@ -14,3 +14,17 @@ Owner: Codex for implementation; owner review required for real-data policy, pro
 | R4 / RISK-008 | Pilot security and operations | Privacy/retention/redaction/export, backup/recovery, overload and independent assessment; production institution/policy review; no certification or goAML submission implied |
 
 Current candidate uses existing libraries only. No real transaction ingestion, external dataset, trained model, bank integration or public Site deployment exists. Continue unresolved PR16 security/release gates alongside this module; do not merge it simply because a demo renders.
+
+## Hosted-only correction / new prerequisite tickets
+
+- RISK-009 [P0]: split private Finance product from public repository/build; inspect tracked source/history and bundler artifacts before any push. Finance branch is currently local-only. No destructive history rewrite without a concrete need/review.
+- RISK-010 [P0]: server-enforced Finance access using existing login/MFA, entitlement/membership/role checks; deny anonymous/unentitled/cross-workspace access; no frontend-only guard or fake login.
+- RISK-011 [P1]: dashboard Security/Finance switch, green Finance branding and clear sign-in/access/loading/error states. Explainable alerts and guided investigation are the core workflow.
+- RISK-012 [P1]: homepage manual Security/Finance preview toggle and orange/green transition, motion preference support, responsive screenshots; synthetic marketing preview only. Update product pages with truthful availability and clear positioning.
+- RISK-013 [P1]: accessible novice investigation flow with evidence, reason codes, suggested checks and explicit dispositions; persistence and audit only after private storage exists.
+
+These supersede RISK-002's public working-demo direction. Do not push or publish the current locally committed Finance implementation as part of the open-source edition. Public promotional copy/previews and private authenticated functionality need separate build/review paths.
+
+### 2026-10-30 progress
+
+RISK-012 partial: local homepage now switches its clearly synthetic preview between orange Sentinel and green Finance, with novice review steps and truthful in-development availability. Build and real browser switching/branding checks passed; viewport fit passed320/768/1024/1440 after correcting tablet nav overflow. Public preview uses only marketing sample text and existing synthetic security events; no private financial rules/API are imported. No Site deployment or GitHub push. RISK-009/010/011 remain open: current local Finance prototype is not authenticated/private; do not publish this branch before source/build separation and real server access controls. Full keyboard/axe, default-motion and all-route regression remain before release.
