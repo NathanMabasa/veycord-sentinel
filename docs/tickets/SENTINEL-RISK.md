@@ -28,3 +28,13 @@ These supersede RISK-002's public working-demo direction. Do not push or publish
 ### 2026-10-30 progress
 
 RISK-012 partial: local homepage now switches its clearly synthetic preview between orange Sentinel and green Finance, with novice review steps and truthful in-development availability. Build and real browser switching/branding checks passed; viewport fit passed320/768/1024/1440 after correcting tablet nav overflow. Public preview uses only marketing sample text and existing synthetic security events; no private financial rules/API are imported. No Site deployment or GitHub push. RISK-009/010/011 remain open: current local Finance prototype is not authenticated/private; do not publish this branch before source/build separation and real server access controls. Full keyboard/axe, default-motion and all-route regression remain before release.
+
+### 4 November 2026 private lab
+
+- RISK-009 verified the reviewed public source at PR17 head `3a6ed43` builds the synthetic Worker and excludes Finance modules. The local private branch now rejects `build:public` before touching the existing build output. Private repository provisioning remains open.
+- RISK-010 implemented the private synthetic read endpoint. Better Auth MFA, active membership, analyst or administrator role and an explicit account-ID entitlement are required. The API uses the existing persistent workspace read budget and returns `Cache-Control: no-store`. The new regression covers anonymous and operator-key rejection, ineligible roles, absent entitlement, origin and query rejection, and membership revocation.
+- RISK-011 verified the Security and Finance switch against a real disposable identity and PostgreSQL fixture. Finance shows loading, sign-in, entitlement, limit and service-error states.
+- RISK-012 remains on the separate public review branch with the existing synthetic manual preview and truthful Finance product copy.
+- RISK-013 verified keyboard investigation, evidence and suggested checks, browser-only notes and disposition, and reset on reload. Durable storage and further detection evaluation remain open.
+
+Regular build passed. All 52 unit checks, 27 identity results with both browser audits enabled, and five public Worker checks passed. The Finance browser test covered 320, 768 and 1440px. The mobile focus target clears the sticky header. Axe reported zero violations in anonymous, desktop workspace and mobile investigation states after a footer contrast adjustment. Evidence lives in ignored `.data/finance-browser/` and `.data/finance-private-full-identity.log`. The private client bundle scan found neither the Finance fixture payee nor the server rule reason. Production hosting and broader accessibility review remain open.

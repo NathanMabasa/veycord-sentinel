@@ -99,7 +99,7 @@ export async function createIdentityService(config: IdentityConfig) {
       return new Response(JSON.stringify(data),{status:result.status,headers:responseHeaders})
     } catch {return identityError(503,'AUTH_UNAVAILABLE','Authentication is temporarily unavailable. Contact your operator.')}
   }
-  async function authorize(request: Request) {
+  async function authorizeMember(request: Request) {
     const url = new URL(request.url)
     // Hono decodes percent-encoded static paths. Reject aliases before evaluating
     // permissions so the authorization policy and router cannot see different routes.
@@ -111,14 +111,21 @@ export async function createIdentityService(config: IdentityConfig) {
     const current = await session(request)
     if (!current) return { response: identityError(401, 'AUTH_REQUIRED', 'Sign in to the private application') }
     if (!current.mfa || !current.role) return { response: identityError(403, 'ACCESS_DENIED', 'Verified MFA and workspace membership are required') }
+    return { userId: current.userId, role: current.role, consumeBudget: (kind: WorkspaceBudgetKind) => consumeWorkspaceBudget(pool, config.workspaceId, current.userId, kind) }
+  }
+  async function authorize(request: Request) {
+    const member = await authorizeMember(request)
+    if (member.response) return member
+    const url = new URL(request.url)
+    const read = request.method === 'GET' || request.method === 'HEAD'
     const path = url.pathname.slice('/api/workspace/v1'.length)
     const caseWrite = (request.method === 'POST' && path === '/cases') || (request.method === 'PATCH' && CASE_ITEM.test(path))
-    const permitted = current.role === 'admin' || (read && WORKSPACE_READ.has(path)) || (current.role === 'analyst' && caseWrite)
+    const permitted = member.role === 'admin' || (read && WORKSPACE_READ.has(path)) || (member.role === 'analyst' && caseWrite)
     if (!permitted) {
-      await audit('workspace.denied', current.userId, false)
+      await audit('workspace.denied', member.userId, false)
       return { response: identityError(403, 'ACCESS_DENIED', 'Your workspace role does not allow this action') }
     }
-    return { userId: current.userId, role: current.role, consumeBudget: (kind:WorkspaceBudgetKind)=>consumeWorkspaceBudget(pool,config.workspaceId,current.userId,kind) }
+    return member
   }
-  return {handle,authorize,close:()=>pool.end()}
+  return {handle,authorize,authorizeMember,close:()=>pool.end()}
 }

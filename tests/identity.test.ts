@@ -32,8 +32,9 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
   t.beforeEach(async()=>{await resetBudgets();await admin.query('TRUNCATE sentinel_identity.workspace_budget')})
   class Client {
     cookies=new Map<string,string>()
+    constructor(private readonly target = gateway) {}
     async request(path:string,body?:unknown,headers:Record<string,string>={},method=body===undefined?'GET':'POST'){
-      const response=await gateway.fetch(new Request(origin+path,{method,headers:{cookie:[...this.cookies].map(([k,v])=>`${k}=${v}`).join('; '),...(body===undefined?{}:{origin,'content-type':'application/json'}),...headers},body:body===undefined?undefined:JSON.stringify(body)}))
+      const response=await this.target.fetch(new Request(origin+path,{method,headers:{cookie:[...this.cookies].map(([k,v])=>`${k}=${v}`).join('; '),...(body===undefined?{}:{origin,'content-type':'application/json'}),...headers},body:body===undefined?undefined:JSON.stringify(body)}))
       for(const cookie of response.headers.getSetCookie()){const pair=cookie.split(';')[0];const i=pair.indexOf('=');const name=pair.slice(0,i),value=pair.slice(i+1);if(value)this.cookies.set(name,value);else this.cookies.delete(name)}
       return response
     }
@@ -77,6 +78,62 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       assert.equal((await client.request('/api/workspace/v1/summary')).status,200)
       const metadata=await (await client.request('/api/session/v1')).json();assert.equal(metadata.data.role,role);assert.equal(metadata.data.mfa,true);assert.ok(!JSON.stringify(metadata).includes('token'))
       users[role]={email,password,id,secret,codes:setup.backupCodes,client}
+    })
+    await t.test('Finance requires a current MFA membership, eligible role and explicit entitlement', async () => {
+      const path = '/api/finance/v1/transactions'
+      assert.equal((await new Client().request(path)).status, 503)
+      assert.throws(() => createGateway({ SENTINEL_FINANCE_MEMBER_IDS: '*' }), /entitlement/)
+      assert.throws(() => createGateway({ SENTINEL_FINANCE_MEMBER_IDS: users.analyst.id }), /private identity/)
+      const finance = createGateway({ ...env, SENTINEL_FINANCE_MEMBER_IDS: `${users.analyst.id},${users.viewer.id}` })
+      try {
+        const anonymous = new Client(finance)
+        assert.equal((await anonymous.request(path)).status, 401)
+        assert.equal((await anonymous.request(path, undefined, { authorization: `Bearer ${env.SENTINEL_API_TOKEN}` })).status, 401)
+        for (const role of ['admin', 'viewer']) {
+          const denied = new Client(finance)
+          denied.cookies = new Map(users[role].client.cookies)
+          const response = await denied.request(path, undefined, { 'x-user-id': users.analyst.id })
+          assert.equal(response.status, 403)
+          assert.equal((await response.json()).error.code, 'FINANCE_ACCESS_REQUIRED')
+        }
+        const analyst = new Client(finance)
+        analyst.cookies = new Map(users.analyst.client.cookies)
+        const response = await analyst.request(path)
+        assert.equal(response.status, 200)
+        assert.equal(response.headers.get('cache-control'), 'no-store')
+        const data = (await response.json()).data
+        assert.equal(data.length, 4)
+        assert.equal(data.filter((transaction: { reasons: string[] }) => transaction.reasons.length).length, 2)
+        assert.equal((await analyst.request(`${path}?workspaceId=${randomUUID()}`)).status, 400)
+        assert.equal((await analyst.request(path, undefined, { origin: 'https://foreign.example' })).status, 403)
+        assert.equal((await analyst.request(path, {})).status, 405)
+        await admin.query('UPDATE sentinel_identity.memberships SET active=false WHERE user_id=$1 AND workspace_id=$2', [users.analyst.id, fixture.workspaceId])
+        try { assert.equal((await analyst.request(path)).status, 403) }
+        finally { await admin.query('UPDATE sentinel_identity.memberships SET active=true WHERE user_id=$1 AND workspace_id=$2', [users.analyst.id, fixture.workspaceId]) }
+        if (process.env.SENTINEL_FINANCE_BROWSER_AUDIT === 'true') {
+          const runtime: Record<string, string | undefined> = { ...env, SENTINEL_FINANCE_MEMBER_IDS: users.analyst.id, SENTINEL_PORT: new URL(origin).port }
+          for (const key of ['DATABASE_ADMIN_URL', 'DATABASE_ADMIN_ALLOW_LOCAL_INSECURE', 'SENTINEL_APP_PASSWORD', 'SENTINEL_AUTH_RUNTIME_PASSWORD']) delete runtime[key]
+          const input = join(fixture.temp, 'finance-browser.json')
+          await writeFile(input, JSON.stringify([...analyst.cookies]), { mode: 0o600 })
+          const child = spawn(process.execPath, ['build/server/node.js'], { env: runtime, stdio: 'ignore' })
+          try {
+            let ready = false
+            for (let i = 0; i < 50; i++) {
+              try { ready = (await fetch(origin + '/api/v1/health')).ok } catch { /* Startup pending. */ }
+              if (ready) break
+              await new Promise(resolve => setTimeout(resolve, 100))
+            }
+            assert.ok(ready, 'private Finance test server must start')
+            const result = await execFile(process.env.SENTINEL_TEST_PYTHON ?? 'python3', ['scripts/finance_browser_audit.py'], {
+              env: { PATH: process.env.PATH, VEYCORD_AUDIT_URL: origin, SENTINEL_FINANCE_BROWSER_FIXTURE: input }, timeout: 30000,
+            })
+            assert.match(result.stdout, /"passed": true/)
+          } finally {
+            child.kill('SIGTERM')
+            await new Promise<void>(resolve => { if (child.exitCode !== null) resolve(); else child.once('exit', () => resolve()) })
+          }
+        }
+      } finally { await finance.close() }
     })
     await t.test('role-negative mutations, operations, audit and cross-workspace references',async()=>{
       const findings=await (await users.admin.client.request('/api/workspace/v1/findings')).json();const findingId=findings.data[0].id

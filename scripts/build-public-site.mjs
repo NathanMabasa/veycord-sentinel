@@ -1,7 +1,14 @@
 import { build } from 'vite'
 import react from '@vitejs/plugin-react'
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+
+// This checkout holds private source. The separate public branch owns public builds.
+for (const candidate of ['server/private-finance.ts', 'src/features/financials']) {
+  try { await stat(candidate) }
+  catch (error) { if (error.code === 'ENOENT') continue; throw error }
+  throw new Error('Public build refused in a private Finance checkout. Use the reviewed public branch.')
+}
 
 // Explicit config avoids Vite's private gateway and .env loading in this build.
 const clientDirectory = path.resolve('build/public-client')

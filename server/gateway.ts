@@ -6,10 +6,13 @@ import { identityError, createIdentityService } from './identity/service.js'
 import { PostgresStore } from './storage/postgres-store.js'
 import { createCollectorApi } from './collector-api.js'
 import { COLLECTOR_PREFIX } from './collector-contract.js'
+import { financeEntitlements, financeResponse } from './private-finance.js'
 
 export type ServerEnvironment = Record<string,string | undefined>
 export function createGateway(env: ServerEnvironment = process.env) {
   const identity = identityConfig(env)
+  const financeMembers = financeEntitlements(env.SENTINEL_FINANCE_MEMBER_IDS)
+  if (financeMembers.size && !identity) throw new Error('Finance requires private identity')
   if (identity && env.SENTINEL_PRIVATE_ENABLED !== 'true') throw new Error('Identity requires the private workspace')
   let identityService: Promise<Awaited<ReturnType<typeof createIdentityService>>> | undefined
   const getIdentity = () => {
@@ -49,6 +52,9 @@ export function createGateway(env: ServerEnvironment = process.env) {
   return {
     async fetch(request: Request): Promise<Response> {
       const path = new URL(request.url).pathname
+      if (path === '/api/finance/v1' || path.startsWith('/api/finance/v1/')) {
+        return financeResponse(request, financeMembers, getIdentity)
+      }
       if (path === COLLECTOR_PREFIX || path.startsWith(`${COLLECTOR_PREFIX}/`)) {
         if (!collectorApp) return identityError(503,'COLLECTOR_DISABLED','Collector ingestion is not configured on this installation')
         return collectorApp.fetch(request)
