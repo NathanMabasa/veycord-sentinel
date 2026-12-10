@@ -1,13 +1,15 @@
 import { Pool } from 'pg'
 import { consumeWorkspaceBudget, type WorkspaceBudgetKind } from '../workspace-budget.js'
 import { IDENTITY_SCHEMA_VERSION } from './schema-version.js'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { identityPoolOptions, type IdentityConfig } from './config.js'
 import { makeIdentity } from './options.js'
+import { createVerificationMailer } from './email.js'
+import { verifySignupChallenge } from './turnstile.js'
 
-const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/events', '/findings', '/cases'])
+const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/events', '/findings', '/cases', '/members', '/sources'])
 const CASE_ITEM = /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const AUTH_POST = new Set(['/sign-in/email','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions'])
+const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions'])
 export type WorkspaceRole = 'admin' | 'analyst' | 'viewer'
 export function identityError(status: number, code: string, message: string) {
   return Response.json({ error: { code, message } }, { status, headers: { 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer' } })
@@ -38,7 +40,8 @@ export async function createIdentityService(config: IdentityConfig) {
     const versions = (await pool.query<{version:number}>('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(row=>row.version)
     if (versions.length!==IDENTITY_SCHEMA_VERSION || versions.some((version,index)=>version!==index+1)) throw new Error('Identity schema upgrade required')
   } catch { await pool.end(); throw new Error('Identity database schema or runtime privileges are invalid') }
-  const auth = makeIdentity(config, pool)
+  const mailer = createVerificationMailer(config)
+  const auth = makeIdentity(config, pool, { mailer })
   async function audit(action: string, userId: string | null, success: boolean) {
     await pool.query('INSERT INTO sentinel_identity.security_audit (action,user_id,success) VALUES ($1,$2,$3)', [action,userId,success])
   }
@@ -47,17 +50,26 @@ export async function createIdentityService(config: IdentityConfig) {
     if (!current) return null
     const active = await pool.query<{ mfaVerifiedAt: Date | null }>(`UPDATE sentinel_identity.session SET "lastActiveAt"=now() WHERE id=$1 AND "lastActiveAt">now()-interval '30 minutes' AND "createdAt">now()-interval '8 hours' AND "expiresAt">now() RETURNING "mfaVerifiedAt"`, [current.session.id])
     if (!active.rows[0]) { await pool.query('DELETE FROM sentinel_identity.session WHERE id=$1',[current.session.id]); return null }
-    const membership = (await pool.query<{ role: WorkspaceRole }>('SELECT role FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2 AND active=true',[current.user.id,config.workspaceId])).rows[0]
-    return { userId: current.user.id, name: current.user.name, email: current.user.email, sessionId:current.session.id, enrolled: current.user.twoFactorEnabled === true, mfa: current.user.twoFactorEnabled === true && active.rows[0].mfaVerifiedAt !== null, verifiedAt:active.rows[0].mfaVerifiedAt, role: membership?.role ?? null }
+    const requestedWorkspace = request.headers.get('x-veycord-workspace-id')
+    if (requestedWorkspace && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestedWorkspace)) return null
+    const workspaces=(await pool.query<{workspaceId:string;workspaceName:string;role:WorkspaceRole}>('SELECT m.workspace_id AS "workspaceId",COALESCE(d.name,\'Workspace \'||left(m.workspace_id::text,8)) AS "workspaceName",m.role FROM sentinel_identity.memberships m LEFT JOIN sentinel_identity.workspace_directory d ON d.workspace_id=m.workspace_id WHERE m.user_id=$1 AND m.active=true ORDER BY m.workspace_id',[current.user.id])).rows
+    const workspaceId = requestedWorkspace ?? config.workspaceId
+    const membership = workspaces.find(item=>item.workspaceId===workspaceId)
+    return { userId: current.user.id, name: current.user.name, email: current.user.email, sessionId:current.session.id, workspaceId:workspaceId??null, workspaces, enrolled: current.user.twoFactorEnabled === true, mfa: current.user.twoFactorEnabled === true && active.rows[0].mfaVerifiedAt !== null, verifiedAt:active.rows[0].mfaVerifiedAt, role: membership?.role ?? null }
   }
   async function handle(request: Request): Promise<Response> {
     try {
       const url = new URL(request.url)
       if (url.origin !== config.origin || url.search) return identityError(400,'INVALID_REQUEST','Authentication request could not be validated')
+      if (url.pathname === '/api/auth/config') {
+        if (request.method !== 'GET') return identityError(405,'METHOD_NOT_ALLOWED','Method not allowed')
+        const signupEnabled=Boolean(mailer&&config.turnstile)
+        return Response.json({data:{signupEnabled,turnstileSiteKey:signupEnabled?config.turnstile!.siteKey:null}},{headers:{'Cache-Control':'no-store'}})
+      }
       if (url.pathname === '/api/session/v1') {
         if (request.method !== 'GET') return identityError(405,'METHOD_NOT_ALLOWED','Method not allowed')
         const current = await session(request)
-        return Response.json({ data: current ? { name: current.name, email: current.email, enrolled:current.enrolled, mfa:current.mfa, role:current.role } : null },{headers:{'Cache-Control':'no-store'}})
+        return Response.json({ data: current ? { name: current.name, email: current.email, enrolled:current.enrolled, mfa:current.mfa, role:current.role, workspaceId:current.workspaceId, workspaces:current.workspaces } : null },{headers:{'Cache-Control':'no-store'}})
       }
       const path = url.pathname.slice('/api/auth'.length)
       if (request.method !== 'POST' || !AUTH_POST.has(path)) return identityError(404,'NOT_FOUND','Authentication route not available')
@@ -69,6 +81,7 @@ export async function createIdentityService(config: IdentityConfig) {
       try { const value:unknown=JSON.parse(new TextDecoder().decode(bytes)); if(!value||typeof value!=='object'||Array.isArray(value))throw new Error();body=value as Record<string,unknown> } catch {return identityError(400,'INVALID_REQUEST','Authentication request could not be validated')}
       // Never accept remembered-device bypass or alternate enrollment methods.
       delete body.trustDevice; if(path==='/two-factor/enable')body.method='totp'
+      let inviteHash:string|undefined
       if (path === '/change-password' || path === '/revoke-other-sessions') {
         const current=await session(request)
         if(!current?.mfa || !current.verifiedAt || Date.now()-current.verifiedAt.getTime()>300000) return identityError(403,'FRESH_MFA_REQUIRED','Verify an authenticator code before changing account security')
@@ -77,13 +90,52 @@ export async function createIdentityService(config: IdentityConfig) {
       const bucket=createHash('sha256').update(path).digest('hex')
       const count=(await pool.query<{ attempts:number }>(`INSERT INTO sentinel_identity.request_budget (bucket,started_at,attempts) VALUES ($1,date_trunc('minute',now()),1) ON CONFLICT(bucket) DO UPDATE SET attempts=CASE WHEN request_budget.started_at<date_trunc('minute',now()) THEN 1 ELSE request_budget.attempts+1 END, started_at=date_trunc('minute',now()) RETURNING attempts`,[bucket])).rows[0].attempts
       if(count>30)return identityError(429,'RATE_LIMITED','Too many authentication requests. Wait a minute and try again.')
+      if(path==='/confirm-email') {
+        const token=body.token
+        if(typeof token!=='string'||token.length>2048||!/^[A-Za-z0-9._-]+$/.test(token))return identityError(400,'EMAIL_CONFIRMATION_INVALID','This confirmation link is invalid or expired. Sign in to request a new one.')
+        // No callbackURL: with one, Better Auth answers invalid tokens with a redirect instead of an error status.
+        const verifyURL=new URL('/api/auth/verify-email',config.origin);verifyURL.searchParams.set('token',token)
+        const verified=await auth.handler(new Request(verifyURL,{method:'GET',headers:{origin:config.origin,accept:'application/json'}}))
+        const outcome=verified.status===200?await verified.json().catch(()=>null) as {status?:unknown}|null:null
+        if(outcome?.status!==true)return identityError(400,'EMAIL_CONFIRMATION_INVALID','This confirmation link is invalid or expired. Sign in to request a new one.')
+        await audit('email.confirmed',null,true)
+        return Response.json({data:{verified:true}},{headers:{'Cache-Control':'no-store'}})
+      }
+      if(path==='/sign-up/email'||path==='/send-verification-email'){
+        if(!mailer||!config.turnstile)return identityError(503,'SIGNUP_UNAVAILABLE','Email confirmation is not configured on this installation yet.')
+        const challenge=body.turnstileToken;delete body.turnstileToken
+        if(!await verifySignupChallenge(challenge,config.turnstile.secret,new URL(config.origin).hostname))return identityError(400,'SECURITY_CHECK_REQUIRED','Complete the security check and try again.')
+      }
+      if(path==='/sign-up/email'){
+        const token=body.inviteToken
+        const email=typeof body.email==='string'?body.email.trim().toLowerCase():''
+        const name=typeof body.name==='string'?body.name.trim():''
+        const password=typeof body.password==='string'?body.password:''
+        if(typeof token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(token)||!email||email.length>254||!name||name.length>100||password.length<14||password.length>128)return identityError(400,'INVITE_INVALID','This invitation is invalid or expired. Ask your administrator for a new invitation.')
+        inviteHash=createHash('sha256').update(token).digest('hex')
+        const valid=(await pool.query<{valid:boolean}>('SELECT sentinel_identity.signup_invite_valid($1,$2) AS valid',[email,inviteHash])).rows[0]?.valid
+        if(!valid)return identityError(400,'INVITE_INVALID','This invitation is invalid or expired. Ask your administrator for a new invitation.')
+        delete body.inviteToken
+      }
       const headers=new Headers(request.headers); headers.delete('content-length'); headers.delete('x-forwarded-for');headers.delete('x-real-ip');headers.delete('cf-connecting-ip')
       if(path==='/sign-in/email')headers.delete('cookie')
       const actorBefore = path === '/sign-in/email' ? null : await session(request)
-      const result=await auth.handler(new Request(request.url,{method:'POST',headers,body:JSON.stringify(body)}))
+      const signupAuth=path==='/sign-up/email'?makeIdentity(config,pool,{allowSignup:true,requireEmailVerification:true,mailer}):auth
+      const result=await signupAuth.handler(new Request(request.url,{method:'POST',headers,body:JSON.stringify(body)}))
       const responseHeaders=new Headers(result.headers); responseHeaders.set('Cache-Control','no-store')
       let data: Record<string,unknown>
       try {data=await result.json() as Record<string,unknown>} catch {return identityError(503,'AUTH_UNAVAILABLE','Authentication could not be completed')}
+      if(result.ok&&path==='/sign-up/email'){
+        const user=data.user as {id?:unknown}|undefined
+        const userId=typeof user?.id==='string'?user.id:''
+        const email=typeof body.email==='string'?body.email.trim().toLowerCase():''
+        if(!userId||!inviteHash){return identityError(503,'SIGNUP_UNAVAILABLE','Account setup could not be completed. Contact your operator.')}
+        const reserved=(await pool.query<{reserved:boolean}>('SELECT sentinel_identity.reserve_signup_invite($1,$2,$3) AS reserved',[userId,email,inviteHash])).rows[0]?.reserved
+        if(!reserved){await pool.query('DELETE FROM sentinel_identity."user" WHERE id=$1',[userId]);return identityError(400,'INVITE_INVALID','This invitation is invalid or expired. Ask your administrator for a new invitation.')}
+        const verified=(await pool.query<{emailVerified:boolean}>('SELECT "emailVerified" FROM sentinel_identity."user" WHERE id=$1',[userId])).rows[0]?.emailVerified
+        if(verified)await pool.query('SELECT sentinel_identity.redeem_reserved_signup_invite($1,$2)',[userId,email])
+        await audit('sign-up.pending_email_verification',userId,true)
+      }
       if(result.ok && (path==='/two-factor/verify-totp'||path==='/two-factor/verify-backup-code')) {
         const cookieMap=new Map((request.headers.get('cookie')??'').split(';').map(pair=>{const i=pair.indexOf('=');return [pair.slice(0,i).trim(),pair.slice(i+1)] as [string,string]}).filter(([key])=>Boolean(key)))
         for(const cookie of result.headers.getSetCookie()){const pair=cookie.split(';')[0];const i=pair.indexOf('=');cookieMap.set(pair.slice(0,i),pair.slice(i+1))}
@@ -92,7 +144,7 @@ export async function createIdentityService(config: IdentityConfig) {
         if(!confirmed?.user.twoFactorEnabled) return identityError(503,'MFA_UNAVAILABLE','Sign in again to complete verification')
         await pool.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now(),"lastActiveAt"=now() WHERE id=$1',[confirmed.session.id])
         await audit('mfa.verified',confirmed.user.id,true)
-      } else { await audit(path.replaceAll('/','.').slice(1),actorBefore?.userId??null,result.ok) }
+      } else if(path!=='/sign-up/email'&&path!=='/confirm-email') { await audit(path.replaceAll('/','.').slice(1),actorBefore?.userId??null,result.ok) }
       if(!result.ok)return new Response(JSON.stringify({error:{code:'AUTH_REJECTED',message:result.status===429?'Too many attempts. Wait before trying again.':'The credentials or verification code were not accepted.'}}),{status:result.status>=500?503:result.status,headers:responseHeaders})
       // Opaque cookies handle sessions. Never send the raw library token to the browser JSON client.
       delete data.token; delete data.session; delete data.user
@@ -105,13 +157,17 @@ export async function createIdentityService(config: IdentityConfig) {
     // permissions so the authorization policy and router cannot see different routes.
     if (url.pathname.includes('%')) return { response: identityError(400, 'INVALID_REQUEST', 'Use a canonical workspace route') }
     const read = request.method === 'GET' || request.method === 'HEAD'
+    const requestedWorkspace = request.headers.get('x-veycord-workspace-id')
+    if (requestedWorkspace && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestedWorkspace)) {
+      return { response: identityError(400, 'INVALID_REQUEST', 'Choose a valid workspace') }
+    }
     if (url.origin !== config.origin || (!read && request.headers.get('origin') !== config.origin)) {
       return { response: identityError(403, 'ORIGIN_FORBIDDEN', 'Workspace origin is not allowed') }
     }
     const current = await session(request)
     if (!current) return { response: identityError(401, 'AUTH_REQUIRED', 'Sign in to the private application') }
-    if (!current.mfa || !current.role) return { response: identityError(403, 'ACCESS_DENIED', 'Verified MFA and workspace membership are required') }
-    return { userId: current.userId, role: current.role, consumeBudget: (kind: WorkspaceBudgetKind) => consumeWorkspaceBudget(pool, config.workspaceId, current.userId, kind) }
+    if (!current.mfa || !current.role || !current.workspaceId) return { response: identityError(403, 'ACCESS_DENIED', 'Verified MFA and workspace membership are required') }
+    return { userId: current.userId, role: current.role, workspaceId: current.workspaceId, consumeBudget: (kind: WorkspaceBudgetKind) => consumeWorkspaceBudget(pool, current.workspaceId, current.userId, kind) }
   }
   async function authorize(request: Request) {
     const member = await authorizeMember(request)
@@ -120,12 +176,31 @@ export async function createIdentityService(config: IdentityConfig) {
     const read = request.method === 'GET' || request.method === 'HEAD'
     const path = url.pathname.slice('/api/workspace/v1'.length)
     const caseWrite = (request.method === 'POST' && path === '/cases') || (request.method === 'PATCH' && CASE_ITEM.test(path))
-    const permitted = member.role === 'admin' || (read && WORKSPACE_READ.has(path)) || (member.role === 'analyst' && caseWrite)
+    const caseReport = request.method === 'GET' && /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/report$/i.test(path)
+    const permitted = member.role === 'admin' || (read && WORKSPACE_READ.has(path)) || (member.role === 'analyst' && (caseWrite || caseReport))
     if (!permitted) {
       await audit('workspace.denied', member.userId, false)
       return { response: identityError(403, 'ACCESS_DENIED', 'Your workspace role does not allow this action') }
     }
     return member
   }
-  return {handle,authorize,authorizeMember,close:()=>pool.end()}
+  async function issueInvitation(request:Request,input:{email:string;role:WorkspaceRole}){
+    if(new URL(request.url).origin!==config.origin||request.headers.get('origin')!==config.origin)return null
+    const current=await session(request)
+    if(!current?.mfa||!current.verifiedAt||Date.now()-current.verifiedAt.getTime()>300000||current.role!=='admin'||!current.workspaceId)return null
+    const token=randomBytes(32).toString('base64url')
+    const hash=createHash('sha256').update(token).digest('hex')
+    const expiry=(await pool.query<{expires_at:Date|null}>('SELECT sentinel_identity.issue_signup_invite($1,$2,$3,$4,$5) AS expires_at',[current.userId,current.workspaceId,input.email.trim().toLowerCase(),input.role,hash])).rows[0]?.expires_at
+    if(!expiry)return null
+    const name=(await pool.query<{name:string}>('SELECT name FROM sentinel_identity.workspace_directory WHERE workspace_id=$1',[current.workspaceId])).rows[0]?.name??'College workspace'
+    await audit('signup_invite.issued',current.userId,true)
+    const url=new URL('/account',config.origin);url.hash=new URLSearchParams({invite:token}).toString()
+    return {workspaceName:name,workspaceId:current.workspaceId,expiresAt:expiry.toISOString(),signupUrl:url.toString()}
+  }
+  async function authorizeFreshWorkspaceAdmin(request: Request): Promise<boolean> {
+    if (new URL(request.url).origin !== config.origin || request.headers.get('origin') !== config.origin) return false
+    const current = await session(request)
+    return Boolean(current?.mfa && current.verifiedAt && Date.now() - current.verifiedAt.getTime() <= 300000 && current.role === 'admin' && current.workspaceId)
+  }
+  return {handle,authorize,authorizeMember,issueInvitation,authorizeFreshWorkspaceAdmin,close:()=>pool.end()}
 }

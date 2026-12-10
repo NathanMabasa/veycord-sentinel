@@ -6,14 +6,13 @@ import { identityError, createIdentityService } from './identity/service.js'
 import { PostgresStore } from './storage/postgres-store.js'
 import { createCollectorApi } from './collector-api.js'
 import { COLLECTOR_PREFIX } from './collector-contract.js'
-import { financeEntitlements, financeResponse } from './private-finance.js'
 
 export type ServerEnvironment = Record<string,string | undefined>
 export function createGateway(env: ServerEnvironment = process.env) {
   const identity = identityConfig(env)
-  const financeMembers = financeEntitlements(env.SENTINEL_FINANCE_MEMBER_IDS)
-  if (financeMembers.size && !identity) throw new Error('Finance requires private identity')
   if (identity && env.SENTINEL_PRIVATE_ENABLED !== 'true') throw new Error('Identity requires the private workspace')
+  if (env.SENTINEL_OPERATOR_API_ENABLED !== undefined && !['true','false'].includes(env.SENTINEL_OPERATOR_API_ENABLED)) throw new Error('Operator API configuration is invalid')
+  const operatorApiEnabled = env.SENTINEL_OPERATOR_API_ENABLED !== 'false'
   let identityService: Promise<Awaited<ReturnType<typeof createIdentityService>>> | undefined
   const getIdentity = () => {
     if (!identity) throw new Error('Identity is disabled')
@@ -32,8 +31,8 @@ export function createGateway(env: ServerEnvironment = process.env) {
     const workspaceId = env.SENTINEL_WORKSPACE_ID
     const token = env.SENTINEL_API_TOKEN
     if (!connectionString || !workspaceId || !token || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(workspaceId) || !/^[A-Za-z0-9_-]{43,128}$/.test(token)) throw new Error('Private workspace configuration is incomplete')
-    store = new PostgresStore({connectionString,workspaceId,allowLocalInsecure:env.SENTINEL_ALLOW_LOCAL_DATABASE === 'true'})
-    privateApp = createPrivateApi({store,token})
+    store = new PostgresStore({connectionString,workspaceId,allowLocalInsecure:env.SENTINEL_ALLOW_LOCAL_DATABASE === 'true',identityEnabled:Boolean(identity)})
+    if (operatorApiEnabled) privateApp = createPrivateApi({store,token})
     if (env.SENTINEL_COLLECTOR_ENABLED === 'true') collectorApp = createCollectorApi(store)
     const dataStore = store
     if (identity) workspaceApp = createPrivateApi({store,token,prefix:'/api/workspace/v1',authenticate:async(c,next)=>{
@@ -41,9 +40,9 @@ export function createGateway(env: ServerEnvironment = process.env) {
         const authorization = await (await getIdentity()).authorize(c.req.raw)
         if (authorization.response) return authorization.response
         c.set('workspaceBudget', authorization.consumeBudget)
-        await dataStore.runAsActor(authorization.userId, async()=>{await next()})
+        await dataStore.runInWorkspace(authorization.workspaceId, async()=>dataStore.runAsActor(authorization.userId, async()=>{await next()}))
       } catch { return identityError(503,'WORKSPACE_UNAVAILABLE','The private workspace is temporarily unavailable') }
-    },consumeBudget:async(kind,c)=>{
+    },issueInvitation:async(request,input)=> (await getIdentity()).issueInvitation(request,input),manageCollector:async request=>(await getIdentity()).authorizeFreshWorkspaceAdmin(request),collectorEnabled:env.SENTINEL_COLLECTOR_ENABLED==='true',consumeBudget:async(kind,c)=>{
       const consume=c.get('workspaceBudget') as BudgetConsumer | undefined
       if(!consume)throw new Error('Verified workspace budget missing')
       return consume(kind)
@@ -52,9 +51,6 @@ export function createGateway(env: ServerEnvironment = process.env) {
   return {
     async fetch(request: Request): Promise<Response> {
       const path = new URL(request.url).pathname
-      if (path === '/api/finance/v1' || path.startsWith('/api/finance/v1/')) {
-        return financeResponse(request, financeMembers, getIdentity)
-      }
       if (path === COLLECTOR_PREFIX || path.startsWith(`${COLLECTOR_PREFIX}/`)) {
         if (!collectorApp) return identityError(503,'COLLECTOR_DISABLED','Collector ingestion is not configured on this installation')
         return collectorApp.fetch(request)
@@ -68,7 +64,8 @@ export function createGateway(env: ServerEnvironment = process.env) {
         return workspaceApp.fetch(request)
       }
       if (path === '/api/private/v1' || path.startsWith('/api/private/v1/')) {
-        if (!privateApp) return Response.json({error:{code:'PRIVATE_UNAVAILABLE',message:'Private workspace is not configured on this server.'}},{status:503,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}})
+        if (!privateApp && operatorApiEnabled) return Response.json({error:{code:'PRIVATE_UNAVAILABLE',message:'Private workspace is not configured on this server.'}},{status:503,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}})
+        if (!privateApp) return Response.json({error:{code:'NOT_FOUND',message:'Route not found.'}},{status:404,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}})
         return privateApp.fetch(request)
       }
       return publicApp.fetch(request)

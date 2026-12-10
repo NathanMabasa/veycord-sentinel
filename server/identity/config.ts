@@ -1,21 +1,40 @@
 import type { PoolConfig } from 'pg'
 import { assertDatabaseUrlParameters } from '../database-url-policy.js'
 
-export type IdentityConfig = { origin: string; secret: string; database: string; local: boolean; workspaceId: string }
+export type IdentityConfig = {
+  origin: string; secret: string; database: string; local: boolean; workspaceId: string
+  email: { accountId: string; token: string; from: string } | null
+  turnstile: { siteKey: string; secret: string } | null
+}
 export function identityConfig(env: Record<string, string | undefined>): IdentityConfig | null {
   if (env.SENTINEL_AUTH_ENABLED === undefined || env.SENTINEL_AUTH_ENABLED === 'false') return null
   if (env.SENTINEL_AUTH_ENABLED !== 'true') throw new Error('Identity enablement is invalid')
   try {
     const url = new URL(env.SENTINEL_AUTH_ORIGIN ?? '')
-    const local = env.SENTINEL_AUTH_ALLOW_LOCAL === 'true'
+    const localOrigin = env.SENTINEL_AUTH_ALLOW_LOCAL === 'true'
+    // The application and identity database may use explicit loopback-only
+    // plaintext independently of whether localhost HTTP origins are allowed.
+    const localDatabase = env.SENTINEL_ALLOW_LOCAL_DATABASE === 'true'
     const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
-    if (url.username || url.password || url.search || url.hash || url.pathname !== '/' || (url.protocol !== 'https:' && !(url.protocol === 'http:' && local && loopback))) throw new Error()
+    if (url.username || url.password || url.search || url.hash || url.pathname !== '/' || (url.protocol !== 'https:' && !(url.protocol === 'http:' && localOrigin && loopback))) throw new Error()
     const secret = env.SENTINEL_AUTH_SECRET ?? ''
     const database = env.SENTINEL_AUTH_DATABASE_URL ?? ''
     const workspaceId = env.SENTINEL_WORKSPACE_ID ?? ''
     if (!/^[A-Za-z0-9_-]{43,128}$/.test(secret) || !database || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(workspaceId) || secret === env.SENTINEL_API_TOKEN) throw new Error()
-    identityPoolOptions(database, local)
-    return { origin: url.origin, secret, database, local, workspaceId }
+    identityPoolOptions(database, localDatabase)
+    const emailValues=[env.SENTINEL_CLOUDFLARE_ACCOUNT_ID,env.SENTINEL_CLOUDFLARE_EMAIL_TOKEN,env.SENTINEL_EMAIL_FROM]
+    const email=emailValues.every(value=>value===undefined)?null:(()=>{
+      const [accountId,token,from]=emailValues
+      if(!accountId||!token||!from||!/^[a-f0-9]{32}$/i.test(accountId)||token.length<20||token.length>512||/[\s\r\n]/.test(token)||from.length>254||/[\r\n]/.test(from)||!/^\S+@\S+\.\S+$/.test(from)||!from.toLowerCase().endsWith('@veycordsentinel.com'))throw new Error()
+      return {accountId,token,from}
+    })()
+    const turnstileValues=[env.SENTINEL_TURNSTILE_SITE_KEY,env.SENTINEL_TURNSTILE_SECRET]
+    const turnstile=turnstileValues.every(value=>value===undefined)?null:(()=>{
+      const [siteKey,turnstileSecret]=turnstileValues
+      if(!siteKey||!turnstileSecret||siteKey.length<20||siteKey.length>128||turnstileSecret.length<20||turnstileSecret.length>128||!/^[A-Za-z0-9_-]+$/.test(siteKey)||!/^[A-Za-z0-9_-]+$/.test(turnstileSecret))throw new Error()
+      return {siteKey,secret:turnstileSecret}
+    })()
+    return { origin: url.origin, secret, database, local: localDatabase, workspaceId, email, turnstile }
   } catch { throw new Error('Identity configuration is incomplete or unsafe') }
 }
 

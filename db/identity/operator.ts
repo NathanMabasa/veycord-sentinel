@@ -24,9 +24,11 @@ async function main(){
       if(action==='provision'){
         if(!['admin','analyst','viewer'].includes(data.role??'') || !data.name?.trim() || data.name.length>100)throw new Error('Name and supported role are required')
         if(!(await client.query('SELECT 1 FROM sentinel_identity.memberships LIMIT 1')).rowCount && data.role!=='admin')throw new Error('The first provisioned member must be an administrator')
-        const auth=makeIdentity(config,pool,true)
+        const auth=makeIdentity(config,pool,{allowSignup:true,requireEmailVerification:false})
         const result=await auth.api.signUpEmail({body:{email,password:data.password!,name:data.name.trim()}})
         await client.query('INSERT INTO sentinel_identity.memberships (user_id,workspace_id,role) VALUES ($1,$2,$3)',[result.user.id,config.workspaceId,data.role])
+        // The operator vouches for this address out of band; sign-in otherwise demands a confirmation email.
+        await client.query('UPDATE sentinel_identity."user" SET "emailVerified"=true WHERE id=$1',[result.user.id])
         await client.query('DELETE FROM sentinel_identity.session WHERE "userId"=$1',[result.user.id])
         await client.query("INSERT INTO sentinel_identity.security_audit(action,user_id,success) VALUES ('operator.provisioned',$1,true)",[result.user.id])
       } else {

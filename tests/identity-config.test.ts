@@ -19,6 +19,15 @@ test('identity configuration fails closed for malformed origins, workspace ident
   assert.throws(()=>identityConfig({...env,SENTINEL_AUTH_ENABLED:'yes'}))
   assert.throws(()=>identityConfig({...env,SENTINEL_AUTH_SECRET:'short'}))
 })
+test('identity origin policy is independent from explicit loopback database policy',()=>{
+  const localDatabaseEnv={...env,SENTINEL_AUTH_DATABASE_URL:'postgresql://identity:fixture@127.0.0.1:54329/app?sslmode=disable',SENTINEL_ALLOW_LOCAL_DATABASE:'true'}
+  const config=identityConfig({...localDatabaseEnv,SENTINEL_AUTH_ALLOW_LOCAL:'false'})!
+  assert.equal(config.origin,'https://sentinel.example.test')
+  assert.equal(config.local,true)
+  assert.throws(()=>identityConfig({...localDatabaseEnv,SENTINEL_AUTH_ORIGIN:'http://127.0.0.1:8787',SENTINEL_AUTH_ALLOW_LOCAL:'false'}))
+  assert.doesNotThrow(()=>identityConfig({...localDatabaseEnv,SENTINEL_AUTH_ORIGIN:'http://127.0.0.1:8787',SENTINEL_AUTH_ALLOW_LOCAL:'true'}))
+  assert.throws(()=>identityConfig({...env,SENTINEL_AUTH_DATABASE_URL:localDatabaseEnv.SENTINEL_AUTH_DATABASE_URL,SENTINEL_AUTH_ALLOW_LOCAL:'true'}))
+})
 test('identity database connections require explicit loopback or verified TLS and fixed search path',()=>{
   for(const query of ['sslmode=require','sslmode=disable','sslmode=verify-full&options=x','sslmode=verify-full&sslrootcert=/tmp/x']) assert.throws(()=>identityPoolOptions(`postgresql://identity:fixture@db.example.test/app?${query}`,true))
   assert.throws(()=>identityPoolOptions('postgresql://identity:fixture@127.0.0.1/app',false))

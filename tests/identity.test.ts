@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { promisify } from 'node:util'
-import { execFile as execCallback, spawn } from 'node:child_process'
-import { readFile, writeFile } from 'node:fs/promises'
+import { execFile, spawn } from 'node:child_process'
+import { readFile, stat, writeFile } from 'node:fs/promises'
+
 import { join } from 'node:path'
 import { Pool } from 'pg'
 import { createGateway } from '../server/gateway.js'
 import { createIdentityService } from '../server/identity/service.js'
 import { identityConfig, identityPoolOptions } from '../server/identity/config.js'
 import { identityFixture, freePort } from './helpers/identity-fixture.js'
-const execFile=promisify(execCallback)
+import { collectorTokenHash } from '../server/collector-contract.js'
 // Fixture-only RFC6238 generator; the application delegates verification to Better Auth.
 function totp(secret:string){
   const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';let bits=''
@@ -43,16 +43,20 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
   async function signIn(role:string){await resetBudgets();const user=users[role];const client=new Client();const login=await client.request('/api/auth/sign-in/email',{email:user.email,password:user.password,trustDevice:true});assert.equal(login.status,200);assert.equal((await login.json()).twoFactorRedirect,true);assert.equal((await client.request('/api/workspace/v1/summary')).status,401);assert.equal((await client.request('/api/auth/two-factor/verify-totp',{code:totp(user.secret),trustDevice:true})).status,200);return client}
   try {
     await t.test('identity schema upgrades from version one, is idempotent and rejects unknown versions',async()=>{
-      await admin.query('DROP TABLE sentinel_identity.workspace_budget');await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=2')
+      await admin.query('DROP FUNCTION IF EXISTS sentinel_identity.signup_invite_valid(text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.issue_signup_invite(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.reserve_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_reserved_signup_invite(text,text);DROP TABLE IF EXISTS sentinel_identity.signup_invites CASCADE;DROP TABLE IF EXISTS sentinel_identity.workspace_directory CASCADE;DROP TABLE sentinel_identity.workspace_budget');await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version>1')
       await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)
       await fixture.setup();await fixture.setup()
-      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2])
-      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (3)')
-      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=3')}
+      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6])
+      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (7)')
+      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=7')}
     })
     await t.test('anonymous, alternative routes, origin, content type and body bounds fail closed',async()=>{
       const client=new Client();assert.equal((await client.request('/api/workspace/v1/summary')).status,401)
-      for(const path of ['/sign-up/email','/sign-in/social','/sign-in/magic-link','/two-factor/disable','/get-session','/two-factor/send-otp'])assert.equal((await client.request('/api/auth'+path,{})).status,404)
+      const beforeUsers=(await admin.query('SELECT count(*) FROM sentinel_identity."user"')).rows[0].count
+      assert.equal((await client.request('/api/auth/sign-up/email',{email:'no-invite@example.test',password:'a-long-password-for-test',name:'No Invite'})).status,503,'signup fails closed until email confirmation and Turnstile are configured')
+      assert.equal((await admin.query('SELECT count(*) FROM sentinel_identity."user"')).rows[0].count,beforeUsers)
+      assert.equal((await admin.query("SELECT count(*) FROM sentinel_identity.security_audit WHERE action='sign-up.email' AND success=false")).rows[0].count,'0')
+      for(const path of ['/sign-in/social','/sign-in/magic-link','/two-factor/disable','/get-session','/two-factor/send-otp'])assert.equal((await client.request('/api/auth'+path,{})).status,404)
       assert.equal((await client.request('/api/auth/sign-in/email',{}, {origin:'https://foreign.example'})).status,403)
       assert.equal((await client.request('/api/auth/sign-in/email',{}, {origin:''})).status,403)
       assert.equal((await client.request('/api/auth/sign-in/email',{}, {'content-type':'text/plain'})).status,403)
@@ -79,61 +83,145 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       const metadata=await (await client.request('/api/session/v1')).json();assert.equal(metadata.data.role,role);assert.equal(metadata.data.mfa,true);assert.ok(!JSON.stringify(metadata).includes('token'))
       users[role]={email,password,id,secret,codes:setup.backupCodes,client}
     })
-    await t.test('Finance requires a current MFA membership, eligible role and explicit entitlement', async () => {
-      const path = '/api/finance/v1/transactions'
-      assert.equal((await new Client().request(path)).status, 503)
-      assert.throws(() => createGateway({ SENTINEL_FINANCE_MEMBER_IDS: '*' }), /entitlement/)
-      assert.throws(() => createGateway({ SENTINEL_FINANCE_MEMBER_IDS: users.analyst.id }), /private identity/)
-      const finance = createGateway({ ...env, SENTINEL_FINANCE_MEMBER_IDS: `${users.analyst.id},${users.viewer.id}` })
+    await t.test('workspace selection is membership-checked and scopes PostgreSQL RLS per request',async()=>{
+      const alternate=randomUUID()
+      await admin.query('INSERT INTO public.workspaces(id,name) VALUES ($1,$2)',[alternate,'Second synthetic college'])
+      await admin.query("INSERT INTO sentinel_identity.memberships(user_id,workspace_id,role) VALUES ($1,$2,'admin')",[users.admin.id,alternate])
+      for(let i=0;i<2;i++)await admin.query("INSERT INTO public.events(id,workspace_id,event_id,timestamp,event,source,host,severity,quota_bytes) VALUES ($1,$2,$3,now(),$4,'synthetic-check','college-host','low',1)",[randomUUID(),alternate,`alternate-${i}`,`Synthetic tenant check ${i}`])
+      const chosen=await users.admin.client.request('/api/workspace/v1/summary',undefined,{'x-veycord-workspace-id':alternate})
+      assert.equal(chosen.status,200)
+      assert.equal((await chosen.json()).data.eventCount,2)
+      const defaultView=await users.admin.client.request('/api/workspace/v1/summary')
+      assert.equal(defaultView.status,200)
+      assert.notEqual((await defaultView.json()).data.eventCount,2)
+      const outsider=await users.viewer.client.request('/api/workspace/v1/summary',undefined,{'x-veycord-workspace-id':alternate})
+      assert.equal(outsider.status,403)
+      assert.equal((await users.admin.client.request('/api/workspace/v1/summary',undefined,{'x-veycord-workspace-id':'not-a-uuid'})).status,400)
+      const collectorToken='vsc_'+randomBytes(32).toString('base64url')
+      await admin.query("INSERT INTO public.collector_credentials(id,workspace_id,source,token_hash,expires_at) VALUES($1,$2,'college-app',$3,now()+interval '1 day')",[randomUUID(),alternate,collectorTokenHash(collectorToken)])
+      const collectorGateway=createGateway({...env,SENTINEL_COLLECTOR_ENABLED:'true'})
+      const ingest=await collectorGateway.fetch(new Request(origin+'/api/collector/v1/events',{method:'POST',headers:{authorization:`Bearer ${collectorToken}`,'content-type':'application/json'},body:JSON.stringify({events:[{eventId:'tenant-collector-1',timestamp:new Date().toISOString(),event:'Synthetic college app sign-in',source:'college-app',host:'web-01',severity:'low'}]})}))
+      assert.equal(ingest.status,202)
+      assert.equal((await admin.query('SELECT count(*) FROM public.events WHERE workspace_id=$1 AND source=$2',[alternate,'college-app'])).rows[0].count,'1')
+      await collectorGateway.close()
+    })
+    await t.test('email-bound one-time invitation creates an isolated college account and requires MFA',async()=>{
+      const email='invitee@college.example.test',password=randomBytes(24).toString('base64url'),inviteInput=join(fixture.temp,'college-invite-input.json'),inviteOutput=join(fixture.temp,'college-invite-output.json')
+      await writeFile(inviteInput,JSON.stringify({workspaceName:'Invitation-only college',email}),{mode:0o600})
+      const issued=await new Promise<{stdout:string}>((resolve,reject)=>execFile(process.execPath,['--import','tsx','db/identity/invite.ts'],{env:{...env,SENTINEL_INVITE_FILE:inviteInput,SENTINEL_INVITE_OUTPUT:inviteOutput}},(error,stdout)=>error?reject(error):resolve({stdout})))
+      const invitation=JSON.parse(await readFile(inviteOutput,'utf8')) as {signupUrl:string;expiresAt:string}
+      assert.ok(!issued.stdout.includes(new URL(invitation.signupUrl).hash.slice(1)))
+      assert.equal((await stat(inviteOutput)).mode&0o777,0o600)
+      const inviteUrl=new URL(invitation.signupUrl),token=new URLSearchParams(inviteUrl.hash.slice(1)).get('invite')!
+      assert.equal(inviteUrl.search,'')
+      const workspace=(await admin.query('SELECT workspace_id FROM sentinel_identity.workspace_directory WHERE name=$1',['Invitation-only college'])).rows[0].workspace_id as string
+      assert.ok(Date.parse(invitation.expiresAt)>Date.now())
+      // Synthetic Cloudflare settings; the stubbed fetch below keeps every outbound call in-process.
+      const signupGateway=createGateway({...env,SENTINEL_TURNSTILE_SITE_KEY:'synthetic_site_key_000000',SENTINEL_TURNSTILE_SECRET:'synthetic_turnstile_secret_000',SENTINEL_CLOUDFLARE_ACCOUNT_ID:'0123456789abcdef0123456789abcdef',SENTINEL_CLOUDFLARE_EMAIL_TOKEN:'synthetic-email-token-0000000',SENTINEL_EMAIL_FROM:'accounts@veycordsentinel.com'})
+      const mail:{to:string;text:string}[]=[];const realFetch=globalThis.fetch
+      globalThis.fetch=async(input,init)=>{
+        const target=input instanceof Request?input.url:String(input)
+        if(target==='https://challenges.cloudflare.com/turnstile/v0/siteverify'){const response=new URLSearchParams(String(init?.body)).get('response');return Response.json({success:response==='synthetic-pass',hostname:new URL(origin).hostname,action:'signup'})}
+        if(/^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[a-f0-9]{32}\/email\/sending\/send$/.test(target)){const message=JSON.parse(String(init?.body)) as {to:string;text:string};mail.push(message);return Response.json({success:true,result:{delivered:[message.to]}})}
+        throw new Error('Unexpected outbound request in identity test')
+      }
+      async function confirmationToken(address:string){
+        for(let attempt=0;attempt<50;attempt++){const message=[...mail].reverse().find(item=>item.to===address);if(message){const link=new URL(message.text.match(/https?:\/\/\S+/)![0]);return new URLSearchParams(link.hash.slice(1)).get('confirm-email')!}await new Promise(resolve=>setTimeout(resolve,20))}
+        throw new Error('No confirmation email was sent')
+      }
+      const membershipCount=async(address:string)=>(await admin.query('SELECT count(*) FROM sentinel_identity.memberships m JOIN sentinel_identity."user" u ON u.id=m.user_id WHERE u.email=$1',[address])).rows[0].count
       try {
-        const anonymous = new Client(finance)
-        assert.equal((await anonymous.request(path)).status, 401)
-        assert.equal((await anonymous.request(path, undefined, { authorization: `Bearer ${env.SENTINEL_API_TOKEN}` })).status, 401)
-        for (const role of ['admin', 'viewer']) {
-          const denied = new Client(finance)
-          denied.cookies = new Map(users[role].client.cookies)
-          const response = await denied.request(path, undefined, { 'x-user-id': users.analyst.id })
-          assert.equal(response.status, 403)
-          assert.equal((await response.json()).error.code, 'FINANCE_ACCESS_REQUIRED')
-        }
-        const analyst = new Client(finance)
-        analyst.cookies = new Map(users.analyst.client.cookies)
-        const response = await analyst.request(path)
-        assert.equal(response.status, 200)
-        assert.equal(response.headers.get('cache-control'), 'no-store')
-        const data = (await response.json()).data
-        assert.equal(data.length, 4)
-        assert.equal(data.filter((transaction: { reasons: string[] }) => transaction.reasons.length).length, 2)
-        assert.equal((await analyst.request(`${path}?workspaceId=${randomUUID()}`)).status, 400)
-        assert.equal((await analyst.request(path, undefined, { origin: 'https://foreign.example' })).status, 403)
-        assert.equal((await analyst.request(path, {})).status, 405)
-        await admin.query('UPDATE sentinel_identity.memberships SET active=false WHERE user_id=$1 AND workspace_id=$2', [users.analyst.id, fixture.workspaceId])
-        try { assert.equal((await analyst.request(path)).status, 403) }
-        finally { await admin.query('UPDATE sentinel_identity.memberships SET active=true WHERE user_id=$1 AND workspace_id=$2', [users.analyst.id, fixture.workspaceId]) }
-        if (process.env.SENTINEL_FINANCE_BROWSER_AUDIT === 'true') {
-          const runtime: Record<string, string | undefined> = { ...env, SENTINEL_FINANCE_MEMBER_IDS: users.analyst.id, SENTINEL_PORT: new URL(origin).port }
-          for (const key of ['DATABASE_ADMIN_URL', 'DATABASE_ADMIN_ALLOW_LOCAL_INSECURE', 'SENTINEL_APP_PASSWORD', 'SENTINEL_AUTH_RUNTIME_PASSWORD']) delete runtime[key]
-          const input = join(fixture.temp, 'finance-browser.json')
-          await writeFile(input, JSON.stringify([...analyst.cookies]), { mode: 0o600 })
-          const child = spawn(process.execPath, ['build/server/node.js'], { env: runtime, stdio: 'ignore' })
-          try {
-            let ready = false
-            for (let i = 0; i < 50; i++) {
-              try { ready = (await fetch(origin + '/api/v1/health')).ok } catch { /* Startup pending. */ }
-              if (ready) break
-              await new Promise(resolve => setTimeout(resolve, 100))
-            }
-            assert.ok(ready, 'private Finance test server must start')
-            const result = await execFile(process.env.SENTINEL_TEST_PYTHON ?? 'python3', ['scripts/finance_browser_audit.py'], {
-              env: { PATH: process.env.PATH, VEYCORD_AUDIT_URL: origin, SENTINEL_FINANCE_BROWSER_FIXTURE: input }, timeout: 30000,
-            })
-            assert.match(result.stdout, /"passed": true/)
-          } finally {
-            child.kill('SIGTERM')
-            await new Promise<void>(resolve => { if (child.exitCode !== null) resolve(); else child.once('exit', () => resolve()) })
-          }
-        }
-      } finally { await finance.close() }
+        assert.equal((await admin.query('SELECT count(*) FROM sentinel_identity."user" u JOIN sentinel_identity.memberships m ON m.user_id=u.id WHERE NOT u."emailVerified"')).rows[0].count,'0','provisioned members must not be locked out by mandatory email confirmation')
+        const client=new Client(signupGateway)
+        const usersBeforeInvalidAttempt=(await admin.query('SELECT count(*) FROM sentinel_identity."user"')).rows[0].count
+        assert.equal((await client.request('/api/auth/sign-up/email',{inviteToken:token,email,name:'Synthetic colleague',password})).status,400,'a missing security check is rejected')
+        assert.equal((await client.request('/api/auth/sign-up/email',{inviteToken:token,email,name:'Synthetic colleague',password,turnstileToken:'synthetic-fail'})).status,400,'a failed security check is rejected')
+        const wrong=await client.request('/api/auth/sign-up/email',{inviteToken:token,email:'other@college.example.test',name:'Synthetic colleague',password,turnstileToken:'synthetic-pass'})
+        assert.equal(wrong.status,400)
+        assert.equal((await admin.query('SELECT count(*) FROM sentinel_identity."user"')).rows[0].count,usersBeforeInvalidAttempt)
+        assert.equal((await admin.query("SELECT count(*) FROM sentinel_identity.security_audit WHERE action='sign-up.email' AND success=false")).rows[0].count,'0')
+        const created=await client.request('/api/auth/sign-up/email',{inviteToken:token,email,name:'Synthetic colleague',password,turnstileToken:'synthetic-pass'})
+        assert.equal(created.status,200)
+        assert.equal(await membershipCount(email),'0','no workspace access before the address is confirmed')
+        assert.equal((await client.request('/api/auth/sign-in/email',{email,password})).status,403,'unconfirmed accounts cannot sign in')
+        const confirmation=await confirmationToken(email)
+        const forged=confirmation.split('.').map((part,index)=>index===2?part.split('').reverse().join(''):part).join('.')
+        assert.equal((await new Client(signupGateway).request('/api/auth/confirm-email',{token:forged})).status,400,'a tampered token is never reported as confirmed')
+        assert.equal(await membershipCount(email),'0')
+        assert.equal((await new Client(signupGateway).request('/api/auth/confirm-email',{token:confirmation})).status,200)
+        const id=(await admin.query('SELECT id FROM sentinel_identity."user" WHERE email=$1',[email])).rows[0].id as string
+        assert.equal((await admin.query('SELECT role FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2',[id,workspace])).rows[0].role,'admin')
+        const login=await client.request('/api/auth/sign-in/email',{email,password})
+        assert.equal(login.status,200)
+        assert.equal((await client.request('/api/workspace/v1/summary')).status,403)
+        assert.equal((await client.request('/api/workspace/v1/summary',undefined,{'x-veycord-workspace-id':workspace})).status,403)
+        const enabled=await client.request('/api/auth/two-factor/enable',{password,method:'totp'})
+        assert.equal(enabled.status,200)
+        const setup=await enabled.json();const secret=new URL(setup.totpURI).searchParams.get('secret')!
+        assert.equal((await client.request('/api/auth/two-factor/verify-totp',{code:totp(secret)})).status,200)
+        assert.equal((await client.request('/api/workspace/v1/summary',undefined,{'x-veycord-workspace-id':workspace})).status,200)
+        const session=await (await client.request('/api/session/v1',undefined,{'x-veycord-workspace-id':workspace})).json()
+        assert.equal(session.data.workspaces[0].workspaceName,'Invitation-only college')
+        const adminInvite=await client.request('/api/workspace/v1/invitations',{email:'analyst@college.example.test',role:'analyst'},{'x-veycord-workspace-id':workspace})
+        assert.equal(adminInvite.status,201)
+        const adminInviteBody=await adminInvite.json() as {data:{workspaceId:string;signupUrl:string}}
+        assert.equal(adminInviteBody.data.workspaceId,workspace)
+        const colleagueUrl=new URL(adminInviteBody.data.signupUrl),colleagueToken=new URLSearchParams(colleagueUrl.hash.slice(1)).get('invite')!
+        const colleague=new Client(signupGateway)
+        const colleagueSignup=await colleague.request('/api/auth/sign-up/email',{inviteToken:colleagueToken,email:'analyst@college.example.test',name:'Synthetic analyst',password:randomBytes(24).toString('base64url'),turnstileToken:'synthetic-pass'})
+        assert.equal(colleagueSignup.status,200)
+        assert.equal(await membershipCount('analyst@college.example.test'),'0')
+        assert.equal((await colleague.request('/api/auth/confirm-email',{token:await confirmationToken('analyst@college.example.test')})).status,200)
+        assert.equal((await admin.query('SELECT m.role FROM sentinel_identity.memberships m JOIN sentinel_identity."user" u ON u.id=m.user_id WHERE u.email=$1 AND m.workspace_id=$2',['analyst@college.example.test',workspace])).rows[0].role,'analyst')
+        assert.equal((await users.viewer.client.request('/api/workspace/v1/invitations',{email:'no@college.example.test',role:'viewer'},{'x-veycord-workspace-id':workspace})).status,403)
+        const replay=await client.request('/api/auth/sign-up/email',{inviteToken:token,email:'second@college.example.test',name:'Replay attempt',password,turnstileToken:'synthetic-pass'})
+        assert.equal(replay.status,400)
+      } finally { globalThis.fetch=realFetch }
+    })
+    await t.test('workspace source keys require an administrator, fresh MFA, one-time secret display and can be revoked',async()=>{
+      const adminClient=await signIn('admin')
+      const sourceName='synthetic-wordpress-trial'
+      const created=await adminClient.request('/api/workspace/v1/sources',{source:sourceName,ttlHours:24},{},'POST')
+      assert.equal(created.status,503,'collector management must be disabled when the receiver is disabled')
+      const enabledGateway=createGateway({...env,SENTINEL_COLLECTOR_ENABLED:'true'})
+      try{
+        const enabledAdmin=new Client(enabledGateway)
+        const adminUser=users.admin
+        const login=await enabledAdmin.request('/api/auth/sign-in/email',{email:adminUser.email,password:adminUser.password})
+        assert.equal(login.status,200)
+        const verify=await enabledAdmin.request('/api/auth/two-factor/verify-totp',{code:totp(adminUser.secret)})
+        assert.equal(verify.status,200)
+        const issued=await enabledAdmin.request('/api/workspace/v1/sources',{source:sourceName,ttlHours:24})
+        assert.equal(issued.status,201)
+        assert.equal(issued.headers.get('cache-control'),'no-store')
+        const issuedBody=await issued.json() as {data:{id:string;source:string;token:string;expiresAt:string}}
+        assert.equal(issuedBody.data.source,sourceName);assert.match(issuedBody.data.token,/^vsc_[A-Za-z0-9_-]{43}$/)
+        const credential=(await admin.query('SELECT token_hash,source FROM public.collector_credentials WHERE workspace_id=$1 AND id=$2',[fixture.workspaceId,issuedBody.data.id])).rows[0]
+        assert.equal(credential.source,sourceName);assert.notEqual(credential.token_hash,issuedBody.data.token)
+        const rows=await enabledAdmin.request('/api/workspace/v1/sources')
+        assert.equal(rows.status,200);const rowBody=await rows.json() as {data:{enabled:boolean;sources:{id:string;source:string}[]}}
+        assert.equal(rowBody.data.enabled,true);assert.equal(rowBody.data.sources.some(row=>row.id===issuedBody.data.id&&row.source===sourceName),true)
+        assert.equal(JSON.stringify(rowBody).includes(issuedBody.data.token),false)
+        const eventResponse=await enabledGateway.fetch(new Request(origin+'/api/collector/v1/events',{method:'POST',headers:{authorization:`Bearer ${issuedBody.data.token}`,'content-type':'application/json'},body:JSON.stringify({events:[{eventId:'synthetic-managed-source',timestamp:new Date().toISOString(),event:'Synthetic web connection check',source:sourceName,host:'trial.example.test',severity:'low'}]})}))
+        assert.equal(eventResponse.status,202)
+        assert.equal((await admin.query('SELECT count(*) FROM public.events WHERE workspace_id=$1 AND source=$2',[fixture.workspaceId,sourceName])).rows[0].count,'1')
+        await admin.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now()-interval \'6 minutes\' WHERE "userId"=$1',[adminUser.id])
+        const stale=await enabledAdmin.request('/api/workspace/v1/sources',{source:'stale-mfa-test',ttlHours:24})
+        assert.equal(stale.status,403)
+        const analyst=users.analyst.client
+        assert.equal((await analyst.request('/api/workspace/v1/sources',{source:'role-denied-test',ttlHours:24})).status,403)
+        const revoked=await enabledAdmin.request(`/api/workspace/v1/sources/${issuedBody.data.id}`,undefined,{origin},'DELETE')
+        assert.equal(revoked.status,403,'stale MFA must also block revocation')
+        assert.equal((await admin.query('SELECT revoked_at FROM public.collector_credentials WHERE workspace_id=$1 AND id=$2',[fixture.workspaceId,issuedBody.data.id])).rows[0].revoked_at,null)
+        const freshAdmin=new Client(enabledGateway)
+        assert.equal((await freshAdmin.request('/api/auth/sign-in/email',{email:adminUser.email,password:adminUser.password})).status,200)
+        assert.equal((await freshAdmin.request('/api/auth/two-factor/verify-totp',{code:totp(adminUser.secret)})).status,200)
+        const revoke=await freshAdmin.request(`/api/workspace/v1/sources/${issuedBody.data.id}`,undefined,{origin},'DELETE')
+        assert.equal(revoke.status,200,JSON.stringify(await revoke.clone().json()))
+        assert.ok((await admin.query('SELECT revoked_at FROM public.collector_credentials WHERE workspace_id=$1 AND id=$2',[fixture.workspaceId,issuedBody.data.id])).rows[0].revoked_at)
+        const afterRevoke=await enabledGateway.fetch(new Request(origin+'/api/collector/v1/events',{method:'POST',headers:{authorization:`Bearer ${issuedBody.data.token}`,'content-type':'application/json'},body:JSON.stringify({events:[{eventId:'synthetic-after-revoke',timestamp:new Date().toISOString(),event:'Synthetic revoked connection check',source:sourceName,host:'trial.example.test',severity:'low'}]})}))
+        assert.equal(afterRevoke.status,401)
+      }finally{await enabledGateway.close()}
     })
     await t.test('role-negative mutations, operations, audit and cross-workspace references',async()=>{
       const findings=await (await users.admin.client.request('/api/workspace/v1/findings')).json();const findingId=findings.data[0].id
@@ -149,8 +237,16 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       assert.equal((await users.viewer.client.request('/api/workspace/v1/cases',{title:'Forge role',role:'admin',workspaceId:randomUUID(),findingId})).status,403)
     })
     await t.test('case update permissions are enforced for each role',async()=>{
-      const data=await (await users.admin.client.request('/api/workspace/v1/cases')).json();const id=data.data[0].id
-      for(const role of ['admin','analyst','viewer'])assert.equal((await users[role].client.request('/api/workspace/v1/cases/'+id,{note:'Verified case update'},{},'PATCH')).status,role==='viewer'?403:200)
+      const response=await users.admin.client.request('/api/workspace/v1/cases');const data=await response.json() as {data?:{id:string;version:number}[];error?:{code:string}}
+      assert.equal(response.status,200,`Case list failed safely: ${data.error?.code ?? 'unexpected response'}`)
+      assert.ok(data.data?.[0]?.id,'Case list should return the cases created by the previous permission check')
+      const {id}=data.data[0]
+      let version=data.data[0].version
+      for(const role of ['admin','analyst','viewer']) {
+        const update=await users[role].client.request('/api/workspace/v1/cases/'+id,{note:'Verified case update',version},{},'PATCH')
+        assert.equal(update.status,role==='viewer'?403:200)
+        if(role!=='viewer')version=((await update.json()) as {data:{version:number}}).data.version
+      }
     })
     await t.test('encoded admin-only routes cannot bypass role checks',async()=>{
       for(const role of ['analyst','viewer'])for(const path of ['/%61udit','/%6fperations'])assert.equal((await users[role].client.request('/api/workspace/v1'+path)).status,400)
@@ -270,6 +366,16 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         await restricted.query("INSERT INTO sentinel_identity.security_audit(action,user_id,success) VALUES ('fixture.acl',$1,true)",[users.admin.id])
         for(const sql of ['UPDATE sentinel_identity.memberships SET active=false','UPDATE sentinel_identity.security_audit SET success=false','DELETE FROM sentinel_identity.security_audit','TRUNCATE sentinel_identity.security_audit','SELECT * FROM public.cases'])await assert.rejects(restricted.query(sql))
       }finally{await restricted.end()}
+      const telemetry=new Pool({connectionString:env.DATABASE_URL,ssl:false,max:1})
+      try {
+        assert.ok((await telemetry.query('SELECT id,name FROM sentinel_identity."user" LIMIT 1')).rowCount)
+        assert.equal((await telemetry.query("SELECT has_function_privilege(current_user,'public.issue_collector_credential(uuid,text,text,integer,text)','EXECUTE') AS allowed")).rows[0].allowed,true)
+        await assert.rejects(telemetry.query("INSERT INTO public.collector_credentials(id,workspace_id,source,token_hash,expires_at) VALUES($1,$2,'direct-test',$3,now()+interval '1 hour')",[randomUUID(),fixture.workspaceId,createHash('sha256').update(randomBytes(32)).digest('hex')]))
+        await assert.rejects(telemetry.query('UPDATE public.collector_credentials SET revoked_at=now() WHERE false'))
+        await assert.rejects(telemetry.query('SELECT email FROM sentinel_identity."user" LIMIT 1'))
+        await assert.rejects(telemetry.query('SELECT password FROM sentinel_identity.account LIMIT 1'))
+        await assert.rejects(telemetry.query('SELECT secret FROM sentinel_identity."twoFactor" LIMIT 1'))
+      } finally { await telemetry.end() }
     })
     await t.test('tampered session cookies cannot authenticate',async()=>{
       const client=await signIn('admin')
@@ -341,7 +447,7 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       const child=spawn(process.execPath,['build/server/node.js'],{env:{...runtime,SENTINEL_PORT:new URL(origin).port},stdio:'ignore'})
       try {
         let ready=false;for(let i=0;i<50;i++){try{ready=(await fetch(origin+'/api/v1/health')).ok}catch{}if(ready)break;await new Promise(r=>setTimeout(r,100))}assert.ok(ready,'standalone server must start')
-        const result=await execFile(process.env.SENTINEL_TEST_PYTHON??'python3',['scripts/identity_browser_audit.py'],{env:{...process.env,VEYCORD_AUDIT_URL:origin,SENTINEL_IDENTITY_FIXTURE:input},timeout:45000});assert.match(result.stdout,/"passed": true/);if(controlFailure)throw controlFailure
+        const result=await new Promise<{stdout:string}>((resolve,reject)=>execFile(process.env.SENTINEL_TEST_PYTHON??'python3',['scripts/identity_browser_audit.py'],{env:{...process.env,VEYCORD_AUDIT_URL:origin,SENTINEL_IDENTITY_FIXTURE:input},timeout:45000},(error,stdout)=>error?reject(error):resolve({stdout})));assert.match(result.stdout,/"passed": true/);if(controlFailure)throw controlFailure
       } finally{clearInterval(timer);child.kill('SIGTERM');await new Promise<void>(resolve=>{if(child.exitCode!==null)resolve();else child.once('exit',()=>resolve())})}
     })
   } finally{await gateway.close();await fixture.close()}
