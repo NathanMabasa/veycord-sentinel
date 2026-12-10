@@ -1,10 +1,12 @@
 import type { PoolConfig } from 'pg'
 import { assertDatabaseUrlParameters } from '../database-url-policy.js'
+import { TRUSTED_IP_HEADERS, type TrustedIpHeader } from './request-budget.js'
 
 export type IdentityConfig = {
   origin: string; secret: string; database: string; local: boolean; workspaceId: string
   email: { accountId: string; token: string; from: string } | null
   turnstile: { siteKey: string; secret: string } | null
+  trustedIpHeader: TrustedIpHeader | null
 }
 export function identityConfig(env: Record<string, string | undefined>): IdentityConfig | null {
   if (env.SENTINEL_AUTH_ENABLED === undefined || env.SENTINEL_AUTH_ENABLED === 'false') return null
@@ -34,7 +36,11 @@ export function identityConfig(env: Record<string, string | undefined>): Identit
       if(!siteKey||!turnstileSecret||siteKey.length<20||siteKey.length>128||turnstileSecret.length<20||turnstileSecret.length>128||!/^[A-Za-z0-9_-]+$/.test(siteKey)||!/^[A-Za-z0-9_-]+$/.test(turnstileSecret))throw new Error()
       return {siteKey,secret:turnstileSecret}
     })()
-    return { origin: url.origin, secret, database, local: localDatabase, workspaceId, email, turnstile }
+    const headerSetting=env.SENTINEL_TRUSTED_IP_HEADER
+    const trustedIpHeader=headerSetting===undefined||headerSetting===''?null:TRUSTED_IP_HEADERS.find(header=>header===headerSetting)
+    // A client that can reach the origin directly could forge the header, so trust needs a loopback-only listener.
+    if(trustedIpHeader===undefined||(trustedIpHeader&&env.SENTINEL_ALLOW_NETWORK_BIND==='true'))throw new Error()
+    return { origin: url.origin, secret, database, local: localDatabase, workspaceId, email, turnstile, trustedIpHeader }
   } catch { throw new Error('Identity configuration is incomplete or unsafe') }
 }
 

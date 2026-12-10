@@ -6,6 +6,7 @@ import { identityPoolOptions, type IdentityConfig } from './config.js'
 import { makeIdentity } from './options.js'
 import { createVerificationMailer } from './email.js'
 import { verifySignupChallenge } from './turnstile.js'
+import { budgetBuckets, clientNetworks, type Budget } from './request-budget.js'
 
 const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/events', '/findings', '/cases', '/members', '/sources'])
 const CASE_ITEM = /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -42,6 +43,25 @@ export async function createIdentityService(config: IdentityConfig) {
   } catch { await pool.end(); throw new Error('Identity database schema or runtime privileges are invalid') }
   const mailer = createVerificationMailer(config)
   const auth = makeIdentity(config, pool, { mailer })
+  async function overBudget(budgets: Budget[]) {
+    if(!budgets.length)return false
+    const rows=(await pool.query<{ bucket:string; attempts:number }>(`INSERT INTO sentinel_identity.request_budget (bucket,started_at,attempts) SELECT key,date_trunc('minute',now()),1 FROM unnest($1::text[]) AS key ON CONFLICT(bucket) DO UPDATE SET attempts=CASE WHEN request_budget.started_at<date_trunc('minute',now()) THEN 1 ELSE request_budget.attempts+1 END, started_at=date_trunc('minute',now()) RETURNING bucket,attempts`,[budgets.map(budget=>budget.key)])).rows
+    const attempts=new Map(rows.map(row=>[row.bucket,row.attempts]))
+    return budgets.some(budget=>(attempts.get(budget.key)??0)>budget.limit)
+  }
+  let lastSweep=0
+  // Per-client rows would otherwise accumulate for every address that ever called. Locked rows are skipped so the
+  // sweep never waits on, or deadlocks with, a request that is charging the same bucket.
+  async function sweepExpiredBudgets() {
+    if(Date.now()-lastSweep<60000)return
+    lastSweep=Date.now()
+    try {
+      for(let batch=0;batch<20;batch++){
+        const deleted=await pool.query(`DELETE FROM sentinel_identity.request_budget WHERE ctid IN (SELECT ctid FROM sentinel_identity.request_budget WHERE started_at<now()-interval '10 minutes' LIMIT 5000 FOR UPDATE SKIP LOCKED)`)
+        if((deleted.rowCount??0)<5000)break
+      }
+    } catch { /* A missed sweep only delays cleanup; the next pass retries. */ }
+  }
   async function audit(action: string, userId: string | null, success: boolean) {
     await pool.query('INSERT INTO sentinel_identity.security_audit (action,user_id,success) VALUES ($1,$2,$3)', [action,userId,success])
   }
@@ -87,9 +107,10 @@ export async function createIdentityService(config: IdentityConfig) {
         if(!current?.mfa || !current.verifiedAt || Date.now()-current.verifiedAt.getTime()>300000) return identityError(403,'FRESH_MFA_REQUIRED','Verify an authenticator code before changing account security')
         if(path==='/change-password')body.revokeOtherSessions=true
       }
-      const bucket=createHash('sha256').update(path).digest('hex')
-      const count=(await pool.query<{ attempts:number }>(`INSERT INTO sentinel_identity.request_budget (bucket,started_at,attempts) VALUES ($1,date_trunc('minute',now()),1) ON CONFLICT(bucket) DO UPDATE SET attempts=CASE WHEN request_budget.started_at<date_trunc('minute',now()) THEN 1 ELSE request_budget.attempts+1 END, started_at=date_trunc('minute',now()) RETURNING attempts`,[bucket])).rows[0].attempts
-      if(count>30)return identityError(429,'RATE_LIMITED','Too many authentication requests. Wait a minute and try again.')
+      const networks=config.trustedIpHeader?clientNetworks(request.headers.get(config.trustedIpHeader))??['unidentified']:null
+      const budgets=budgetBuckets(path,networks,body.email)
+      await sweepExpiredBudgets()
+      if(await overBudget(budgets.filter(budget=>budget.phase==='client'))||await overBudget(budgets.filter(budget=>budget.phase==='account')))return identityError(429,'RATE_LIMITED','Too many authentication requests. Wait a minute and try again.')
       if(path==='/confirm-email') {
         const token=body.token
         if(typeof token!=='string'||token.length>2048||!/^[A-Za-z0-9._-]+$/.test(token))return identityError(400,'EMAIL_CONFIRMATION_INVALID','This confirmation link is invalid or expired. Sign in to request a new one.')

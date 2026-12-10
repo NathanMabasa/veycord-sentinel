@@ -46,9 +46,9 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       await admin.query('DROP FUNCTION IF EXISTS sentinel_identity.signup_invite_valid(text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.issue_signup_invite(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.reserve_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_reserved_signup_invite(text,text);DROP TABLE IF EXISTS sentinel_identity.signup_invites CASCADE;DROP TABLE IF EXISTS sentinel_identity.workspace_directory CASCADE;DROP TABLE sentinel_identity.workspace_budget');await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version>1')
       await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)
       await fixture.setup();await fixture.setup()
-      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6])
-      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (7)')
-      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=7')}
+      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7])
+      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (8)')
+      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=8')}
     })
     await t.test('anonymous, alternative routes, origin, content type and body bounds fail closed',async()=>{
       const client=new Client();assert.equal((await client.request('/api/workspace/v1/summary')).status,401)
@@ -411,6 +411,31 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       await admin.query("INSERT INTO sentinel_identity.memberships(user_id,workspace_id,role) VALUES ($1,$2,'admin')",[users.admin.id,other])
       await admin.query('UPDATE sentinel_identity.memberships SET active=false WHERE user_id=$1 AND workspace_id=$2',[users.admin.id,fixture.workspaceId])
       try{assert.equal((await client.request('/api/workspace/v1/summary')).status,403)}finally{await admin.query('UPDATE sentinel_identity.memberships SET active=true WHERE user_id=$1 AND workspace_id=$2',[users.admin.id,fixture.workspaceId])}
+    })
+    await t.test('per-client and per-account auth budgets stop one client from locking everyone out',async()=>{
+      const trusted=createGateway({...env,SENTINEL_TRUSTED_IP_HEADER:'cf-connecting-ip'})
+      const attempt=(ip:string,email:string)=>new Client(trusted).request('/api/auth/sign-in/email',{email,password:'not-the-password-123'},{'cf-connecting-ip':ip})
+      await admin.query("INSERT INTO sentinel_identity.request_budget(bucket,started_at,attempts) VALUES ('stale-synthetic-bucket',now()-interval '1 hour',1)")
+      assert.equal((await attempt('203.0.113.50','flood-sweep@example.test')).status,401)
+      assert.equal((await admin.query("SELECT count(*) FROM sentinel_identity.request_budget WHERE bucket='stale-synthetic-bucket'")).rows[0].count,'0','expired budget rows are swept so distinct clients cannot grow the table forever')
+      for(let i=0;i<19;i++)assert.equal((await attempt('203.0.113.50',`flood-${i}@example.test`)).status,401)
+      const accountRows=(await admin.query('SELECT count(*) FROM sentinel_identity.request_budget')).rows[0].count
+      assert.equal((await attempt('203.0.113.50','flood-final@example.test')).status,429,'the flooding client is limited')
+      assert.equal((await admin.query('SELECT count(*) FROM sentinel_identity.request_budget')).rows[0].count,accountRows,'a refused client creates no account budget rows')
+      const other=await new Client(trusted).request('/api/auth/sign-in/email',{email:users.admin.email,password:users.admin.password},{'cf-connecting-ip':'198.51.100.20'})
+      assert.equal(other.status,200,'a different client can still sign in')
+      await resetBudgets()
+      for(let i=0;i<10;i++)assert.equal((await attempt('192.0.2.66',users.viewer.email)).status,401)
+      assert.equal((await attempt('192.0.2.66',users.viewer.email)).status,429,'one network is capped per account')
+      const victim=await new Client(trusted).request('/api/auth/sign-in/email',{email:users.viewer.email,password:users.viewer.password},{'cf-connecting-ip':'198.51.100.77'})
+      assert.equal(victim.status,200,'guessing from another network does not lock the account owner out')
+      await resetBudgets()
+      for(let i=0;i<60;i++)assert.equal((await attempt(`10.${Math.floor(i/250)}.${i%250}.9`,users.analyst.email)).status,401)
+      assert.equal((await attempt('10.9.9.9',users.analyst.email)).status,429,'distributed guessing against one account is capped')
+      await resetBudgets()
+      const forged=(ip:string)=>new Client().request('/api/auth/sign-in/email',{email:`forged-${ip}@example.test`,password:'not-the-password-123'},{'cf-connecting-ip':ip})
+      for(let i=0;i<30;i++)assert.equal((await forged(`192.0.2.${i+1}`)).status,401)
+      assert.equal((await forged('192.0.2.200')).status,429,'without the trusted setting a forged header earns no separate allowance')
     })
     await t.test('shared auth budget rejects exhausted routes and security audit retains attribution',async()=>{
       const bucket=createHash('sha256').update('/sign-in/email').digest('hex')

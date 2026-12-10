@@ -18,7 +18,7 @@ try {
     await client.query('CREATE TABLE IF NOT EXISTS sentinel_identity.schema_version (version integer PRIMARY KEY)')
     const applied = (await client.query<{version:number}>('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(row=>row.version)
     if (applied.some((version,index)=>version!==index+1) || applied.length>IDENTITY_SCHEMA_VERSION) throw new Error('Unsupported identity schema version')
-    const migrations = ['001_schema.sql', '002_workspace_budgets.sql', '003_telemetry_user_lookup.sql', '004_signup_invites.sql', '005_email_verification.sql', '006_verify_existing_members.sql']
+    const migrations = ['001_schema.sql', '002_workspace_budgets.sql', '003_telemetry_user_lookup.sql', '004_signup_invites.sql', '005_email_verification.sql', '006_verify_existing_members.sql', '007_request_budget_cleanup_index.sql']
     for (let index=applied.length;index<IDENTITY_SCHEMA_VERSION;index++) {
       await client.query(await readFile(new URL(migrations[index],import.meta.url),'utf8'))
       await client.query('INSERT INTO sentinel_identity.schema_version VALUES ($1)',[index+1])

@@ -35,8 +35,11 @@ export function makeIdentity(config: IdentityConfig, pool: Pool, options: Identi
       mfaVerifiedAt: { type: 'date', required: false, input: false },
       lastActiveAt: { type: 'date', required: true, input: false, defaultValue: () => new Date() },
     } },
-    advanced: { useSecureCookies: config.origin.startsWith('https:'), cookiePrefix: 'veycord', defaultCookieAttributes: { httpOnly: true, sameSite: 'lax', path: '/' }, ipAddress: { ipAddressHeaders: [] } },
-    rateLimit: { enabled: true, storage: 'database', window: 60, max: 30 },
+    advanced: { useSecureCookies: config.origin.startsWith('https:'), cookiePrefix: 'veycord', defaultCookieAttributes: { httpOnly: true, sameSite: 'lax', path: '/' }, ipAddress: { ipAddressHeaders: [], disableIpTracking: true } },
+    // The identity service enforces per-client, per-account and route budgets before Better Auth runs. Without a
+    // client address the built-in limiter would share one bucket across every user, and giving it the address
+    // would also store it on each session.
+    rateLimit: { enabled: false },
     plugins: [twoFactor({ issuer: 'Veycord Sentinel', skipVerificationOnEnable: false, twoFactorCookieMaxAge: 300 })],
   })
 }

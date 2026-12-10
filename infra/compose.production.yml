@@ -44,6 +44,8 @@ services:
       SENTINEL_HOST: 127.0.0.1
       SENTINEL_PORT: "8787"
       SENTINEL_ALLOW_NETWORK_BIND: "false"
+      # Safe only because the app listens on loopback and cloudflared is the sole client.
+      SENTINEL_TRUSTED_IP_HEADER: cf-connecting-ip
       SENTINEL_TLS_CERT_FILE: /run/secrets/cloudflare_origin_certificate
       SENTINEL_TLS_KEY_FILE: /run/secrets/cloudflare_origin_private_key
     secrets:
