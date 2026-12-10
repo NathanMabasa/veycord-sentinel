@@ -7,6 +7,8 @@ import { MAX_BODY_BYTES, ValidationError, parseEventBatch } from './private-vali
 import { StoreInputError, StoreQuotaError } from './storage/postgres-store.js'
 
 export interface CollectorStore {
+  resolveCollectorWorkspace(hash: string): Promise<string | null>
+  runInWorkspace<T>(workspaceId: string, operation: () => Promise<T>): Promise<T>
   authorizeCollector(hash: string): Promise<CollectorDecision>
   ingestFromCollector(hash: string, events: EventInput[], matches: DetectionMatch[][]): Promise<{ accepted: number; duplicates: number; findings: number }>
 }
@@ -71,22 +73,28 @@ export function createCollectorApi(store: CollectorStore) {
     const header = c.req.header('authorization') ?? ''
     const token = header.startsWith('Bearer ') ? header.slice(7) : ''
     if (!COLLECTOR_TOKEN_PATTERN.test(token)) throw new CollectorDeniedError()
-    const decision = await store.authorizeCollector(collectorTokenHash(token))
-    if (!decision) throw new CollectorDeniedError()
-    if (!decision.allowed) {
-      c.header('Retry-After', String(decision.retryAfterSeconds))
-      return c.json({ error: { code: 'RATE_LIMITED', message: 'Collector request limit exceeded' } }, 429)
-    }
+    const hash=collectorTokenHash(token)
+    const workspaceId=await store.resolveCollectorWorkspace(hash)
+    if(!workspaceId)throw new CollectorDeniedError()
     const declared = c.req.header('content-length')
     if (declared !== undefined && !/^\d+$/.test(declared)) throw new ValidationError()
     if ((declared !== undefined && Number(declared) > MAX_BODY_BYTES) || c.req.header('content-encoding') !== undefined) {
       return c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Send bounded uncompressed JSON' } }, 413)
     }
-    await next()
+    return store.runInWorkspace(workspaceId,async()=>{
+      const decision = await store.authorizeCollector(hash)
+      if (!decision) throw new CollectorDeniedError()
+      if (!decision.allowed) {
+        c.header('Retry-After', String(decision.retryAfterSeconds))
+        return c.json({ error: { code: 'RATE_LIMITED', message: 'Collector request limit exceeded' } }, 429)
+      }
+      await next()
+    })
   }, async c => {
     if (!/^application\/json(?:\s*;\s*charset\s*=\s*"?utf-8"?)?\s*$/i.test(c.req.header('content-type') ?? '')) throw new ValidationError()
     const events = await readCollectorBatch(c.req.raw)
-    const hash = collectorTokenHash(c.req.header('authorization')!.slice(7))
+    const token = c.req.header('authorization')!.slice(7)
+    const hash = collectorTokenHash(token)
     // Storage rechecks the credential under lock before committing any event.
     const data = await store.ingestFromCollector(hash, events, events.map(evaluateEvent))
     return c.json({ data }, 202)

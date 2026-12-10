@@ -7,6 +7,8 @@ const event = { eventId:'test-1',timestamp:'2026-11-02T10:00:00Z',source:'linux-
 function fixture(overrides: Partial<CollectorStore> = {}) {
   let ingested = 0
   const app = createCollectorApi({
+    resolveCollectorWorkspace:async()=> '00000000-0000-4000-8000-000000000001',
+    runInWorkspace:async(_workspaceId,operation)=>operation(),
     authorizeCollector:async()=>({allowed:true,source:'linux-auth',id:'synthetic-id'}),
     ingestFromCollector:async()=>{ingested++;return {accepted:1,duplicates:0,findings:0}},
     ...overrides,
@@ -64,4 +66,12 @@ test('collector concurrency is bounded and capacity is released when requests fa
   const busy=await f.send();assert.equal(busy.status,503);assert.equal(busy.headers.get('retry-after'),'1')
   release();assert.ok((await Promise.all(requests)).every(r=>r.status===401))
   assert.equal((await f.send()).status,401)
+})
+
+test('collector tenant is derived from the presented credential and only then enters tenant context',async()=>{
+  const workspaceId='00000000-0000-4000-8000-000000000123';let scoped=''
+  const f=fixture({resolveCollectorWorkspace:async()=>workspaceId,runInWorkspace:async(id,operation)=>{scoped=id;return operation()}})
+  assert.equal((await f.send()).status,202)
+  assert.equal(scoped,workspaceId)
+  assert.equal((await fixture({resolveCollectorWorkspace:async()=>null}).send()).status,401)
 })

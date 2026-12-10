@@ -4,10 +4,13 @@ import { HTTPException } from "hono/http-exception";
 import { bearerAuth } from "hono/bearer-auth";
 import { bodyLimit } from "hono/body-limit";
 import type { DataStore, EventInput } from "./data-model.js";
+import { randomUUID } from 'node:crypto'
+import { collectorTokenHash, newCollectorToken } from './collector-contract.js'
 import {
   StoreInputError,
   StoreNotFoundError,
   StoreQuotaError,
+  CaseConflictError,
 } from "./storage/postgres-store.js";
 import { evaluateEvent, listRuleCatalog } from "./detections.js";
 import {
@@ -80,11 +83,17 @@ export function createPrivateApi({
   prefix = "/api/private/v1",
   authenticate,
   consumeBudget,
+  issueInvitation,
+  manageCollector,
+  collectorEnabled = false,
 }: {
   store: DataStore;
   token: string;
   prefix?: "/api/private/v1" | "/api/workspace/v1";
   authenticate?: MiddlewareHandler;
+  issueInvitation?: (request:Request,input:{email:string;role:'admin'|'analyst'|'viewer'})=>Promise<{workspaceName:string;workspaceId:string;expiresAt:string;signupUrl:string}|null>;
+  manageCollector?: (request: Request) => Promise<boolean>
+  collectorEnabled?: boolean
   consumeBudget?: (kind: WorkspaceBudgetKind, context: Context) => Promise<BudgetDecision>;
 }): Hono {
   const PREFIX = prefix;
@@ -209,6 +218,7 @@ export function createPrivateApi({
       if (error instanceof StoreInputError) return errorResponse(c, 400, "INVALID_ARGUMENT", "Request could not be validated");
       if (error instanceof StoreNotFoundError) return errorResponse(c, 404, "NOT_FOUND", "Record not found");
       if (error instanceof StoreQuotaError) return errorResponse(c, 409, "QUOTA_EXCEEDED", "A configured workspace storage limit has been reached");
+      if (error instanceof CaseConflictError) return errorResponse(c, 409, "CASE_CONFLICT", "This case changed since you loaded it. Refresh the case before saving again.");
       return errorResponse(
         c,
         503,
@@ -288,6 +298,66 @@ export function createPrivateApi({
     return result instanceof Response ? result : c.json({ data: result });
   });
 
+  app.get(`${PREFIX}/members`, rateLimit("read"), async (c) => {
+    if (new URL(c.req.url).search) throw new ValidationError();
+    const result = await withStore(c, () => store.listMembers());
+    return result instanceof Response ? result : c.json({ data: result });
+  });
+
+  if (manageCollector) {
+    app.get(`${PREFIX}/sources`, rateLimit('read'), async c => {
+      if (new URL(c.req.url).search) throw new ValidationError()
+      const result = await withStore(c, () => store.listCollectorSources())
+      return result instanceof Response ? result : c.json({ data: { enabled: collectorEnabled, sources: result } })
+    })
+    app.post(`${PREFIX}/sources`, sameOriginMutation, rateLimit('case-write'), validateContentLength, bodyLimitMiddleware, async c => {
+      if (new URL(c.req.url).search) throw new ValidationError()
+      if (!collectorEnabled) return errorResponse(c, 503, 'COLLECTOR_DISABLED', 'Source connections are not enabled on this installation yet')
+      const value = await parseJson(c)
+      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ValidationError()
+      const body = value as Record<string, unknown>
+      if (Object.keys(body).some(key => !['source','ttlHours'].includes(key)) || typeof body.source !== 'string' || !/^[a-z][a-z0-9._-]{0,79}$/.test(body.source) || !Number.isInteger(body.ttlHours) || Number(body.ttlHours) < 1 || Number(body.ttlHours) > 2160) throw new ValidationError()
+      const mfa = await manageCollector(c.req.raw)
+      if (!mfa) return errorResponse(c, 403, 'FRESH_MFA_REQUIRED', 'An administrator must confirm a current authenticator code before creating a source key')
+      const token = newCollectorToken()
+      const result = await withStore(c, () => store.issueCollectorSource({ source: body.source as string, ttlHours: Number(body.ttlHours), tokenHash: collectorTokenHash(token), id: randomUUID() }))
+      if (result instanceof Response) return result
+      if (!result) return errorResponse(c, 409, 'SOURCE_LIMIT', 'Could not create a source key. Check workspace limits and administrator access.')
+      return c.json({ data: { ...result, token } }, 201)
+    })
+    app.delete(`${PREFIX}/sources/:id`, sameOriginMutation, rateLimit('case-write'), async c => {
+      if (new URL(c.req.url).search) throw new ValidationError()
+      const id = c.req.param('id')
+      if (!isUuid(id)) throw new ValidationError()
+      if (!(await manageCollector(c.req.raw))) return errorResponse(c, 403, 'FRESH_MFA_REQUIRED', 'An administrator must confirm a current authenticator code before revoking a source key')
+      const result = await withStore(c, () => store.revokeCollectorSource(id))
+      if (result instanceof Response) return result
+      return result ? c.json({ data: { revoked: true } }) : errorResponse(c, 404, 'NOT_FOUND', 'Source key not found')
+    })
+  }
+
+  if(issueInvitation)app.post(`${PREFIX}/invitations`,sameOriginMutation,rateLimit("case-write"),validateContentLength,bodyLimitMiddleware,async c=>{
+    if(new URL(c.req.url).search)throw new ValidationError()
+    const value=await parseJson(c)
+    if(!value||typeof value!=='object'||Array.isArray(value))throw new ValidationError()
+    const body=value as Record<string,unknown>
+    if(Object.keys(body).some(key=>!['email','role'].includes(key))||typeof body.email!=='string'||body.email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)||!['admin','analyst','viewer'].includes(String(body.role)))throw new ValidationError()
+    const result=await issueInvitation(c.req.raw,{email:body.email.trim().toLowerCase(),role:body.role as 'admin'|'analyst'|'viewer'})
+    if(!result)return errorResponse(c,403,'ACCESS_DENIED','A workspace administrator must verify their authenticator before creating invitations')
+    return c.json({data:result},201)
+  })
+
+  app.get(`${PREFIX}/cases/:id/report`, rateLimit("read"), async (c) => {
+    if (new URL(c.req.url).search) throw new ValidationError();
+    const id = c.req.param("id");
+    if (!isUuid(id)) throw new ValidationError();
+    const result = await withStore(c, () => store.caseReport(id));
+    if (result instanceof Response) return result;
+    if (!result) return errorResponse(c, 404, "NOT_FOUND", "Case not found");
+    if (result.linkedEvent) result.linkedEvent = { ...result.linkedEvent, user: undefined, srcIp: undefined, attributes: {}, raw: undefined };
+    return c.json({ data: result });
+  });
+
   app.post(
     `${PREFIX}/cases`,
     sameOriginMutation,
@@ -336,6 +406,10 @@ export function createPrivateApi({
       path === `${PREFIX}/events` ||
       path === `${PREFIX}/findings` ||
       path === `${PREFIX}/cases` ||
+      path === `${PREFIX}/members` ||
+      (manageCollector && (path === `${PREFIX}/sources` || new RegExp(`^${PREFIX}/sources/[^/]+$`).test(path))) ||
+      (issueInvitation && path === `${PREFIX}/invitations`) ||
+      new RegExp(`^${PREFIX}/cases/[^/]+/report$`).test(path) ||
       new RegExp(`^${PREFIX}/cases/[^/]+$`).test(path);
     if (!known)
       return errorResponse(c, 404, "NOT_FOUND", "API route not found");
@@ -345,9 +419,17 @@ export function createPrivateApi({
         ? "GET, HEAD, POST"
         : path === `${PREFIX}/cases`
           ? "GET, HEAD, POST"
-          : path.startsWith(`${PREFIX}/cases/`)
-            ? "PATCH"
-            : "GET, HEAD",
+          : new RegExp(`^${PREFIX}/cases/[^/]+/report$`).test(path)
+            ? "GET, HEAD"
+            : path === `${PREFIX}/invitations`
+              ? "POST"
+              : path === `${PREFIX}/sources`
+                ? "GET, HEAD, POST"
+                : new RegExp(`^${PREFIX}/sources/[^/]+$`).test(path)
+                  ? "DELETE"
+            : path.startsWith(`${PREFIX}/cases/`)
+              ? "GET, HEAD, PATCH"
+              : "GET, HEAD",
     );
     return errorResponse(c, 405, "METHOD_NOT_ALLOWED", "Method not allowed");
   });

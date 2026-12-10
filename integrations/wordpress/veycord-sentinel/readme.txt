@@ -1,0 +1,73 @@
+=== Veycord Sentinel ===
+Contributors: veycord
+Tags: security, monitoring, audit, siem
+Requires at least: 6.4
+Requires PHP: 7.4
+Stable tag: 0.1.0
+License: GPL-3.0-or-later
+License URI: https://www.gnu.org/licenses/gpl-3.0.html
+
+A lightweight local WordPress activity log, with optional connection to your Veycord Sentinel collector.
+
+== Description ==
+
+Veycord Sentinel is an early, self-hosted security monitoring project. This plugin works in two modes:
+
+* Standalone: keep a small local activity list and simple counts in WordPress.
+* Connected: send selected WordPress activity to the collector API on your own Sentinel installation. Sentinel adds workspace-wide event search, authored security checks, findings, and investigation cases.
+
+Neither mode scans WordPress files, identifies all vulnerabilities, or automatically changes your site.
+
+Automatic event delivery stays off until an administrator configures the collector and enables it in Settings > Veycord Sentinel. No request is made on plugin activation. The collector token is defined in wp-config.php and is never stored in WordPress options. Standalone local activity capture is enabled by default, can be disabled, and stores at most 100 recent event summaries. The “Send a synthetic test event” button makes one explicit outbound request when clicked, even before regular delivery is enabled.
+
+Events exclude usernames, email addresses, user IDs, visitor IP addresses, request URLs, referrers, passwords, post content, plugin names, and raw request data. Events include the configured source name, the WordPress site's hostname, a generated event ID, event time, a fixed event description, and a small category/action/outcome value. A synthetic test event can be sent manually from the settings page.
+
+The plugin queues at most 100 events in the local WordPress database and sends batches using WordPress Cron. Events may be delayed on low-traffic sites. Queue overflow is counted and drops new events. This is best-effort delivery, not a durable audit archive. Configure a real system scheduler for low-traffic WordPress installations.
+
+== Installation ==
+
+1. Install this directory as a plugin in your WordPress installation.
+2. In the private Sentinel installation, enable the collector and issue a source-bound collector credential. Follow the Sentinel collector guide: https://github.com/NathanMabasa/veycord-sentinel/blob/main/docs/COLLECTORS.md
+3. Add the following constants to wp-config.php above the “stop editing” line. Keep the token private and use a source slug that exactly matches the source used when the credential was issued.
+
+   define( 'VEYCORD_SENTINEL_URL', 'https://sentinel.example.org/api/collector/v1/events' );
+   define( 'VEYCORD_SENTINEL_TOKEN', 'vsc_REPLACE_TOKEN' );
+   define( 'VEYCORD_SENTINEL_SOURCE', 'wordpress-production' );
+
+4. Open Settings > Veycord Sentinel, review the data disclosure, and enable sending.
+5. Select “Send a synthetic test event” to confirm the private collector accepts the connection. The test event is stored in Sentinel like other events.
+
+HTTP is allowed only for localhost/loopback development. Remote Sentinel URLs must use HTTPS. Redirects are disabled and TLS certificate verification remains enabled.
+
+== Frequently Asked Questions ==
+
+= Does the plugin fix vulnerabilities? =
+
+No. It reports a limited set of runtime and administrative events. It does not inspect source code or configuration, recommend patches, or make changes. Review findings and changes yourself.
+
+= What events are sent? =
+
+Failed and successful sign-ins, password resets, account creation/deletion, plugin activation/deactivation, theme changes, and completed core/plugin/theme updates. The plugin does not claim to correlate separate events into an attack detection.
+
+= Does it contact Veycord's public website? =
+
+No. You configure the URL of your own private Sentinel collector. There is no Veycord-hosted telemetry service in this release.
+
+= What happens if Sentinel is unavailable? =
+
+The plugin retains queued events and retries temporary errors through WordPress Cron. The queue is limited to 100 events. Invalid configuration or rejected data requires administrator action. Queue overflow drops new events and increases the visible dropped count.
+
+= What data is stored locally? =
+
+The local capture/connection settings, recent activity summaries (up to 100), queued event summaries (up to 100), and a small delivery status record are stored in WordPress options. Deactivating the plugin stops scheduled delivery but keeps local history and the queue. Uninstalling removes these plugin options. An administrator can clear local activity from the settings screen.
+
+== Privacy ==
+
+After an administrator configures a private collector and explicitly enables delivery, this plugin sends the event fields described above from the WordPress server to the URL configured in wp-config.php. The Sentinel operator controls that server's access, retention, backups, and privacy terms. The plugin itself does not send personal account identifiers or visitor IP addresses. A site's hostname may still identify the site or its operator.
+
+Add the following to your site's privacy policy if applicable: “This site sends selected WordPress security activity, including event times and the site hostname, to our configured Veycord Sentinel security monitoring server. The site administrator controls the server and its retention settings.”
+
+== Changelog ==
+
+= 0.1.0 =
+* Initial opt-in event adapter for private Veycord Sentinel collector installations.

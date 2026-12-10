@@ -257,12 +257,12 @@ export function parseCaseCreate(value: unknown): CaseCreateInput {
   };
 }
 
-export type CasePatchInput = { note?: string; status?: "open" | "closed" };
+export type CasePatchInput = { note?: string; status?: "open" | "closed"; disposition?: 'undetermined'|'benign'|'confirmed'|'escalated'; assigneeId?: string|null; version: number };
 export function parseCasePatch(value: unknown): CasePatchInput {
   if (
     !isRecord(value) ||
     Object.keys(value).length === 0 ||
-    Object.keys(value).some((key) => !["note", "status"].includes(key))
+    Object.keys(value).some((key) => !["note", "status", "disposition", "assigneeId", "version"].includes(key))
   )
     throw new ValidationError();
   if (value.note !== undefined && !boundedString(value.note, 4_000))
@@ -273,10 +273,16 @@ export function parseCasePatch(value: unknown): CasePatchInput {
     value.status !== "closed"
   )
     throw new ValidationError();
+  if (!Number.isSafeInteger(value.version) || (value.version as number) < 1) throw new ValidationError();
+  if (value.disposition !== undefined && !['undetermined','benign','confirmed','escalated'].includes(String(value.disposition))) throw new ValidationError();
+  if (value.assigneeId !== undefined && value.assigneeId !== null && (typeof value.assigneeId !== 'string' || value.assigneeId.length < 1 || value.assigneeId.length > 128)) throw new ValidationError();
   return {
     ...(typeof value.note === "string" ? { note: value.note } : {}),
     ...(value.status === "open" || value.status === "closed"
       ? { status: value.status }
       : {}),
+    ...(value.disposition === undefined ? {} : { disposition: value.disposition as CasePatchInput['disposition'] }),
+    ...(value.assigneeId === undefined ? {} : { assigneeId: value.assigneeId as string|null }),
+    version: value.version as number,
   };
 }

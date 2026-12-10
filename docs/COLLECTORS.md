@@ -1,11 +1,12 @@
 # Private collector ingestion — first implementation slice
 
-Status2026-11-02: local, opt-in, single configured workspace. This provides machine credentials and a bounded canonical JSON receiver, not a managed collector fleet or a general Syslog/GELF/OTLP listener. Use synthetic data while deployment/security gates remain open. No Graylog source or additional dependency was imported.
+Status2026-12-09: opt-in, tenant-scoped receiver with bounded canonical JSON ingestion. Workspace administrators can issue and revoke source credentials in the authenticated application after fresh MFA; offline operator issuance remains available for recovery and setup. This is not a managed collector fleet or a general Syslog/GELF/OTLP listener. Use synthetic data until deployment/security gates are reviewed. No Graylog source or additional dependency was imported.
 
 ## What the pieces do
 
-- `db/collector-operator.ts`: offline database-administrator issuance/revocation. No browser provisioning endpoint. Issue creates256 random secret bits, stores a SHA-256 digest and writes the credential once to a new private0600 file; it never prints the token. A maximum32 lifetime credential rows per workspace bounds storage until reviewed cleanup exists. Expired/revoked rows count toward that limit.
-- `server/collector-api.ts`: ingest-only `POST /api/collector/v1/events`; no reads, cases or account fallback. Collector bearer tokens use a distinct `vsc_` prefix. The existing operator key and login cookies do not authorize this API.
+- `db/collector-operator.ts`: offline database-administrator issuance/revocation. Issue creates256 random secret bits, stores a SHA-256 digest and writes the credential once to a new private0600 file; it never prints the token. A maximum32 lifetime credential rows per workspace bounds storage until reviewed cleanup exists. Expired/revoked rows count toward that limit.
+- Authenticated workspace source management: only an active workspace administrator can issue/revoke keys, and the identity service requires MFA confirmation within five minutes. The interface displays each key only once; the database keeps a digest. Migration009 adds narrowly scoped security-definer functions instead of direct runtime write privileges. A maximum32 lifetime rows and audit-capacity checks apply here too.
+- `server/collector-api.ts`: ingest-only `POST /api/collector/v1/events`; no reads, cases or account fallback. Collector bearer tokens use a distinct `vsc_` prefix. A global hash lookup resolves a valid credential to one workspace, then the store applies that tenant's RLS and quotas. The event payload, operator key and login cookies cannot choose/authorize this scope.
 - `collector_credentials`: immutable source/workspace binding, expiry/revocation and database-backed request allowance. Runtime may read and update only counter columns; it cannot issue, extend, rebind or revoke a credential. Forced RLS is defense in depth; as elsewhere, possession of the application DB role is a broader trust boundary than an API credential.
 - Existing PostgreSQL ingestion: rechecks credential validity under a row lock before storing the batch, validates every event's source, evaluates existing authored rules and atomically stores events/findings/audit. Ingestion audit identifies the collector's credential ID, never its secret/hash.
 - `scripts/collector-sample.ts`: a synthetic connectivity check using Node's HTTP client. It is not a log tailer/agent. It reads the private credential file, refuses redirects and remote plaintext HTTP, then prints a searchable event ID and safe counts.
@@ -18,20 +19,20 @@ First follow [private workspace setup](PRIVATE-WORKSPACE.md), with separate admi
 npm run db:migrate
 ```
 
-Migration006 adds credential storage and audit actor/actions. Existing routes remain unchanged. The receiver stays off unless `SENTINEL_COLLECTOR_ENABLED=true`; private mode must also be enabled. There is no public Worker receiver. Start the regular Node build with runtime-only configuration and terminate external traffic at a correctly configured HTTPS proxy. Do not put admin URLs or credential/output file paths in the server process.
+Migrations006 and008 add credential storage and globally unique token hashes for tenant resolution; migration009 adds admin-only in-app key management. The receiver and key issue path stay off unless `SENTINEL_COLLECTOR_ENABLED=true`; private mode must also be enabled. There is no public Worker receiver. Start the regular Node build with runtime-only configuration and terminate external traffic at a correctly configured HTTPS proxy. Do not put admin URLs or credential/output file paths in the server process.
 
 Issue a synthetic source credential using the offline admin environment (`.env` is loaded by the operator command):
 
 ```sh
 umask 077
 mkdir -p .data/collector
-printf '%s\n' '{"source":"linux-auth","ttlHours":24}' > .data/collector/issue.json
+printf '%s\n' '{"source":"webapp-production","ttlHours":24,"workspaceId":"COLLEGE_WORKSPACE_UUID"}' > .data/collector/issue.json
 SENTINEL_COLLECTOR_FILE=.data/collector/issue.json \
 SENTINEL_COLLECTOR_OUTPUT=.data/collector/credential.json \
 npm run collector:operator -- issue
 ```
 
-The input must be an owned0600 regular file, at most4KiB, without links. Source is a stable lowercase slug, maximum80 characters. Lifetime is1–2160 hours, default24. Output must not already exist and should be inside a private directory. Do not paste its token into screenshots, shell commands, the browser, Git or logs. If issue fails after writing an output, its database transaction is rolled back: that file is not an active credential. Inspect/remove it privately before retrying with a new output path.
+The input must be an owned0600 regular file, at most4KiB, without links. Source is a stable lowercase slug, maximum80 characters. Lifetime is1–2160 hours, default24. For a college workspace, include its `workspaceId` from the invite output; without it the CLI uses `SENTINEL_WORKSPACE_ID`. The command uses the offline database administrator configuration. Output must not already exist and should be inside a private directory. Do not paste its token into screenshots, shell commands, the browser, Git or logs. If issue fails after writing an output, its database transaction is rolled back: that file is not an active credential. Inspect/remove it privately before retrying with a new output path.
 
 With a regular build and configured `.env.runtime`, enabling the receiver for this process is explicit:
 
@@ -52,7 +53,7 @@ The sample includes a source-reported failure count for the existing experimenta
 
 ## Contract and failure behavior
 
-Authorization: `Authorization: Bearer <collector-token>` in the header only. Send uncompressed UTF-8 `application/json` with the existing `{ "events": [...] }` shape documented in [PRIVATE-API.md](PRIVATE-API.md). Every event must use the enrolled source slug. Workspace identity comes from server configuration, not the payload. Origin/cookie-bearing requests, query parameters and unknown event/envelope fields are rejected.
+Authorization: `Authorization: Bearer <collector-token>` in the header only. Send uncompressed UTF-8 `application/json` with the existing `{ "events": [...] }` shape documented in [PRIVATE-API.md](PRIVATE-API.md). Every event must use the enrolled source slug. Workspace identity comes from the stored credential binding, not the payload or the API host's default workspace. Origin/cookie-bearing requests, query parameters and unknown event/envelope fields are rejected.
 
 Limits:256KiB actual body bytes,1–100 events per batch,10 authenticated requests per database-clock minute per credential (including malformed bodies), eight in-flight receiver requests per gateway instance and a10-second body-read deadline. A counter saturates at11; retries/new sessions/gateway instances cannot reset it. Counter time never moves backward if requests overlap a minute boundary. These bounds do not establish distributed service-wide connection/abuse protection or workload capacity. The existing workspace storage and audit quotas still apply.
 
@@ -74,4 +75,4 @@ Encrypted database backups include credential hashes. Restore revokes all restor
 
 ## Evidence and remaining work
 
-See [Graylog adoption tickets](tickets/GRAYLOG-ADOPTION.md) and `docs/audit/collector-foundation.json` for exact local verification. No production/private lab migration, hosting, GitHub push or publication was performed. Source-health UI, collector selection/packaging, persistent sender spool, processing pipelines, independent review and service-wide abuse/operations evidence remain open. Finance source/build separation and PR16's draft release gates are unaffected.
+See [Graylog adoption tickets](tickets/GRAYLOG-ADOPTION.md) and `docs/audit/collector-foundation.json` for exact local verification. No production/private lab migration, hosting, GitHub push or publication was performed. Persistent sender spool, processing pipelines, independent review and service-wide abuse/operations evidence remain open. The in-app source view reports key status and expiry, not end-to-end source health or guaranteed delivery. Finance source/build separation and PR16's draft release gates are unaffected.

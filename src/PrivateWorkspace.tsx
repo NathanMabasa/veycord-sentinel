@@ -77,10 +77,12 @@ async function fetchWorkspace<T>(
   signal: AbortSignal,
   init?: RequestInit,
   sessionMode = false,
+  workspaceId?: string,
 ): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set("Accept", "application/json");
   if (!sessionMode) headers.set("Authorization", `Bearer ${key}`);
+  if (sessionMode && workspaceId) headers.set("x-veycord-workspace-id", workspaceId);
   if (init?.body) headers.set("Content-Type", "application/json");
   let response: Response;
   try {
@@ -146,11 +148,11 @@ function severityLabel(value: string) {
   return value.slice(0, 1).toUpperCase() + value.slice(1);
 }
 
-export default function PrivateWorkspace({ sessionAccess }: { sessionAccess?: { name: string; role: 'admin' | 'analyst' | 'viewer' } } = {}) {
+export default function PrivateWorkspace({ sessionAccess }: { sessionAccess?: { name: string; role: 'admin' | 'analyst' | 'viewer'; workspaceId?: string } } = {}) {
   const sessionMode = Boolean(sessionAccess);
   const administrator = !sessionAccess || sessionAccess.role === 'admin';
   const canWrite = !sessionAccess || sessionAccess.role !== 'viewer';
-  const requestJson = useCallback(<T,>(path:string,key:string,signal:AbortSignal,init?:RequestInit) => fetchWorkspace<T>(path,key,signal,init,sessionMode),[sessionMode]);
+  const requestJson = useCallback(<T,>(path:string,key:string,signal:AbortSignal,init?:RequestInit) => fetchWorkspace<T>(path,key,signal,init,sessionMode,sessionAccess?.workspaceId),[sessionMode,sessionAccess?.workspaceId]);
   const [keyDraft, setKeyDraft] = useState("");
   // Non-secret mode marker; session requests never attach this value as a credential.
   const [serviceKey, setServiceKey] = useState(sessionMode ? "cookie-session" : "");

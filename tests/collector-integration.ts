@@ -51,7 +51,11 @@ export async function exerciseCollectorIntegration(admin:Pool,runtimeUrl:string,
     assert.equal((await send({events:[{...event,eventId:'spoofed',source:'other-source'}]})).status,400)
     assert.equal((await send({events:[event],workspaceId:randomUUID()})).status,400)
     assert.equal((await send(undefined,newCollectorToken())).status,401)
-    assert.equal((await second.fetch(new Request('http://localhost/api/collector/v1/events',{method:'POST',headers:{authorization:`Bearer ${credential.token}`,'content-type':'application/json'},body:JSON.stringify({events:[event]})}))).status,401)
+    const routedEvent={...event,eventId:'tenant-routing-cross-gateway'}
+    const routed=await second.fetch(new Request('http://localhost/api/collector/v1/events',{method:'POST',headers:{authorization:`Bearer ${credential.token}`,'content-type':'application/json'},body:JSON.stringify({events:[routedEvent]})}))
+    assert.equal(routed.status,202)
+    assert.equal((await admin.query('SELECT count(*) FROM events WHERE workspace_id=$1 AND event_id=$2',[workspace,routedEvent.eventId])).rows[0].count,'1')
+    assert.equal((await admin.query('SELECT count(*) FROM events WHERE workspace_id=$1 AND event_id=$2',[cliEnv.SENTINEL_WORKSPACE_ID,routedEvent.eventId])).rows[0].count,'0')
     // Runtime cannot issue/change/extend/revoke credentials; only counter columns are writable.
     const {Pool}=await import('pg')
     const runtime=new Pool({connectionString:runtimeUrl.replace('?sslmode=disable',''),ssl:false,max:1})
@@ -82,7 +86,7 @@ export async function exerciseCollectorIntegration(admin:Pool,runtimeUrl:string,
     assert.equal((await admin.query("SELECT count(*) FROM audit_entries WHERE workspace_id=$1 AND action='collector.revoked'",[workspace])).rows[0].count,'1')
     try {await assert.rejects(raceStore.ingestFromCollector(collectorTokenHash(credential.token),[event],[evaluateEvent(event)]),/Collector credential/)} finally {await raceStore.close()}
     assert.equal((await send()).status,401)
-    assert.equal((await admin.query('SELECT count(*) FROM events WHERE workspace_id=$1',[workspace])).rows[0].count,'2')
+    assert.equal((await admin.query('SELECT count(*) FROM events WHERE workspace_id=$1',[workspace])).rows[0].count,'3')
     if(process.env.SENTINEL_COLLECTOR_BROWSER_AUDIT==='true' || process.env.SENTINEL_BROWSER_AUDIT==='true') {
       const browser=await execFile(process.env.SENTINEL_TEST_PYTHON??'python3',['scripts/collector_browser_audit.py'],{env:{PATH:process.env.PATH,VEYCORD_AUDIT_URL:`http://127.0.0.1:${address.port}`,SENTINEL_AUDIT_TOKEN:'a'.repeat(48)},timeout:30000})
       assert.match(browser.stdout,/"passed": true/)

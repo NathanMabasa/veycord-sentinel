@@ -10,11 +10,11 @@ import { isRecord, isUuid } from '../server/private-validation.js'
 /** Offline administrator tool; tokens are written only to an exclusive0600 file. */
 export async function runCollectorOperator(action: string | undefined): Promise<void> {
   if (action !== 'issue' && action !== 'revoke') throw new Error('Choose issue or revoke')
-  const workspace = requiredEnv('SENTINEL_WORKSPACE_ID')
-  if (!isUuid(workspace)) throw new Error('Invalid workspace')
   const input: unknown = JSON.parse(await readOperatorInput(requiredEnv('SENTINEL_COLLECTOR_FILE')))
   if (!isRecord(input)) throw new Error('Invalid collector input')
-  const allowedKeys = action === 'issue' ? ['source', 'ttlHours'] : ['id']
+  const workspace=typeof input.workspaceId==='string'?input.workspaceId:requiredEnv('SENTINEL_WORKSPACE_ID')
+  if (!isUuid(workspace)) throw new Error('Invalid workspace')
+  const allowedKeys = action === 'issue' ? ['source', 'ttlHours','workspaceId'] : ['id','workspaceId']
   if (Object.keys(input).some(key => !allowedKeys.includes(key))) throw new Error('Unsupported collector fields')
   const ttl = input.ttlHours ?? 24
   if (action === 'issue' && (typeof input.source !== 'string' || !COLLECTOR_SOURCE_PATTERN.test(input.source) || !Number.isInteger(ttl) || Number(ttl) < 1 || Number(ttl) > 2160)) throw new Error('Invalid source or lifetime')
