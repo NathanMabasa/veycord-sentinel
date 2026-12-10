@@ -1,0 +1,103 @@
+name: veycord-sentinel
+
+services:
+  database:
+    image: postgres:16.15-bookworm
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      POSTGRES_DB: veycord
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-c", "port=54329", "-c", "password_encryption=scram-sha-256"]
+    secrets:
+      - postgres_admin_password
+    volumes:
+      - veycord-postgres-data:/var/lib/postgresql/data
+    tmpfs:
+      - /var/run/postgresql:mode=1777
+      - /tmp:mode=1777,noexec,nosuid,size=64m
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 54329 -U postgres -d veycord"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: runtime
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - ../.env.runtime
+    environment:
+      NODE_ENV: production
+      SENTINEL_HOST: 127.0.0.1
+      SENTINEL_PORT: "8787"
+      SENTINEL_ALLOW_NETWORK_BIND: "false"
+      SENTINEL_TLS_CERT_FILE: /run/secrets/cloudflare_origin_certificate
+      SENTINEL_TLS_KEY_FILE: /run/secrets/cloudflare_origin_private_key
+    secrets:
+      - cloudflare_origin_certificate
+      - cloudflare_origin_private_key
+    depends_on:
+      database:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  operations:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: operations
+    profiles: ["operations"]
+    network_mode: host
+    env_file:
+      - ../.env.ops
+    user: "${VEYCORD_UID:-1000}:${VEYCORD_GID:-1000}"
+    volumes:
+      - ../.data/invitations:/ops/invitations
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      database:
+        condition: service_healthy
+
+volumes:
+  veycord-postgres-data:
+    name: veycord-sentinel-postgres
+
+secrets:
+  postgres_admin_password:
+    file: ../.data/secrets/postgres_admin_password
+  cloudflare_origin_certificate:
+    file: ../.data/tls/origin.crt
+  cloudflare_origin_private_key:
+    file: ../.data/tls/origin.key

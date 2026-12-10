@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT="${VEYCORD_SOURCE_DIR:-$HOME/veycord-trial/source}"
+cd "$ROOT"
+
+COMPOSE=(sudo docker compose -f infra/compose.production.yml)
+[[ -f .env.runtime && ! -L .env.runtime && -f .env.ops && ! -L .env.ops ]] || {
+  echo "Required runtime/operations environment files are missing; no deployment was run." >&2
+  exit 1
+}
+[[ -f db/migrations/009_workspace_collector_management.sql ]] || {
+  echo "Collector management migration is missing; no deployment was run." >&2
+  exit 1
+}
+
+umask 077
+sudo -v
+
+# Keep a private pre-migration database snapshot on the VPS before changing schema.
+backup_dir=.data/backups
+install -d -m 700 "$backup_dir"
+backup_file="$backup_dir/pre-collector-management-$(date -u +%Y%m%dT%H%M%SZ).dump"
+backup_partial="$backup_file.partial"
+if ! "${COMPOSE[@]}" exec -T database pg_dump -h /var/run/postgresql -p 54329 -U postgres -d veycord -Fc > "$backup_partial"; then
+  python3 - "$backup_partial" <<'PY'
+from pathlib import Path
+import sys
+Path(sys.argv[1]).unlink(missing_ok=True)
+PY
+  echo "Database backup failed; migration and app deployment were stopped." >&2
+  exit 1
+fi
+chmod 600 "$backup_partial"
+[[ -s "$backup_partial" ]] || {
+  python3 - "$backup_partial" <<'PY'
+from pathlib import Path
+import sys
+Path(sys.argv[1]).unlink(missing_ok=True)
+PY
+  echo "Database backup is empty; migration and app deployment were stopped." >&2
+  exit 1
+}
+mv "$backup_partial" "$backup_file"
+chmod 600 "$backup_file"
+
+# Apply only the additive, reviewed collector-management migration.
+"${COMPOSE[@]}" --profile operations build operations
+"${COMPOSE[@]}" --profile operations run --rm operations run db:migrate
+
+# Enable collector intake only after the migration succeeds. Preserve all other
+# runtime settings and the existing file's owner and permissions.
+python3 - <<'PY'
+import os
+import stat
+import tempfile
+from pathlib import Path
+
+path = Path('.env.runtime')
+metadata = path.stat()
+lines = path.read_text().splitlines()
+updated = []
+found = False
+for line in lines:
+    if line.startswith('SENTINEL_COLLECTOR_ENABLED='):
+        if not found:
+            updated.append('SENTINEL_COLLECTOR_ENABLED=true')
+            found = True
+    else:
+        updated.append(line)
+if not found:
+    updated.append('SENTINEL_COLLECTOR_ENABLED=true')
+
+fd, temporary = tempfile.mkstemp(prefix='.env.runtime.', dir=str(path.parent))
+try:
+    os.fchmod(fd, stat.S_IMODE(metadata.st_mode))
+    with os.fdopen(fd, 'w') as output:
+        output.write('\n'.join(updated) + '\n')
+        output.flush()
+        os.fsync(output.fileno())
+    os.replace(temporary, path)
+except BaseException:
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+    try:
+        os.unlink(temporary)
+    except FileNotFoundError:
+        pass
+    raise
+PY
+
+"${COMPOSE[@]}" build app
+"${COMPOSE[@]}" up -d app
+
+state=""
+for _ in $(seq 1 30); do
+  state=$(sudo docker inspect --format '{{.State.Health.Status}}' veycord-sentinel-app-1 2>/dev/null || true)
+  [[ "$state" == healthy ]] && break
+  sleep 2
+done
+if [[ "$state" != healthy ]]; then
+  echo "App health check did not become healthy. Leave collector access closed and inspect the app service." >&2
+  exit 1
+fi
+
+login_status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://app.veycordsentinel.com/account)
+favicon_headers=$(curl -sS -D - -o /dev/null --max-time 20 "https://app.veycordsentinel.com/favicon.svg?deploy_check=$(date +%s)")
+favicon_type=$(printf '%s\n' "$favicon_headers" | awk 'tolower($1) == "content-type:" { print tolower($2); exit }')
+if [[ "$login_status" != 200 || "$favicon_type" != image/svg+xml* ]]; then
+  echo "App is healthy but public login/favicon verification did not pass. Review Cloudflare routing and app headers." >&2
+  exit 1
+fi
+
+printf 'App deployment healthy. Login HTTP %s; favicon type %s. Private database backup: %s\n' \
+  "$login_status" "$favicon_type" "$backup_file"
+echo "Collector intake is enabled with the existing per-credential limits. Keep access invitation-only and use synthetic data for the trial."
