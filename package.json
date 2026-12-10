@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:public": "vite --config vite.public.config.ts --port 5174 --strictPort",
     "build": "tsc -b && tsc --noEmit -p tsconfig.server.json && tsc -p tsconfig.runtime.json && vite build",
     "build:public": "node scripts/build-public-site.mjs",
     "preview:public": "node scripts/preview-public-site.mjs",

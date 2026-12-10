@@ -2,9 +2,11 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Landing, PageFrame, ProductPage, DocsPage, RoadmapPage, SecurityPage, CommunityPage } from "./features/site/SitePages";
 import PrivateWorkspace from "./PrivateWorkspace";
+import ApiExplorer from "./ApiExplorer";
 import { appConfig } from "./config";
 import { GetStartedPage, ConnectionsPage, HttpSetupPage } from "./features/site/OnboardingPages";
 const AccountPage = lazy(() => import('./features/account/AccountPage'));
+const Console = lazy(() => import('./features/demo/Console'));
 
 function PrivateAccess() {
   const [mode,setMode] = useState<'loading'|'operator'|'account'>('loading');
@@ -45,6 +47,8 @@ function App() {
     <Route path="/integrations" element={<ConnectionsPage />} />
     <Route path="/connections/http" element={<HttpSetupPage />} />
     <Route path="/docs" element={<DocsPage />} />
+    <Route path="/docs/api" element={<PageFrame eyebrow="API REFERENCE" title="Inspect the API, one request at a time." lead="Exercise the local synthetic-data read routes and inspect the exact JSON response."><ApiExplorer /></PageFrame>} />
+    <Route path="/demo" element={<Suspense fallback={<p role="status">Loading the synthetic demo…</p>}><Console /></Suspense>} />
     <Route path="/roadmap" element={<RoadmapPage />} />
     <Route path="/security" element={<SecurityPage />} />
     <Route path="/community" element={<CommunityPage />} />
