@@ -71,7 +71,7 @@ export default function ConsoleSidebar(props: Props) {
       aria-label="Workspace navigation" onMouseLeave={() => setHint(null)}
     >
       <div className="sidebar-top">
-        <Brand />
+        <Brand placement="console" />
         <button className="icon-button sidebar-collapse" type="button"
           aria-label={props.collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           title={(props.collapsed ? 'Expand sidebar' : 'Collapse sidebar') + ' (Ctrl / ⌘ B)'}
@@ -109,7 +109,7 @@ export default function ConsoleSidebar(props: Props) {
             <p>Choose workspace</p>
             <Link to="/demo" onClick={navigate} aria-current="true">
               <LayoutDashboard size={19} aria-hidden="true" />
-              <span><b>Demo workspace</b><small>Practice with synthetic events</small></span>
+              <span><b>Sample app workspace</b><small>Practice website checks and review example activity</small></span>
               <Check size={16} aria-hidden="true" />
             </Link>
             <Link to="/workspace" onClick={navigate}>
@@ -128,7 +128,7 @@ export default function ConsoleSidebar(props: Props) {
               {group.pages.map(page => {
                 const Icon = icons[page];
                 const count = page === 'Alerts' ? props.alertCount : page === 'Cases' ? props.caseCount : 0;
-                const description = page === 'Alerts' ? count + ' unresolved alerts' : count + (count === 1 ? ' open case' : ' open cases');
+                const description = page === 'Alerts' ? count + ' items to review' : count + (count === 1 ? ' review note in progress' : ' review notes in progress');
                 const label = pageInfo[page].label;
                 return (
                   <li key={page}>
@@ -141,7 +141,7 @@ export default function ConsoleSidebar(props: Props) {
                     >
                       <Icon size={19} strokeWidth={1.8} aria-hidden="true" />
                       <span className="nav-item-label">{label}</span>{' '}
-                      {count > 0 && <span className="nav-count">{count}<span className="sr-only">{page === 'Alerts' ? ' unresolved alerts' : count === 1 ? ' open case' : ' open cases'}</span></span>}
+                      {count > 0 && <span className="nav-count">{count}<span className="sr-only">{page === 'Alerts' ? ' items to review' : count === 1 ? ' review note in progress' : ' review notes in progress'}</span></span>}
                     </Link>
                   </li>
                 );

@@ -6,8 +6,8 @@ import { pageInfo, type Page } from './navigation';
 
 type Props = {
   open: boolean; onClose: () => void; onNavigate: (page: Page) => void;
-  onEvent: (event: DemoEvent) => void; onToggleTheme: () => void;
-  onToggleSidebar: () => void; theme: 'light' | 'dark'; collapsed: boolean;
+  onEvent: (event: DemoEvent) => void;
+  onToggleSidebar: () => void; theme: 'dark'; collapsed: boolean;
 };
 type Result = { id: string; title: string; description: string; kind: 'Page' | 'Event' | 'Action' | 'Resource'; run: () => void };
 
@@ -44,8 +44,6 @@ export default function WorkspaceSearch(props: Props) {
       kind: 'Event', run: () => props.onEvent(event),
     })) : [];
     const actions: Result[] = [
-      { id: 'theme', title: 'Switch to ' + (props.theme === 'light' ? 'dark' : 'light') + ' theme',
-        description: 'Change the appearance of this workspace', kind: 'Action', run: props.onToggleTheme },
       { id: 'sidebar', title: props.collapsed ? 'Expand sidebar' : 'Collapse sidebar',
         description: 'Adjust the desktop navigation width', kind: 'Action', run: props.onToggleSidebar },
       { id: 'docs', title: 'Documentation', description: 'Setup and product guidance', kind: 'Resource', run: () => navigate('/docs') },
@@ -55,7 +53,7 @@ export default function WorkspaceSearch(props: Props) {
     return [...pages, ...events, ...actions].filter(item =>
       item.kind === 'Event' || !needle || (item.title + ' ' + item.description).toLowerCase().includes(needle),
     ).slice(0, 16);
-  }, [needle, props.onNavigate, props.onEvent, props.onToggleTheme, props.onToggleSidebar, props.theme, props.collapsed, navigate]);
+  }, [needle, props.onNavigate, props.onEvent, props.onToggleSidebar, props.theme, props.collapsed, navigate]);
   const selected = matches[Math.min(activeIndex, Math.max(0, matches.length - 1))];
 
   useEffect(() => {
@@ -79,7 +77,7 @@ export default function WorkspaceSearch(props: Props) {
       }}
     >
       <div className="workspace-search-heading">
-        <h2 id="workspace-search-title">Search workspace</h2>
+        <h2 id="workspace-search-title">Find activity or a page</h2>
         <button className="icon-button" type="button" onClick={props.onClose} aria-label="Close workspace search"><X size={20} /></button>
       </div>
       <div className="workspace-search-input">
@@ -102,7 +100,7 @@ export default function WorkspaceSearch(props: Props) {
           }}
         />
       </div>
-      <p className="workspace-search-caption" role="status">{needle ? matches.length + (matches.length === 1 ? ' result' : ' results') : 'Go to a page or run an action. Search to find sample events.'}</p>
+      <p className="workspace-search-caption" role="status">{needle ? matches.length + (matches.length === 1 ? ' result' : ' results') : 'Search the sample activity or jump to a page.'}</p>
       <ul id="workspace-command-results" role="listbox" aria-label="Workspace search results" className="workspace-search-results" hidden={!matches.length}>
         {matches.map((item, index) => (
           <li role="presentation" key={item.id}>
@@ -117,7 +115,7 @@ export default function WorkspaceSearch(props: Props) {
           </li>
         ))}
       </ul>
-      {!matches.length && <div className="workspace-search-empty"><b>No matching pages or events</b><p>Try a host, source, event name or a page such as Alerts.</p></div>}
+      {!matches.length && <div className="workspace-search-empty"><b>No matching pages or activity</b><p>Try a device, source, activity name, or “Website security basics”.</p></div>}
       <div className="workspace-search-footer" id="workspace-search-instructions">
         <span>↑ ↓ Move</span><span><CornerDownLeft size={13} aria-hidden="true" /> Open</span><span>Esc Close</span>
         <small>Synthetic data only</small>

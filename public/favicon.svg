@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Veycord Sentinel">
+  <rect width="64" height="64" rx="14" fill="#080d13"/>
+  <path d="M9 19 20 7l12 7L45 7l10 12 4 13-8 15-19 13-19-13-8-15z" fill="#111923" stroke="#e8edf3" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="m20 8 2 16-10 8 8 14 12 9V14zM44 8l-2 16 10 8-8 14-12 9V14z" fill="#293543"/>
+  <path d="m18 28 12 3-10 5zM46 28l-12 3 10 5z" fill="#ff6a00"/>
+  <path d="m8 24 12 5-8 7-5-5zM56 24l-12 5 8 7 5-5z" fill="#ff6a00"/>
+  <path d="m23 44 9 5 9-5-9 12z" fill="#080d13" stroke="#ff6a00" stroke-width="1.6" stroke-linejoin="round"/>
+</svg>

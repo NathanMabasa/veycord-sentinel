@@ -4,26 +4,26 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
+  Bell,
   Check,
   CircleHelp,
   Download,
   FileSearch,
-  HardDrive,
   LockKeyhole,
   Menu,
-  Moon,
-  Plus,
   Search,
   Shield,
   ShieldAlert,
-  Sun,
+  ShieldCheck,
 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import ConsoleSidebar from "./ConsoleSidebar";
 import WorkspaceSearch from "./WorkspaceSearch";
+import ProjectChecks from "./ProjectChecks";
 import { pageFromQuery, pageInfo, type Page } from "./navigation";
 import "./console.css";
 import "./navigation.css";
+import "./redesign.css";
 import {
   demoEvents,
   detections,
@@ -54,6 +54,38 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const knownAlertIds = new Set(initialAlerts.map((alert) => alert.id));
 const knownDetectionIds = new Set(detections.map((detection) => detection.id));
 const knownEventIds = new Set(demoEvents.map((event) => event.id));
+const plainEventNames: Record<string, string> = {
+  "evt-7f21a0": "A hard-to-read command was run",
+  "evt-7f219c": "Several sign-ins failed before one worked",
+  "evt-7f217a": "A device tried a rarely used internet address",
+  "evt-7f2133": "A new background service was installed",
+  "evt-7f20e1": "A large amount of data was sent out",
+  "evt-7f20b4": "A sign-in check was denied",
+  "evt-7f2089": "A network rule changed",
+  "evt-7f204f": "A new scheduled task appeared",
+};
+const plainDetectionNames: Record<string, string> = {
+  "DET-001": "A hard-to-read command was run",
+  "DET-002": "Several sign-ins failed before one worked",
+  "DET-003": "A device tried a rarely used internet address",
+  "DET-004": "A new background service was installed",
+};
+const plainDetectionAreas: Record<string, string> = {
+  "DET-001": "Computer activity",
+  "DET-002": "Sign-in activity",
+  "DET-003": "Internet activity",
+  "DET-004": "Background programs",
+};
+function plainEventName(event: DemoEvent) {
+  return plainEventNames[event.id] ?? event.event;
+}
+function plainAlertName(alert: AlertItem) {
+  const event = demoEvents.find((item) => item.id === alert.eventId);
+  return event ? plainEventName(event) : alert.title;
+}
+function alertStatusLabel(status: AlertItem["status"]) {
+  return status === "New" ? "Needs review" : status === "Investigating" ? "Being checked" : "Reviewed";
+}
 const validAlerts = (value: unknown): value is AlertItem[] =>
   Array.isArray(value) &&
   value.length <= initialAlerts.length &&
@@ -134,33 +166,34 @@ function writeDemoState(key: string, value: unknown) {
   }
 }
 function Chart({ events }: { events: DemoEvent[] }) {
-  const sourceCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    events.forEach((event) =>
-      counts.set(event.source, (counts.get(event.source) ?? 0) + 1),
-    );
-    return [...counts.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [events]);
-  const maxCount = Math.max(1, ...sourceCounts.map(([, count]) => count));
+  const buckets = useMemo(() => Array.from({ length: 5 }, (_, index) => {
+    const minute = 8 * 60 + 20 + index * 20;
+    const label = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+    const count = events.filter((event) => {
+      const [hour, mins] = event.time.split(":").map(Number);
+      const eventMinute = hour * 60 + mins;
+      return eventMinute >= minute && eventMinute < minute + 20;
+    }).length;
+    return { label, count };
+  }), [events]);
+  const maxCount = Math.max(1, ...buckets.map(({ count }) => count));
   return (
     <div
       className="chart-wrap"
-      role="group"
-      aria-label="Synthetic event counts grouped by source"
+      role="img"
+      aria-label={`Synthetic event counts in 20 minute buckets: ${buckets.map(({ label, count }) => `${label}, ${count}`).join("; ")}`}
     >
-      <ul className="source-count-list">
-        {sourceCounts.map(([source, count]) => (
-          <li key={source}>
-            <span>{source}</span>
-            <span className="source-count-track" aria-hidden="true">
-              <i style={{ width: `${(count / maxCount) * 100}%` }} />
-            </span>
+      <div className="event-bars" aria-hidden="true">
+        {buckets.map(({ label, count }) => (
+          <div className="event-bar-column" key={label}>
             <b>{count}</b>
-          </li>
+            <span className="event-bar-track"><i style={{ height: `${Math.max(8, (count / maxCount) * 100)}%` }} /></span>
+            <small>{label}</small>
+          </div>
         ))}
-      </ul>
+      </div>
       <p className="chart-footnote">
-        Counts from {events.length} bundled fixture records.
+        Event timestamps grouped into 20 minute intervals. Counts use bundled fixture records.
       </p>
     </div>
   );
@@ -184,9 +217,7 @@ export default function Console() {
     if (event) next.set("event", event.id);
     setParams(next);
   }
-  const [theme, setTheme] = useState<"light" | "dark">(() =>
-    readDemoState("theme", "light", (value): value is "light" | "dark" => value === "light" || value === "dark"),
-  );
+  const theme = "dark" as const;
   const [storageAvailable, setStorageAvailable] = useState(true);
   const persist = (key: string, value: unknown) => {
     const success = writeDemoState(key, value);
@@ -468,32 +499,18 @@ export default function Console() {
             <kbd>{commandShortcut}</kbd>
           </button>
           <button
-            className="icon-button theme-toggle"
-            onClick={() =>
-              setTheme((v) => {
-                const next = v === "dark" ? "light" : "dark";
-                return next;
-              })
-            }
-            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
-          >
-            {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}{" "}
-          </button>
-          <button
             className="icon-button top-help"
             onClick={() => go("Guide")}
-            aria-label="Open learning guide"
+            aria-label="Open website security basics"
           >
             <CircleHelp size={18} />
           </button>
         </header>
         <div className="demo-banner">
-          <span>
-            Synthetic dataset
-          </span>
+          <span className="demo-banner-label">Synthetic sample data</span>
           <p>
             {storageAvailable
-              ? "Your alert and case changes stay in this browser."
+              ? "Your notes and review choices stay in this browser."
               : "Sample records only. Changes last for this session; browser storage is unavailable."}
           </p>
           <button onClick={reset}>
@@ -515,7 +532,6 @@ export default function Console() {
             settings={settings}
             setSettings={setSettings}
             theme={theme}
-            setTheme={setTheme}
             resetDemo={reset}
             search={search}
             setSearch={setSearch}
@@ -549,7 +565,6 @@ export default function Console() {
       </main>
       <WorkspaceSearch open={commandOpen} onClose={() => setCommandOpen(false)} onNavigate={go}
         onEvent={setSelectedEvent} theme={theme} collapsed={sidebarCollapsed}
-        onToggleTheme={() => setTheme(value => value === "light" ? "dark" : "light")}
         onToggleSidebar={() => setSidebarCollapsed(value => !value)} />
     </div>
   );
@@ -566,7 +581,6 @@ type ContentProps = {
     dense: boolean;
   }) => void;
   theme: "light" | "dark";
-  setTheme: React.Dispatch<React.SetStateAction<"light" | "dark">>;
   resetDemo: () => void;
   search: string;
   setSearch: (v: string) => void;
@@ -665,91 +679,88 @@ function Metric({
 }
 function Overview(p: ContentProps) {
   const open = p.alerts.filter((a) => a.status !== "Resolved"),
-    high = open.filter((a) => a.severity === "High").length,
-    sources = new Set(demoEvents.map((e) => e.source)).size;
+    high = open.filter((a) => a.severity === "High").length;
   return (
     <div className="content-area">
       <Heading
-        kicker="Workspace overview"
-        title="Security overview"
-        subtitle="A small synthetic environment for practising event investigation."
+        kicker="Website overview"
+        title="Web app security overview"
+        subtitle="Practice security checks for TinyCart and review separate synthetic computer activity."
       >
-        <span className="sample-label">
-          Fixture records: 08:21–09:42
-        </span>
+        <span className="sample-label">TinyCart practice · no site connected</span>
         <button
           className="button button-secondary"
           onClick={() => p.go("Explore")}
         >
-          <Search size={15} /> Explore events
+          <Search size={15} /> Review sample activity
         </button>
       </Heading>
       <div className="metric-grid">
         <Metric
-          label="Sample events"
+          label="Sample records"
           value={String(demoEvents.length)}
           delta="Synthetic"
-          detail="Bundled example records"
+          detail="Synthetic computer and network logs"
           icon={Activity}
           tone="orange"
         />
         <Metric
-          label="Open alerts"
+          label="Things to review"
           value={String(open.length)}
-          delta={`${high} high`}
-          detail="Review the evidence"
+          delta={`${high} higher concern`}
+          detail="Check the sample context"
           icon={ShieldAlert}
           tone="red"
         />
         <Metric
-          label="Starter detections"
+          label="Example checks"
           value={String(detections.length)}
-          delta="Evidence linked"
-          detail="Includes analyst guidance"
+          delta="Linked examples"
+          detail="Does not check TinyCart"
           icon={Shield}
           tone="blue"
         />
         <Metric
-          label="Sample sources"
-          value={String(sources)}
-          delta="Local fixtures"
-          detail="No live connections"
-          icon={HardDrive}
-          tone="slate"
+          label="Higher concern"
+          value={String(high)}
+          delta="Review sooner"
+          detail="Not a confirmed problem"
+          icon={AlertTriangle}
+          tone="red"
         />
       </div>
-      <div className="dashboard-grid">
+      <div className="dashboard-grid overview-grid">
         <section className="panel activity-panel">
           <div className="panel-heading">
             <div>
-              <h2>Sample events by source</h2>
-              <p>Counts grouped from the bundled example records.</p>
+              <h2>Other sample activity</h2>
+          <p>Computer and network examples, separate from TinyCart.</p>
             </div>
-            <span className="sample-label">Synthetic dataset</span>
+          <span className="sample-label">Practice data</span>
           </div>
           <Chart events={demoEvents} />
         </section>
         <section className="panel alert-panel">
           <div className="panel-heading">
             <div>
-              <h2>Alerts to review</h2>
-              <p>{open.length} unresolved alerts</p>
+          <h2>Worth a closer look</h2>
+          <p>{open.length} sample items still need review</p>
             </div>
           </div>
           <div className="priority-summary">
             <b>{high}</b>
-            <span>high priority need review</span>
+            <span>higher concern items to check</span>
           </div>
           <PriorityList alerts={p.alerts} go={() => p.go("Alerts")} />
           <button className="panel-link" onClick={() => p.go("Alerts")}>
-            Open alert queue <ArrowRight size={14} />
+            See what needs review <ArrowRight size={14} />
           </button>
         </section>
         <section className="panel events-panel">
           <div className="panel-heading">
             <div>
-              <h2>Recent events</h2>
-              <p>Select an event to inspect its fields and raw record.</p>
+              <h2>Other example activity</h2>
+              <p>These synthetic computer and network records are not from TinyCart.</p>
             </div>
             <button className="panel-link" onClick={() => p.go("Explore")}>
               Explore all events <ArrowRight size={14} />
@@ -760,8 +771,8 @@ function Overview(p: ContentProps) {
         <section className="panel detections-panel">
           <div className="panel-heading">
             <div>
-              <h2>Starter detections</h2>
-              <p>Rules include limits and follow-up advice.</p>
+              <h2>Checks used by example records</h2>
+              <p>These starter checks do not inspect TinyCart or your code.</p>
             </div>
           </div>
           <div className="detection-list">
@@ -775,9 +786,9 @@ function Overview(p: ContentProps) {
                   className={`detection-indicator ${r.severity.toLowerCase()}`}
                 />
                 <span className="detection-copy">
-                  <b>{r.name}</b>
+                  <b>{plainDetectionNames[r.id] ?? r.name}</b>
                   <small>
-                    {r.category} · {r.id}
+                    {plainDetectionAreas[r.id] ?? r.category} · Example check
                   </small>
                 </span>
                 <ArrowRight size={14} />
@@ -785,10 +796,23 @@ function Overview(p: ContentProps) {
             ))}
           </div>
           <button className="panel-link" onClick={() => p.go("Detections")}>
-            Review detections <ArrowRight size={14} />
+            See all example checks <ArrowRight size={14} />
           </button>
         </section>
       </div>
+      <section className="builder-start panel" aria-labelledby="builder-start-title">
+        <div className="builder-start-heading">
+          <div><span className="eyebrow">SAMPLE SITE · PRACTICE ONLY</span><h2 id="builder-start-title">TinyCart · a sample shop app</h2><p>Use this made-up shop to learn what to check. Veycord has not scanned a site or reviewed code.</p></div>
+          <button className="button button-secondary" onClick={() => p.go("Guide")}>Open the plain-English guide <ArrowRight size={14} /></button>
+        </div>
+        <div className="builder-check-grid">
+          <article><span>01 · Sign-in</span><b>Can bots keep guessing passwords?</b><p>Limit repeated login attempts and review unusual bursts.</p></article>
+          <article><span>02 · Customer data</span><b>Can one user open someone else’s records?</b><p>Check permissions on every server request that reads or changes data.</p></article>
+          <article><span>03 · Private keys</span><b>Could a secret appear in your browser?</b><p>Keep private API keys on the server, out of public code and browser bundles.</p></article>
+          <article><span>04 · Error messages</span><b>Do errors reveal how your app works?</b><p>Show visitors a simple message; keep technical details in server logs.</p></article>
+        </div>
+        <p className="builder-start-footnote"><ShieldCheck size={14} /> These are learning prompts, not scan results. <button className="text-button" onClick={() => p.go("Guide")}>Learn how to check them <ArrowRight size={13} /></button></p>
+      </section>
       <div className="console-bottomline">
         <span>Local synthetic workspace</span>
         <span>
@@ -807,7 +831,7 @@ function Explore(p: ContentProps) {
   return (
     <div className="content-area">
       <Heading
-        kicker="Workspace / Explore"
+        kicker="Sample activity"
         title="Explore events"
         subtitle="Filter synthetic records and inspect the evidence behind each one."
       >
@@ -825,7 +849,7 @@ function Explore(p: ContentProps) {
             aria-label="Search sample events"
             maxLength={200}
             autoFocus
-            placeholder="Search event, host, user, IP, or source…"
+        placeholder="Search activity, device, account, IP, or source…"
             value={p.search}
             onChange={(e) => p.setSearch(e.target.value)}
             onKeyDown={(e) => {
@@ -850,7 +874,7 @@ function Explore(p: ContentProps) {
           <label>
             <span>Severity</span>
             <select
-              aria-label="Filter by severity"
+              aria-label="Filter by concern level"
               value={p.severityFilter}
               onChange={(e) => p.setSeverityFilter(e.target.value)}
             >
@@ -927,12 +951,12 @@ function EventTable({
         <caption className="sr-only">Sample event results</caption>
         <thead>
           <tr>
-            <th scope="col">TIME</th>
-            <th scope="col">EVENT</th>
-            <th scope="col">SOURCE</th>
-            <th scope="col">HOST</th>
-            <th scope="col">SEVERITY</th>
-            <th scope="col">OUTCOME</th>
+            <th scope="col">WHEN</th>
+            <th scope="col">WHAT HAPPENED</th>
+            <th scope="col">WHERE IT CAME FROM</th>
+            <th scope="col">DEVICE / SERVER</th>
+            <th scope="col">CONCERN</th>
+            <th scope="col">RESULT</th>
           </tr>
         </thead>
         <tbody>
@@ -954,7 +978,7 @@ function EventTable({
                   aria-label={`Inspect event ${r.event} (${r.id})`}
                   onClick={() => open(r)}
                 >
-                  {r.event}
+                  {plainEventName(r)}
                 </button>
               </td>
               <td>{r.source}</td>
@@ -996,9 +1020,9 @@ function EventDetail({
       <div className="detail-header">
         <div>
           <div className="heading-kicker">Event evidence / {event.id}</div>
-          <h1>{event.event}</h1>
+          <h1>{plainEventName(event)}</h1>
           <p>
-            {event.timestamp} · {event.source} · {event.host}
+            Example activity · {event.timestamp} · {event.source} · {event.host}
           </p>
         </div>
         <SeverityBadge value={event.severity} />
@@ -1008,8 +1032,8 @@ function EventDetail({
           <section className="panel detail-panel">
             <div className="panel-heading">
               <div>
-                <h2>Event context</h2>
-                <p>Normalized fields from a synthetic record.</p>
+                <h2>What this example means</h2>
+                <p>{plainEventName(event)}. This is made-up practice data, not a report about your website.</p>
               </div>
               <span className="sample-label">SYNTHETIC</span>
             </div>
@@ -1019,11 +1043,11 @@ function EventDetail({
                 ["Event ID", event.id],
                 ["Timestamp", event.timestamp],
                 ["Source", event.source],
-                ["Host", event.host],
+                ["Device or server", event.host],
                 ["User", event.user],
                 ["Source IP", event.srcIp],
                 ["Outcome", event.outcome],
-                ["Severity", event.severity],
+                ["Concern level", event.severity],
               ].map(([k, v]) => (
                 <div key={k}>
                   <dt>{k}</dt>
@@ -1052,27 +1076,27 @@ function EventDetail({
           <section className="panel detail-panel">
             <div className="panel-heading">
               <div>
-                <h2>Related detection</h2>
+                <h2>Related example check</h2>
               </div>
             </div>
             {rules.length ? (
               rules.map((r) => (
                 <div key={r.id} className="linked-rule">
                   <span className="eyebrow">
-                    {r.id} · {r.category}
+                    {r.id} · {plainDetectionAreas[r.id] ?? r.category}
                   </span>
-                  <b>{r.name}</b>
+                  <b>{plainDetectionNames[r.id] ?? r.name}</b>
                   <p>{r.rationale}</p>
-                  <h3>What to check</h3>
+                    <h3>What you can check</h3>
                   <p>{r.next}</p>
                   <button className="text-button" onClick={onAlerts}>
-                    Open alert queue <ArrowRight size={14} />
+                    See items to review <ArrowRight size={14} />
                   </button>
                 </div>
               ))
             ) : (
               <p className="muted-paragraph">
-                No starter detection is linked to this record.
+                No example check is linked to this record.
               </p>
             )}
           </section>
@@ -1090,7 +1114,7 @@ function PriorityList({ alerts, go }: { alerts: AlertItem[]; go: () => void }) {
         .map((a) => (
           <button key={a.id} onClick={go}>
             <i className={`severity-dot ${a.severity.toLowerCase()}`} />
-            <span>{a.title}</span>
+                    <span>{plainAlertName(a)}</span>
             <b>{a.time}</b>
           </button>
         ))}
@@ -1098,195 +1122,180 @@ function PriorityList({ alerts, go }: { alerts: AlertItem[]; go: () => void }) {
   );
 }
 function AlertPage(p: ContentProps) {
-  const unresolved = p.alerts.filter((a) => a.status !== "Resolved").length;
+  const [filter, setFilter] = useState<"open" | "all" | "resolved">("open");
+  const open = p.alerts.filter((alert) => alert.status !== "Resolved");
+  const high = open.filter((alert) => alert.severity === "High").length;
+  const investigating = open.filter((alert) => alert.status === "Investigating").length;
+  const resolved = p.alerts.length - open.length;
+  const visibleAlerts = p.alerts.filter((alert) =>
+    filter === "all" ? true : filter === "resolved" ? alert.status === "Resolved" : alert.status !== "Resolved",
+  );
   return (
     <div className="content-area">
       <Heading
-        kicker="Workspace / Alerts"
-        title="Alert queue"
-        subtitle="A rule match is a lead for review, not proof of compromise."
+        kicker="Sample security signals"
+        title="Things to review"
+        subtitle="These sample signals may deserve a closer look. They do not prove anyone got into an app."
       >
-        <span className="queue-count">{unresolved} unresolved</span>
+        <span className="sample-label">Made-up practice records</span>
       </Heading>
-      <div className="alert-cards">
-        {p.alerts.map((a) => {
-          const rule = detections.find((r) => r.id === a.detectionId)!,
-            event = demoEvents.find((e) => e.id === a.eventId)!;
-          return (
-            <article className="panel alert-card" key={a.id}>
-              <div className="alert-card-top">
-                <SeverityBadge value={a.severity} />
-                <span className={`state state-${a.status.toLowerCase()}`}>
-                  {a.status}
-                </span>
-                <span className="alert-time">{a.time}</span>
-              </div>
-              <h2>{a.title}</h2>
-              <p>
-                {a.host} · {event.source} · {a.id}
-              </p>
-              <div className="alert-rationale">
-                <b>Why this fired</b>
-                <span>{rule.rationale}</span>
-              </div>
-              <div className="alert-evidence">
-                <span>Evidence</span>
-                <button onClick={() => p.openEvent(event)}>
-                  {event.event}
-                  <ArrowRight size={13} />
+      <div className="metric-grid workspace-stat-grid">
+        <Metric label="Open alerts" value={String(open.length)} delta="Needs review" detail="Unresolved sample alerts" icon={Bell} tone="orange" />
+        <Metric label="Higher concern" value={String(high)} delta="Review examples" detail="Not a confirmed problem" icon={AlertTriangle} tone="red" />
+        <Metric label="In progress" value={String(investigating)} delta="Being reviewed" detail={`${resolved} resolved in this browser`} icon={Activity} tone="blue" />
+      </div>
+      <div className="alert-workbench">
+        <section className="panel queue-panel">
+          <div className="panel-heading queue-heading">
+            <div><h2>Items to review</h2><p>{visibleAlerts.length} of {p.alerts.length} made-up examples</p></div>
+            <div className="queue-filters" role="group" aria-label="Filter alert queue">
+              {(["open", "all", "resolved"] as const).map((item) => (
+                <button key={item} className="queue-filter" aria-pressed={filter === item} onClick={() => setFilter(item)}>
+                  {item === "open" ? "Needs review" : item === "all" ? "All" : "Reviewed"}
+                  <span>{item === "open" ? open.length : item === "all" ? p.alerts.length : resolved}</span>
                 </button>
-              </div>
-              <div className="alert-actions">
-                <button
-                  className="button button-secondary"
-                  onClick={() => p.openEvent(event)}
-                >
-                  Review evidence
-                </button>
-                {a.status !== "Resolved" ? (
-                  <>
-                    <button
-                      className="button button-secondary"
-                      onClick={() => p.markAlert(a.id, "Resolved")}
-                    >
-                      <Check size={14} /> Resolve
-                    </button>
-                    <button
-                      className="button button-primary"
-                      onClick={() => p.createCase(a)}
-                    >
-                      <Plus size={14} /> Create case
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    className="button button-secondary"
-                    onClick={() => p.markAlert(a.id, "New")}
-                  >
-                    Reopen
-                  </button>
-                )}
-              </div>
-            </article>
-          );
-        })}
+              ))}
+            </div>
+          </div>
+          {visibleAlerts.length ? <div className="table-scroll dashboard-table-scroll">
+            <table className="dashboard-table alert-table">
+              <thead><tr><th>What happened</th><th>Concern</th><th>Review status</th><th>When</th><th>Device or source</th><th>Next step</th></tr></thead>
+              <tbody>{visibleAlerts.map((alert) => {
+                const event = demoEvents.find((item) => item.id === alert.eventId)!;
+                return <tr key={alert.id}>
+                  <td><button className="table-title-button" onClick={() => p.openEvent(event)}>{plainEventName(event)}</button><small>Example signal · {alert.id}</small></td>
+                  <td><SeverityBadge value={alert.severity} /></td>
+                  <td><span className={`state state-${alert.status.toLowerCase()}`}>{alertStatusLabel(alert.status)}</span></td>
+                  <td className="table-time">{alert.time}</td>
+                  <td>{alert.host}<small>{event.source}</small></td>
+                  <td><div className="table-actions">
+                    {alert.status !== "Resolved" ? <>
+                      <button className="quiet-action" onClick={() => p.markAlert(alert.id, "Resolved")}>Mark reviewed</button>
+                      <button className="quiet-action action-accent" onClick={() => p.createCase(alert)}>Save review note</button>
+                    </> : <button className="quiet-action" onClick={() => p.markAlert(alert.id, "New")}>Review again</button>}
+                  </div></td>
+                </tr>;
+              })}</tbody>
+            </table>
+          </div> : <div className="queue-empty">No alerts match this view.</div>}
+        </section>
+        <aside className="panel queue-context">
+          <div className="panel-heading"><div><h2>What the labels mean</h2><p>Higher concern means check sooner, not confirmed harm.</p></div></div>
+          <div className="queue-severity-list">
+            {(["High", "Medium", "Low"] as const).map((severity) => {
+              const count = open.filter((alert) => alert.severity === severity).length;
+              return <div key={severity}><SeverityBadge value={severity} /><span>{severity === "High" ? "Check sooner" : severity === "Medium" ? "Check when you can" : "Lower concern"}</span><b>{count}</b></div>;
+            })}
+          </div>
+          <div className="review-note"><b>Before marking reviewed</b><p>Open the example and ask whether normal work could explain it. One matching rule does not mean an app is compromised.</p></div>
+          <button className="panel-link" onClick={() => p.go("Explore")}>Explore sample events <ArrowRight size={14} /></button>
+        </aside>
       </div>
     </div>
   );
 }
 function DetectionPage(p: ContentProps) {
+  const [severityFilter, setSeverityFilter] = useState<"All" | Severity>("All");
+  const high = detections.filter((rule) => rule.severity === "High").length;
+  const medium = detections.filter((rule) => rule.severity === "Medium").length;
+  const visibleRules = detections.filter((rule) => severityFilter === "All" || rule.severity === severityFilter);
   return (
     <div className="content-area">
       <Heading
-        kicker="Workspace / Detections"
-        title="Starter detections"
-        subtitle="Transparent examples with evidence, limitations, and analyst checks."
-      />
-      <div className="detection-cards">
-        {detections.map((r) => {
-          const event = demoEvents.find((e) => e.id === r.eventId)!;
-          return (
-            <article className="panel detection-card" key={r.id}>
-              <div className="detection-card-head">
-                <span className="eyebrow">
-                  {r.id} · {r.category}
-                </span>
-                <SeverityBadge value={r.severity} />
-              </div>
-              <h2>{r.name}</h2>
-              <p>{r.description}</p>
-              <div className="rule-section">
-                <b>Why it matters</b>
-                <span>{r.rationale}</span>
-              </div>
-              <div className="rule-section">
-                <b>What to check</b>
-                <span>{r.next}</span>
-              </div>
-              <button
-                className="text-button"
-                onClick={() => p.openEvent(event)}
-              >
-                Inspect matched sample event <ArrowRight size={14} />
-              </button>
-            </article>
-          );
-        })}
+        kicker="Web app checks"
+        title="Security checks"
+        subtitle="See what each example looks for, why it can matter, and what you can check next."
+      >
+        <span className="sample-label">Example rules · synthetic matches</span>
+      </Heading>
+      <div className="metric-grid workspace-stat-grid">
+        <Metric label="Example checks" value={String(detections.length)} delta="For learning" detail="Bundled practice set" icon={Shield} tone="blue" />
+        <Metric label="Higher concern" value={String(high)} delta="Check with context" detail="Not a confirmed problem" icon={AlertTriangle} tone="red" />
+        <Metric label="Linked examples" value={String(detections.filter((rule) => demoEvents.some((event) => event.id === rule.eventId)).length)} delta="Made-up activity" detail="Shown for practice" icon={FileSearch} tone="orange" />
+      </div>
+      <div className="detection-workbench">
+        <section className="panel queue-panel">
+          <div className="panel-heading queue-heading">
+            <div><h2>Example checks</h2><p>{visibleRules.length} of {detections.length} in this practice set</p></div>
+            <div className="queue-filters" role="group" aria-label="Filter detections by severity">
+              {(["All", "High", "Medium"] as const).map((item) => <button key={item} className="queue-filter" aria-pressed={severityFilter === item} onClick={() => setSeverityFilter(item)}>{item === "High" ? "Higher concern" : item === "Medium" ? "Some concern" : item}<span>{item === "All" ? detections.length : item === "High" ? high : medium}</span></button>)}
+            </div>
+          </div>
+          <div className="table-scroll dashboard-table-scroll">
+            <table className="dashboard-table detection-table">
+              <thead><tr><th>What to look for</th><th>Area</th><th>Concern</th><th>Example activity</th><th>What you can check</th></tr></thead>
+              <tbody>{visibleRules.map((rule) => {
+                const event = demoEvents.find((item) => item.id === rule.eventId)!;
+                return <tr key={rule.id}>
+                  <td><b>{plainDetectionNames[rule.id] ?? rule.name}</b><small>{rule.description} · {rule.id}</small></td>
+                  <td>{plainDetectionAreas[rule.id] ?? rule.category}</td>
+                  <td><SeverityBadge value={rule.severity} /></td>
+                  <td><button className="table-title-button" onClick={() => p.openEvent(event)}>{event.event}</button><small>{event.source} · {event.time}</small></td>
+                  <td className="detection-check">{rule.next}</td>
+                </tr>;
+              })}</tbody>
+            </table>
+          </div>
+        </section>
+        <aside className="panel queue-context">
+          <div className="panel-heading"><div><h2>How to use a check</h2><p>These are learning examples, not a scan of your app.</p></div></div>
+          <ol className="rule-review-steps"><li><b>See why it appeared</b><span>Read what the example check looks for.</span></li><li><b>Think of a normal explanation</b><span>Updates, mistakes, and expected work can look unusual.</span></li><li><b>Open the example activity</b><span>Review the details before deciding what to do.</span></li></ol>
+          <button className="panel-link" onClick={() => p.go("Explore")}>Explore sample events <ArrowRight size={14} /></button>
+        </aside>
       </div>
     </div>
   );
 }
 function CasesPage(p: ContentProps) {
+  const [selectedId, setSelectedId] = useState<string | null>(p.cases[0]?.id ?? null);
+  const selectedCase = p.cases.find((item) => item.id === selectedId) ?? p.cases[0];
+  const openCases = p.cases.filter((item) => item.status === "Open").length;
+  const closedCases = p.cases.length - openCases;
+  const linkedAlerts = new Set(p.cases.flatMap((item) => item.alertIds)).size;
+  const caseTitle = (item: CaseItem) => {
+    const alert = p.alerts.find((candidate) => candidate.id === item.alertIds[0]);
+    return alert ? plainAlertName(alert) : item.title;
+  };
   return (
     <div className="content-area">
       <Heading
-        kicker="Workspace / Cases"
-        title="Investigation cases"
-        subtitle="Case notes and status are saved in this browser."
+        kicker="Saved review notes"
+        title="Your review notes"
+        subtitle="Keep a short record of what you checked and what still needs an answer. Notes stay in this browser."
       >
-        <span className="queue-count">{p.cases.length} {p.cases.length === 1 ? "case" : "cases"}</span>
+        <span className="sample-label">Browser-stored demo cases</span>
       </Heading>
-      {p.cases.length ? (
-        <div className="case-list">
-          {p.cases.map((c) => (
-            <article className="panel case-card" key={c.id}>
-              <div className="case-top">
-                <span className="case-id">{c.id}</span>
-                <span className={`state state-${c.status.toLowerCase()}`}>
-                  {c.status}
-                </span>
-              </div>
-              <h2>{c.title}</h2>
-              <label className="case-note-label" htmlFor={`case-note-${c.id}`}>
-                Analyst note
-              </label>
-              <textarea
-                id={`case-note-${c.id}`}
-                value={c.note}
-                maxLength={2000}
-                aria-label={`Analyst note for ${c.id}`}
-                onChange={(event) =>
-                  p.updateCase(c.id, { note: event.target.value })
-                }
-              />
-              <div className="case-bottom">
-                <span>Linked alert: {c.alertIds.join(", ")}</span>
-                <span>Created {c.created}</span>
-              </div>
-              <div className="alert-actions">
-                <button
-                  className="button button-secondary"
-                  onClick={() =>
-                    p.updateCase(c.id, {
-                      status: c.status === "Open" ? "Closed" : "Open",
-                    })
-                  }
-                >
-                  {c.status === "Open" ? "Close case" : "Reopen case"}
-                </button>
-                <button
-                  className="button button-secondary"
-                  onClick={() => p.exportCase(c)}
-                >
-                  <Download size={14} /> Export case JSON
-                </button>
-              </div>
-            </article>
-          ))}
-        </div>
-      ) : (
-        <div className="panel empty-state case-empty">
-          <FileSearch size={24} />
-          <b>No cases yet</b>
-          <span>Start from an alert to include its evidence link.</span>
-          <button
-            className="button button-primary"
-            onClick={() => p.go("Alerts")}
-          >
-            Review alerts <ArrowRight size={14} />
-          </button>
-        </div>
-      )}
+      <div className="metric-grid workspace-stat-grid">
+        <Metric label="Review notes" value={String(p.cases.length)} delta="Your workspace" detail="Saved in this browser" icon={FileSearch} tone="blue" />
+        <Metric label="In progress" value={String(openCases)} delta="Still checking" detail="Ready to continue" icon={Activity} tone="orange" />
+        <Metric label="Linked examples" value={String(linkedAlerts)} delta="Related activity" detail={`${closedCases} completed reviews`} icon={ShieldAlert} tone="slate" />
+      </div>
+      {selectedCase ? <div className="case-workbench">
+        <section className="panel case-index">
+          <div className="panel-heading"><div><h2>Saved review notes</h2><p>{p.cases.length} saved {p.cases.length === 1 ? "note" : "notes"}</p></div></div>
+          <div className="case-index-list">{p.cases.map((item) => <button key={item.id} className={`case-index-item${item.id === selectedCase.id ? " is-selected" : ""}`} aria-pressed={item.id === selectedCase.id} onClick={() => setSelectedId(item.id)}>
+            <span className="case-index-top"><b>{caseTitle(item)}</b><span className={`state state-${item.status.toLowerCase()}`}>{item.status === "Open" ? "In progress" : "Finished"}</span></span>
+            <small>{item.id} · {item.alertIds.length} linked {item.alertIds.length === 1 ? "alert" : "alerts"}</small>
+            <small>Created {item.created}</small>
+          </button>)}</div>
+        </section>
+        <article className="panel case-detail">
+          <div className="case-detail-heading"><div><span className="heading-kicker">{selectedCase.id}</span><h2>{caseTitle(selectedCase)}</h2></div><span className={`state state-${selectedCase.status.toLowerCase()}`}>{selectedCase.status === "Open" ? "In progress" : "Finished"}</span></div>
+          <div className="case-detail-meta"><span>{selectedCase.alertIds.length} linked {selectedCase.alertIds.length === 1 ? "alert" : "alerts"}</span><span>Created {selectedCase.created}</span></div>
+          <label className="case-note-label" htmlFor={`case-note-${selectedCase.id}`}>What you checked and learned</label>
+          <textarea id={`case-note-${selectedCase.id}`} value={selectedCase.note} maxLength={2000} aria-label={`Analyst note for ${selectedCase.id}`} onChange={(event) => p.updateCase(selectedCase.id, { note: event.target.value })} />
+          <div className="case-related-alerts"><h3>Related example activity</h3>{selectedCase.alertIds.map((alertId) => {
+            const alert = p.alerts.find((item) => item.id === alertId);
+            if (!alert) return null;
+            const event = demoEvents.find((item) => item.id === alert.eventId);
+            return <div className="case-related-item" key={alert.id}><span className={`severity-dot ${alert.severity.toLowerCase()}`} /><span><b>{event ? plainEventName(event) : alert.title}</b><small>{alert.host}{event ? ` · ${event.source}` : ""} · {alert.id}</small></span>{event && <button className="quiet-action" onClick={() => p.openEvent(event)}>See details</button>}</div>;
+          })}</div>
+          <div className="case-detail-actions"><button className="button button-secondary" onClick={() => p.updateCase(selectedCase.id, { status: selectedCase.status === "Open" ? "Closed" : "Open" })}>{selectedCase.status === "Open" ? "Finish this review" : "Continue reviewing"}</button><button className="button button-secondary" onClick={() => p.exportCase(selectedCase)}><Download size={14} /> Download review note</button></div>
+        </article>
+      </div> : <div className="panel empty-state case-empty">
+        <FileSearch size={24} /><b>No review notes yet</b><span>Save a note when you want to keep checking an example.</span>
+        <button className="button button-primary" onClick={() => p.go("Alerts")}>See examples to review <ArrowRight size={14} /></button>
+      </div>}
     </div>
   );
 }
@@ -1295,7 +1304,7 @@ function SourcesPage(p: ContentProps) {
   return (
     <div className="content-area">
       <Heading
-        kicker="Workspace / Sources"
+        kicker="Sample data"
         title="Sample sources"
         subtitle="These are bundled fixtures. Automatic source collection is not available in this demo."
       >
@@ -1342,47 +1351,37 @@ function GuidePage(p: ContentProps) {
   return (
     <div className="content-area">
       <Heading
-        kicker="Workspace / Learning"
-        title="A repeatable investigation"
-        subtitle="Use this practice guide to connect an alert to evidence and a documented decision."
+        kicker="Website security basics"
+        title="Practical checks for your web app"
+        subtitle="Use this guide while you build. You do not need security jargon to start asking good questions."
       />
-      <div className="guide-grid">
+      <div className="guide-note">
+        <b>Practice guide, not a scan</b>
+        <p>Start with a sample site and apply these questions to your own code. This demo is not connected to your website and has not reviewed your files.</p>
+      </div>
+      <ProjectChecks />
+      <div className="guide-grid website-guide-grid">
         {[
-          [
-            "1 · Validate the signal",
-            "Check the source, timestamp, outcome, and whether the data is complete.",
-          ],
-          [
-            "2 · Inspect evidence",
-            "Open the linked event, compare its fields, and read the raw sample record.",
-          ],
-          [
-            "3 · Add context",
-            "Check the affected user and host, related activity, and expected changes.",
-          ],
-          [
-            "4 · Record a decision",
-            "Resolve the alert or create a case with a concise analyst note.",
-          ],
-        ].map(([title, body]) => (
+          ["1 · Protect sign-in", "Can someone try passwords over and over? Limit repeated login attempts, and make account recovery hard to abuse.", "https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html", "OWASP sign-in guidance"],
+          ["2 · Protect each user’s data", "If you change an ID in a URL or API request, could you see another person’s record? Check permissions on the server for every request.", "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html", "OWASP access-control guidance"],
+          ["3 · Keep private keys private", "A key used by your server should never be sent to the browser. If a real key was committed or exposed, revoke it and replace it.", "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html", "OWASP secrets guidance"],
+          ["4 · Make errors safe to show", "Visitors need a helpful message, not a stack trace or secret configuration. Keep detailed errors in protected server logs.", "https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html", "OWASP error-handling guidance"],
+        ].map(([title, body, href, link]) => (
           <article className="panel guide-card" key={title}>
-            <span className="eyebrow">PRACTICE</span>
+            <span className="eyebrow">CHECK IN YOUR PROJECT</span>
             <h2>{title}</h2>
             <p>{body}</p>
+            <a href={href} target="_blank" rel="noreferrer">{link} <ArrowRight size={13} /></a>
           </article>
         ))}
       </div>
-      <button className="button button-primary" onClick={() => p.go("Alerts")}>
-        Start with the alert queue <ArrowRight size={15} />
-      </button>
       <div className="guide-note">
-        <b>Learning note</b>
-        <p>
-          Use the event timeline to check context around the alert. Severity
-          indicates potential impact; it does not indicate certainty. Record
-          what you verified and what remains unknown.
-        </p>
+        <b>About the activity pages</b>
+        <p>The current examples use synthetic computer and network records to teach basic review. They are not website scan results and do not come from a connected app.</p>
       </div>
+      <button className="button button-primary" onClick={() => p.go("Overview")}>
+        Back to the sample site overview <ArrowRight size={15} />
+      </button>
     </div>
   );
 }
@@ -1392,7 +1391,7 @@ function SettingsPage(p: ContentProps) {
   return (
     <div className="content-area">
       <Heading
-        kicker="Workspace / Settings"
+        kicker="Your preferences"
         title="Workspace settings"
         subtitle="Preferences apply to this browser demo only."
       />
@@ -1475,15 +1474,9 @@ function SettingsPage(p: ContentProps) {
         <div className="setting-row">
           <div>
             <h2>Dashboard appearance</h2>
-            <p>Light or dark theme; saved in this browser.</p>
+            <p>Dark appearance is used across the application.</p>
           </div>
-          <button
-            className="button button-secondary"
-            onClick={() => p.setTheme(p.theme === "dark" ? "light" : "dark")}
-            aria-label={`Switch to ${p.theme === "dark" ? "light" : "dark"} theme`}
-          >
-            Switch to {p.theme === "dark" ? "light" : "dark"} theme
-          </button>
+          <span className="setting-value">Dark</span>
         </div>
         <div className="setting-row">
           <div>

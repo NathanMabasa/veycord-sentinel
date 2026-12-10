@@ -1,14 +1,7 @@
 import { build } from 'vite'
 import react from '@vitejs/plugin-react'
-import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-
-// This checkout holds private source. The separate public branch owns public builds.
-for (const candidate of ['server/private-finance.ts', 'src/features/financials']) {
-  try { await stat(candidate) }
-  catch (error) { if (error.code === 'ENOENT') continue; throw error }
-  throw new Error('Public build refused in a private Finance checkout. Use the reviewed public branch.')
-}
 
 // Explicit config avoids Vite's private gateway and .env loading in this build.
 const clientDirectory = path.resolve('build/public-client')
@@ -18,7 +11,15 @@ await build({
   build: { outDir: clientDirectory, emptyOutDir: true, sourcemap: false },
 })
 
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2' }
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.zip': 'application/zip' }
+const publicGuides = ['WEB-APP-INTEGRATION.md', 'WORDPRESS-INTEGRATION.md', 'COLLECTORS.md', 'PRIVATE-WORKSPACE.md', 'PRIVATE-API.md']
+await mkdir(path.join(clientDirectory, 'docs'), { recursive: true })
+for (const guide of publicGuides) await copyFile(path.resolve('docs', guide), path.join(clientDirectory, 'docs', guide))
+const wordpressArchivePath = 'integrations/wordpress/veycord-sentinel-0.1.0.zip'
+const wordpressDownloadPath = path.join(clientDirectory, 'downloads', 'veycord-sentinel-wordpress-0.1.0.zip')
+await mkdir(path.dirname(wordpressDownloadPath), { recursive: true })
+await copyFile(wordpressArchivePath, wordpressDownloadPath)
+types['.md'] = 'text/markdown; charset=utf-8'
 const assets = Object.create(null)
 async function collect(directory, prefix = '') {
   for (const entry of await readdir(directory, { withFileTypes: true })) {

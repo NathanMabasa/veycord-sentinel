@@ -21,5 +21,5 @@ test('unknown view input fails to overview; legacy guide and event aliases remai
   }
   assert.equal(pageFromQuery('reports'), 'Guide');
   assert.equal(pageFromQuery('explore'), 'Explore');
-  assert.equal(pageInfo.Guide.label, 'Investigation guide');
+  assert.equal(pageInfo.Guide.label, 'Website security basics');
 });

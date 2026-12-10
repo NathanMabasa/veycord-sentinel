@@ -1,2 +1,56 @@
-.brand.brand--finance .brand-mark i{background:linear-gradient(155deg,#28bf78,#087346)}
-.brand.brand--finance .brand-name small{color:#147348}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  overflow: hidden;
+  background: transparent;
+}
+
+.brand-logo {
+  display: block;
+  width: 220px;
+  height: 74px;
+  object-fit: contain;
+  /* The supplied lockup has a black matte; screen blending removes the box
+     while preserving its white wordmark, silver panther and orange accents. */
+  mix-blend-mode: screen;
+}
+
+.brand--site .brand-logo {
+  width: 228px;
+  height: 76px;
+}
+
+.brand--preview .brand-logo {
+  width: 120px;
+  height: 40px;
+}
+
+.brand--console .brand-logo {
+  width: 168px;
+  height: 56px;
+}
+
+.brand--footer .brand-logo {
+  width: 174px;
+  height: 58px;
+}
+
+.console-shell.is-sidebar-collapsed .sidebar .brand--console {
+  width: 64px;
+  height: 44px;
+}
+
+.console-shell.is-sidebar-collapsed .sidebar .brand--console .brand-logo {
+  width: 64px;
+  height: 22px;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+@media (max-width: 760px) {
+  .brand--site .brand-logo {
+    width: 174px;
+    height: 58px;
+  }
+}
