@@ -499,7 +499,7 @@ export default function PrivateWorkspace({ sessionAccess }: { sessionAccess?: { 
         controller.signal,
         {
           method: "PATCH",
-          body: JSON.stringify({ note: caseNotes[item.id] ?? item.note, status }),
+          body: JSON.stringify({ note: caseNotes[item.id] ?? item.note, status, version: item.version }),
         },
       );
       if (sequenceRef.current !== sequence) return;
