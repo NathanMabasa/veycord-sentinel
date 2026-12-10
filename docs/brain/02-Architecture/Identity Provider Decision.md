@@ -36,7 +36,7 @@ Private browser, same origin
                           → authorized workspace-scoped event transaction
 ```
 
-Only `/api/private/v1/*` exists today. The two additional route families above are intended contracts, not implemented APIs. The fixed-workspace operator service API must remain explicitly separate; a cookie cannot silently fall back to the legacy service key. The public Site must not import auth modules, receive auth/database credentials or imply hosted signup is available.
+The private Node app now exposes `/api/session/v1`, invitation-only `/api/auth/*`, and membership-checked `/api/workspace/v1/*` routes alongside the fixed-workspace `/api/private/v1/*` operator service. The operator service API remains explicitly separate; a cookie cannot silently fall back to its service key. The public Cloudflare Worker must not import auth modules, receive auth/database credentials or imply it hosts real-data signup. See BUILD-BATCH-013 for local evidence and remaining gates.
 
 Prefer same-origin private hosting with HTTPS, an explicit configured base URL and trusted-origin allowlist. No wildcard CORS, trusted forwarded host from arbitrary clients, token URL parameters, browser localStorage sessions or client-supplied workspace authorization. Retain existing CSP; any future proxy deployment requires an explicit trusted-proxy model. Loopback HTTP is a synthetic-development exception only.
 
@@ -58,7 +58,7 @@ These are development defaults to implement and verify, not currently active con
 4. Use opaque server-backed sessions in HttpOnly, Secure, host-scoped cookies with SameSite policy and upstream CSRF/origin validation retained. No shared-domain cookies. Disable cookie session caching/secondary cache in the first slice so revocation is checked against current server state.
 5. Proposed session limits:8h absolute lifetime without sliding extension,30min inactivity,5min freshness for sensitive changes. Upstream exposes session expiry/freshness; the idle/absolute combination must be explicitly implemented and verified rather than assumed from a default7-day session. Limit values can be refined before rollout.
 6. Password/MFA disable/reset, membership changes, exports and response actions require explicit permission and appropriate fresh authentication/step-up; keep response actions deferred. Password changes/recovery must revoke applicable sessions and handle failures safely.
-7. Disable open registration by default. Bootstrap the first administrator through a short-lived local-only enrollment process, then permanently close that bootstrap path. Later invitations require a separately reviewed, expiring authorization flow; never grant a role based on email domain alone.
+7. Keep open registration disabled. College workspaces are created through an offline administrator action and receive one email-bound, expiring admin invitation; workspace admins can issue expiring role invitations after verified MFA. These flows have local evidence but still require independent review and deployment verification. Never grant a role based on email domain alone.
 8. Configure bounded distributed login/challenge/recovery throttling before multiple replicas or public access. In-memory limits alone are not distributed abuse control. Use generic credential errors while retaining safe attributed security audit.
 
 These requirements deliberately describe work not yet built. A valid session without current membership/MFA assurance must not access telemetry. If identity/session storage is unavailable, fail closed rather than restoring service-key browser access.
@@ -70,7 +70,7 @@ These requirements deliberately describe work not yet built. A valid session wit
 | Password accepted before TOTP; alternate route bypass | Pending sessions have no workspace access; verified challenge required; every enabled sign-in/recovery path covered |
 | CSRF, malicious redirect or attacker-controlled Host | Explicit origins/base URL, retained upstream checks, rejected cross-origin mutations and untrusted callbacks |
 | Stolen/revoked session; stale membership | Server-side revocation, absolute/idle expiry and live role checks; no cookie cache bypass |
-| Bootstrap replay or open signup | Time-bound local enrollment, one administrator bootstrap, disabled registration path afterward |
+| Open signup or invitation replay | Open signup blocked; email-bound one-time invitation redemption and role assignment from the stored invitation only |
 | Brute-force login/TOTP/recovery | Bounded multi-process throttling, recovery limits and non-enumerating errors |
 | Cross-workspace request/export/job | Identity-derived authorization, negative access matrix and scoped transactions |
 | Identity database compromise/log leakage | Least-privilege separation, protected backups/keys, secret-free audit and safe failures |

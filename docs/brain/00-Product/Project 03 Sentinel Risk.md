@@ -1,5 +1,7 @@
 # Project03 — Sentinel Risk / Veycord Financials
 
+> **Deferred 2026-11-06:** Finance has been removed from the active application by owner request while Sentinel is completed. Treat the implementation details below as historical context only. Do not expose Finance routes, navigation, APIs, or working previews in the active product until it is separately re-scoped.
+
 Owner requested2026-10-29. Extend Sentinel with financial-risk investigations. Navigation label: **Veycord Financials**. Start with a synthetic fraud-review workbench; do not conflate fraud signals with money-laundering findings or regulatory reporting. This adds a portfolio demonstration, not a bank-certified or production fraud engine.
 
 ## Research and decisions

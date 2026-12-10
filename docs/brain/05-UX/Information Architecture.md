@@ -28,11 +28,11 @@ The proposed product inventory above includes future features. The current synth
 | Group | Destinations |
 |---|---|
 | Workspace | Overview, Explore events |
-| Investigations | Alerts, Cases, Investigation guide |
+| Review and learn | Alerts, Cases, Website security basics |
 | Manage | Detections, Sources, Settings |
 | Resources | Documentation, GitHub project |
 
-The prior Reports button opened a learning guide; it is now named Investigation guide. No reporting engine is implied. Private workspace is a separate route offered by the workspace chooser; authentication and data remain separate from the browser demo.
+The prior Reports destination is a plain-English website security guide; no reporting engine is implied. Private workspace is a separate route offered by the workspace chooser; authentication and data remain separate from the browser demo.
 
 Views use native links under `/demo?view=events`, `alerts`, `cases`, `guide`, `detections`, `sources`, or `settings`; bare `/demo` opens Overview. `event` accepts only a known synthetic fixture ID. Unknown view/event inputs fall back to usable content; legacy view aliases `explore` and `reports` remain readable. Refresh, browser history, direct links and open-in-new-tab preserve the destination. Search/filter text is still session state and is not encoded as shareable query syntax.
 
