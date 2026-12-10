@@ -44,20 +44,26 @@ jobs:
         run: npm run test:identity
       - run: npm run test:recovery
       - name: Public UI and startup regression
+        env:
+          VEYCORD_AUDIT_URL: http://127.0.0.1:5174
+          VEYCORD_APP_AUDIT_URL: http://127.0.0.1:5173
         run: |
           npm run dev -- --host 127.0.0.1 > /tmp/sentinel-vite.log 2>&1 &
           sentinel_vite_pid=$!
-          trap 'kill "$sentinel_vite_pid"' EXIT
+          npm run dev:public -- --host 127.0.0.1 > /tmp/sentinel-vite-public.log 2>&1 &
+          sentinel_public_vite_pid=$!
+          trap 'kill "$sentinel_vite_pid" "$sentinel_public_vite_pid"' EXIT
           python - <<'PY'
           import time, urllib.request
-          for attempt in range(60):
-              try:
-                  urllib.request.urlopen('http://127.0.0.1:5173/api/v1/health', timeout=1)
-                  break
-              except OSError:
-                  time.sleep(0.5)
-          else:
-              raise SystemExit('Development server failed to start')
+          for origin in ['http://127.0.0.1:5173', 'http://127.0.0.1:5174']:
+              for attempt in range(60):
+                  try:
+                      urllib.request.urlopen(origin + '/api/v1/health', timeout=1)
+                      break
+                  except OSError:
+                      time.sleep(0.5)
+              else:
+                  raise SystemExit(f'Development server failed to start: {origin}')
           PY
           python scripts/browser_audit.py
           python scripts/bootstrap_audit.py

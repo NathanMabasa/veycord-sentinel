@@ -14,6 +14,7 @@ function SiteHeader() {
         {publicSite ? <>
           <NavLink to="/product">Product</NavLink>
           <NavLink to="/integrations">Integrations</NavLink>
+          <NavLink to="/demo">Demo</NavLink>
           <NavLink to="/docs">Docs</NavLink>
           <NavLink to="/security">Security</NavLink>
         </> : <>
