@@ -17,8 +17,13 @@ results = []
 completed = False
 
 
+# Sidebar links are found by destination so plain-language label changes do not break the audit.
+DEMO_VIEWS = {'Overview':'/demo','Explore':'/demo?view=events','Detections':'/demo?view=detections','Alerts':'/demo?view=alerts',
+              'Cases':'/demo?view=cases','Sources':'/demo?view=sources','Reports':'/demo?view=guide','Settings':'/demo?view=settings'}
+
+
 def navigate(page, name):
-    button = page.locator('.side-nav').get_by_role('link', name=('Investigation guide' if name=='Reports' else name), exact=False)
+    button = page.locator(f'.side-nav a[href="{DEMO_VIEWS[name]}"]')
     if not button.is_visible():
         page.get_by_role('button', name='Open navigation', exact=True).click()
     href = button.get_attribute("href")

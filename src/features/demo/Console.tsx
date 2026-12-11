@@ -11,10 +11,12 @@ import {
   FileSearch,
   LockKeyhole,
   Menu,
+  Moon,
   Search,
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Sun,
 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import ConsoleSidebar from "./ConsoleSidebar";
@@ -217,7 +219,9 @@ export default function Console() {
     if (event) next.set("event", event.id);
     setParams(next);
   }
-  const theme = "dark" as const;
+  const [theme, setTheme] = useState<"light" | "dark">(() =>
+    readDemoState("theme", "light", (value): value is "light" | "dark" => value === "light" || value === "dark"),
+  );
   const [storageAvailable, setStorageAvailable] = useState(true);
   const persist = (key: string, value: unknown) => {
     const success = writeDemoState(key, value);
@@ -499,6 +503,13 @@ export default function Console() {
             <kbd>{commandShortcut}</kbd>
           </button>
           <button
+            className="icon-button theme-toggle"
+            onClick={() => setTheme((value) => (value === "dark" ? "light" : "dark"))}
+            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+          >
+            {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+          <button
             className="icon-button top-help"
             onClick={() => go("Guide")}
             aria-label="Open website security basics"
@@ -532,6 +543,7 @@ export default function Console() {
             settings={settings}
             setSettings={setSettings}
             theme={theme}
+            setTheme={setTheme}
             resetDemo={reset}
             search={search}
             setSearch={setSearch}
@@ -565,6 +577,7 @@ export default function Console() {
       </main>
       <WorkspaceSearch open={commandOpen} onClose={() => setCommandOpen(false)} onNavigate={go}
         onEvent={setSelectedEvent} theme={theme} collapsed={sidebarCollapsed}
+        onToggleTheme={() => setTheme((value) => (value === "light" ? "dark" : "light"))}
         onToggleSidebar={() => setSidebarCollapsed(value => !value)} />
     </div>
   );
@@ -581,6 +594,7 @@ type ContentProps = {
     dense: boolean;
   }) => void;
   theme: "light" | "dark";
+  setTheme: (value: "light" | "dark") => void;
   resetDemo: () => void;
   search: string;
   setSearch: (v: string) => void;
@@ -1474,9 +1488,14 @@ function SettingsPage(p: ContentProps) {
         <div className="setting-row">
           <div>
             <h2>Dashboard appearance</h2>
-            <p>Dark appearance is used across the application.</p>
+            <p>Light or dark theme; saved in this browser.</p>
           </div>
-          <span className="setting-value">Dark</span>
+          <button
+            className="button button-secondary"
+            onClick={() => p.setTheme(p.theme === "dark" ? "light" : "dark")}
+          >
+            Use {p.theme === "dark" ? "light" : "dark"} theme
+          </button>
         </div>
         <div className="setting-row">
           <div>
