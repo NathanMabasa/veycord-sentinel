@@ -18,7 +18,7 @@ try {
     await client.query('CREATE TABLE IF NOT EXISTS sentinel_identity.schema_version (version integer PRIMARY KEY)')
     const applied = (await client.query<{version:number}>('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(row=>row.version)
     if (applied.some((version,index)=>version!==index+1) || applied.length>IDENTITY_SCHEMA_VERSION) throw new Error('Unsupported identity schema version')
-    const migrations = ['001_schema.sql', '002_workspace_budgets.sql', '003_telemetry_user_lookup.sql', '004_signup_invites.sql', '005_email_verification.sql', '006_verify_existing_members.sql', '007_request_budget_cleanup_index.sql']
+    const migrations = ['001_schema.sql', '002_workspace_budgets.sql', '003_telemetry_user_lookup.sql', '004_signup_invites.sql', '005_email_verification.sql', '006_verify_existing_members.sql', '007_request_budget_cleanup_index.sql', '008_open_signup.sql']
     for (let index=applied.length;index<IDENTITY_SCHEMA_VERSION;index++) {
       await client.query(await readFile(new URL(migrations[index],import.meta.url),'utf8'))
       await client.query('INSERT INTO sentinel_identity.schema_version VALUES ($1)',[index+1])
@@ -29,6 +29,7 @@ try {
     await client.query('GRANT SELECT ON sentinel_identity.memberships,sentinel_identity.schema_version TO sentinel_identity_app')
     await client.query('GRANT SELECT ON sentinel_identity.workspace_directory TO sentinel_identity_app')
     await client.query('GRANT EXECUTE ON FUNCTION sentinel_identity.signup_invite_valid(text,text), sentinel_identity.issue_signup_invite(text,uuid,text,text,text), sentinel_identity.reserve_signup_invite(text,text,text), sentinel_identity.redeem_reserved_signup_invite(text,text) TO sentinel_identity_app')
+    await client.query('GRANT EXECUTE ON FUNCTION sentinel_identity.claim_open_signup_slot(integer), sentinel_identity.release_open_signup_slot(), sentinel_identity.release_unconfirmed_open_signup(text), sentinel_identity.open_signup_confirmation_allowed(text,text), sentinel_identity.claim_verification_send(text), sentinel_identity.record_open_signup(text,text,text,text,text), sentinel_identity.provision_open_signup_workspace(text,text), sentinel_identity.purge_expired_open_signups(), sentinel_identity.claim_existing_account_notice(text) TO sentinel_identity_app')
     await client.query('GRANT SELECT ON sentinel_identity.memberships TO sentinel_app')
     await client.query('GRANT SELECT (id,name) ON sentinel_identity."user" TO sentinel_app')
     await client.query('GRANT INSERT ON sentinel_identity.security_audit TO sentinel_identity_app')
