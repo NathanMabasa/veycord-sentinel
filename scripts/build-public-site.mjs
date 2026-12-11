@@ -2,6 +2,7 @@ import { build } from 'vite'
 import react from '@vitejs/plugin-react'
 import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { zipDirectory } from './zip-directory.mjs'
 
 // Explicit config avoids Vite's private gateway and .env loading in this build.
 const clientDirectory = path.resolve('build/public-client')
@@ -15,10 +16,10 @@ const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 const publicGuides = ['WEB-APP-INTEGRATION.md', 'WORDPRESS-INTEGRATION.md', 'COLLECTORS.md', 'PRIVATE-WORKSPACE.md', 'PRIVATE-API.md']
 await mkdir(path.join(clientDirectory, 'docs'), { recursive: true })
 for (const guide of publicGuides) await copyFile(path.resolve('docs', guide), path.join(clientDirectory, 'docs', guide))
-const wordpressArchivePath = 'integrations/wordpress/veycord-sentinel-0.1.0.zip'
+// Built from the committed plugin source so the published download always matches what is reviewed in Git.
 const wordpressDownloadPath = path.join(clientDirectory, 'downloads', 'veycord-sentinel-wordpress-0.1.0.zip')
 await mkdir(path.dirname(wordpressDownloadPath), { recursive: true })
-await copyFile(wordpressArchivePath, wordpressDownloadPath)
+await writeFile(wordpressDownloadPath, await zipDirectory('integrations/wordpress/veycord-sentinel', 'veycord-sentinel'))
 types['.md'] = 'text/markdown; charset=utf-8'
 const assets = Object.create(null)
 async function collect(directory, prefix = '') {
