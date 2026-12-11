@@ -2,12 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, CornerDownLeft, FileSearch, Search, X } from 'lucide-react';
 import { demoEvents, type DemoEvent } from '../../data/demo';
+import { appConfig } from '../../config';
 import { pageInfo, type Page } from './navigation';
 
 type Props = {
   open: boolean; onClose: () => void; onNavigate: (page: Page) => void;
-  onEvent: (event: DemoEvent) => void;
-  onToggleSidebar: () => void; theme: 'dark'; collapsed: boolean;
+  onEvent: (event: DemoEvent) => void; onToggleTheme: () => void;
+  onToggleSidebar: () => void; theme: 'light' | 'dark'; collapsed: boolean;
 };
 type Result = { id: string; title: string; description: string; kind: 'Page' | 'Event' | 'Action' | 'Resource'; run: () => void };
 
@@ -44,16 +45,18 @@ export default function WorkspaceSearch(props: Props) {
       kind: 'Event', run: () => props.onEvent(event),
     })) : [];
     const actions: Result[] = [
+      { id: 'theme', title: 'Switch to ' + (props.theme === 'light' ? 'dark' : 'light') + ' theme',
+        description: 'Change the appearance of this workspace', kind: 'Action', run: props.onToggleTheme },
       { id: 'sidebar', title: props.collapsed ? 'Expand sidebar' : 'Collapse sidebar',
         description: 'Adjust the desktop navigation width', kind: 'Action', run: props.onToggleSidebar },
       { id: 'docs', title: 'Documentation', description: 'Setup and product guidance', kind: 'Resource', run: () => navigate('/docs') },
       { id: 'api', title: 'API reference', description: 'Inspect the synthetic API endpoints', kind: 'Resource', run: () => navigate('/docs/api') },
-      { id: 'private', title: 'Private workspace', description: 'Connect your own PostgreSQL database', kind: 'Resource', run: () => navigate('/workspace') },
+      { id: 'private', title: 'Private workspace', description: 'Connect your own PostgreSQL database', kind: 'Resource', run: () => window.location.assign(appConfig.privateWorkspaceUrl) },
     ];
     return [...pages, ...events, ...actions].filter(item =>
       item.kind === 'Event' || !needle || (item.title + ' ' + item.description).toLowerCase().includes(needle),
     ).slice(0, 16);
-  }, [needle, props.onNavigate, props.onEvent, props.onToggleSidebar, props.theme, props.collapsed, navigate]);
+  }, [needle, props.onNavigate, props.onEvent, props.onToggleTheme, props.onToggleSidebar, props.theme, props.collapsed, navigate]);
   const selected = matches[Math.min(activeIndex, Math.max(0, matches.length - 1))];
 
   useEffect(() => {

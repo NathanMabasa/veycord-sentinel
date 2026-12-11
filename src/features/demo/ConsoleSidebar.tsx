@@ -112,10 +112,10 @@ export default function ConsoleSidebar(props: Props) {
               <span><b>Sample app workspace</b><small>Practice website checks and review example activity</small></span>
               <Check size={16} aria-hidden="true" />
             </Link>
-            <Link to="/workspace" onClick={navigate}>
+            <a href={appConfig.privateWorkspaceUrl}>
               <Database size={19} aria-hidden="true" />
               <span><b>Private workspace</b><small>Connect your own PostgreSQL</small></span>
-            </Link>
+            </a>
             <Link className="workspace-setup-link" to="/docs" onClick={navigate}>Read the setup guide</Link>
           </div>
         )}
