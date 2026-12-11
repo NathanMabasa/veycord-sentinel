@@ -36,6 +36,7 @@ function SiteHeader() {
           {publicSite ? <>
             <NavLink to="/product">Product</NavLink>
             <NavLink to="/integrations">Integrations</NavLink>
+            <NavLink to="/demo">Demo</NavLink>
             <NavLink to="/docs">Docs</NavLink>
             <NavLink to="/security">Security</NavLink>
             <a href="https://app.veycordsentinel.com/account" className="button button-primary">Sign in <ArrowRight size={16} /></a>

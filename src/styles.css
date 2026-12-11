@@ -158,3 +158,5 @@ textarea {
 
 /* Keep the small brand descriptor legible on the public white header. */
 .site-header .brand-name small{color:#a4470a}
+/* Tablet widths show the full public navigation; the GitHub link stays in the footer so the header fits. */
+@media(min-width:761px) and (max-width:900px){.site-actions>a[href^="https://github.com/"]{display:none}}
