@@ -13,7 +13,7 @@ Follow [private workspace setup](PRIVATE-WORKSPACE.md) and [collector setup](COL
 
 ## Install and connect
 
-Download `integrations/wordpress/veycord-sentinel-0.1.0.zip`, then install it from **Plugins → Add New → Upload Plugin**. The ZIP contains a standard `veycord-sentinel/` plugin directory. You can also copy `integrations/wordpress/veycord-sentinel/` into `wp-content/plugins/veycord-sentinel/` and activate it. Add the server URL, source token and exact source slug to `wp-config.php`, above the stop-editing line:
+Download the plugin ZIP from [veycordsentinel.com/downloads/veycord-sentinel-wordpress-0.1.0.zip](https://veycordsentinel.com/downloads/veycord-sentinel-wordpress-0.1.0.zip) (built from `integrations/wordpress/veycord-sentinel/` by `npm run build:public`), then install it from **Plugins → Add New → Upload Plugin**. The ZIP contains a standard `veycord-sentinel/` plugin directory. You can also copy `integrations/wordpress/veycord-sentinel/` into `wp-content/plugins/veycord-sentinel/` and activate it. Add the server URL, source token and exact source slug to `wp-config.php`, above the stop-editing line:
 
 ```php
 define( 'VEYCORD_SENTINEL_URL', 'https://sentinel.example.org/api/collector/v1/events' );
