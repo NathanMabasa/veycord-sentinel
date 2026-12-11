@@ -1,3 +1,4 @@
+import app from './app.js'
 import assets from 'virtual:sentinel-public-assets'
 
 const securityHeaders = {
@@ -9,7 +10,7 @@ const securityHeaders = {
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
 }
 
-// Public static website only: deliberately no private gateway, demo API, PostgreSQL or env bindings.
+// Public website and synthetic fixture API only: deliberately no private gateway, PostgreSQL or env bindings.
 export default {
   async fetch(request: Request): Promise<Response> {
     let response: Response
@@ -17,9 +18,7 @@ export default {
     if (request.url.length > 4096) {
       response = Response.json({ error: { code: 'URI_TOO_LONG', message: 'Request URL is too long' } }, { status: 414 })
     } else if (path === '/api' || path.startsWith('/api/')) {
-      response = new Response('Not found', { status: 404 })
-    } else if (path === '/demo' || path.startsWith('/demo/')) {
-      response = new Response('Not found', { status: 404 })
+      response = await app.fetch(request)
     } else if (!['GET', 'HEAD'].includes(request.method)) {
       response = new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } })
     } else {
