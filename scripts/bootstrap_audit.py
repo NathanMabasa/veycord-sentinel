@@ -33,7 +33,7 @@ async def main():
         check('startup visible during real module loading',await loading.is_visible())
         await page.screenshot(path=str(ROOT/'docs/audit/screenshots/startup-loading.png'))
         await page.locator('.startup-screen').wait_for(state='hidden')
-        await page.get_by_role('heading',name='Security data. Clear decisions.').wait_for()
+        await page.get_by_role('heading',name='Know what to check before you ship.',exact=True).wait_for()
         check('startup releases application interaction',await page.locator('.application-root').evaluate('(el)=>!el.inert && !el.hasAttribute("aria-hidden")'))
         await page.get_by_role('navigation',name='Main navigation',exact=True).get_by_role('link',name='Docs',exact=True).click()
         check('normal navigation does not replay loader',await page.locator('.startup-screen').count()==0)

@@ -196,7 +196,7 @@ export function Landing() {
           <div className="eyebrow">
               Open-source security for web app builders
             </div>
-            <h1><span className="hero-headline-line">Know what to check</span><span className="hero-headline-line">before you <em>ship.</em></span></h1>
+            <h1><span className="hero-headline-line">Know what to check</span>{" "}<span className="hero-headline-line">before you <em>ship.</em></span></h1>
             <p className="hero-lede">
               Connect selected server-side events from your web application or WordPress site. Review activity, findings, and cases in one workspace, with plain-English guidance for what to check next.
             </p>
