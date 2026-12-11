@@ -7,6 +7,7 @@ export type IdentityConfig = {
   email: { accountId: string; token: string; from: string } | null
   turnstile: { siteKey: string; secret: string } | null
   trustedIpHeader: TrustedIpHeader | null
+  openSignup: { dailyLimit: number } | null
 }
 export function identityConfig(env: Record<string, string | undefined>): IdentityConfig | null {
   if (env.SENTINEL_AUTH_ENABLED === undefined || env.SENTINEL_AUTH_ENABLED === 'false') return null
@@ -40,7 +41,19 @@ export function identityConfig(env: Record<string, string | undefined>): Identit
     const trustedIpHeader=headerSetting===undefined||headerSetting===''?null:TRUSTED_IP_HEADERS.find(header=>header===headerSetting)
     // A client that can reach the origin directly could forge the header, so trust needs a loopback-only listener.
     if(trustedIpHeader===undefined||(trustedIpHeader&&env.SENTINEL_ALLOW_NETWORK_BIND==='true'))throw new Error()
-    return { origin: url.origin, secret, database, local: localDatabase, workspaceId, email, turnstile, trustedIpHeader }
+    // Empty means unset, so Compose `${VAR:-}` defaults behave like an absent variable.
+    const openSetting=env.SENTINEL_OPEN_SIGNUP||undefined,limitSetting=env.SENTINEL_OPEN_SIGNUP_DAILY_LIMIT||undefined
+    if(openSetting!==undefined&&openSetting!=='true'&&openSetting!=='false')throw new Error()
+    const open=openSetting==='true'
+    // Self-service accounts are only safe with a confirmed email address and a server-checked bot challenge.
+    if(open&&(!email||!turnstile))throw new Error()
+    if(!open&&limitSetting!==undefined)throw new Error()
+    if(limitSetting!==undefined&&!/^[1-9][0-9]{0,3}$/.test(limitSetting))throw new Error()
+    const dailyLimit=limitSetting===undefined?50:Number(limitSetting)
+    // Kept well under the shared 10,000-account capacity guard that invited and operator accounts also use.
+    if(dailyLimit>1000)throw new Error()
+    const openSignup=open?{dailyLimit}:null
+    return { origin: url.origin, secret, database, local: localDatabase, workspaceId, email, turnstile, trustedIpHeader, openSignup }
   } catch { throw new Error('Identity configuration is incomplete or unsafe') }
 }
 

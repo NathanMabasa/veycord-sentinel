@@ -93,7 +93,7 @@ function SiteFooter() {
       </div>
       <div className="footer-bottom">
         <span>Veycord Sentinel · Early development</span>
-        <span>Invitation-only app · real event collection is configured by your workspace administrator.</span>
+        <span>Private workspaces · real event collection is configured by each workspace administrator.</span>
       </div>
     </footer>
   );

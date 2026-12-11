@@ -5,13 +5,14 @@ import type { IdentityConfig } from './config.js'
 import type { createVerificationMailer } from './email.js'
 
 type VerificationMailer = NonNullable<ReturnType<typeof createVerificationMailer>>
-type IdentityOptions = { allowSignup?: boolean; requireEmailVerification?: boolean; mailer?: VerificationMailer | null }
+type IdentityOptions = { allowSignup?: boolean; requireEmailVerification?: boolean; mailer?: VerificationMailer | null; onExistingUser?: (user: { id: string; email: string; name: string }) => Promise<void> }
 
 /** Shared with the offline schema/bootstrap tool. Signup policy is explicit at each call site. */
 export function makeIdentity(config: IdentityConfig, pool: Pool, options: IdentityOptions = {}) {
   const verify = options.requireEmailVerification ?? true
   const emailVerification = options.mailer ? {
     sendOnSignUp: true,
+    // Safe to keep on: every send, from any path, goes through the per-address throttle below.
     sendOnSignIn: true,
     expiresIn: 60 * 60,
     autoSignInAfterVerification: false,
@@ -20,22 +21,29 @@ export function makeIdentity(config: IdentityConfig, pool: Pool, options: Identi
       if (!token) throw new Error('Verification link could not be created')
       const url = new URL('/account', config.origin)
       url.hash = new URLSearchParams({ 'confirm-email': token }).toString()
-      await options.mailer!.send(user.email, user.name, url.toString())
+      // Resends cannot flood an inbox: one every 5 minutes and 5 a day per account.
+      if (!(await pool.query<{ ok: boolean }>('SELECT sentinel_identity.claim_verification_send($1) AS ok', [user.email])).rows[0]?.ok) return
+      await options.mailer!.send(user.email, url.toString())
     },
     afterEmailVerification: async (user: { id: string; email: string }) => {
       await pool.query('SELECT sentinel_identity.redeem_reserved_signup_invite($1,$2)', [user.id, user.email])
+      await pool.query('SELECT sentinel_identity.provision_open_signup_workspace($1,$2)', [user.id, user.email])
     },
   } : undefined
   return betterAuth({
     appName: 'Veycord Sentinel', baseURL: config.origin, basePath: '/api/auth', secret: config.secret,
     database: pool, trustedOrigins: [config.origin], telemetry: { enabled: false }, logger: { disabled: true },
-    emailAndPassword: { enabled: true, disableSignUp: !options.allowSignup, requireEmailVerification: verify, autoSignIn: !verify, minPasswordLength: 14, maxPasswordLength: 128, revokeSessionsOnPasswordReset: true },
+    emailAndPassword: { enabled: true, disableSignUp: !options.allowSignup, requireEmailVerification: verify, autoSignIn: !verify, minPasswordLength: 14, maxPasswordLength: 128, revokeSessionsOnPasswordReset: true, ...(options.onExistingUser ? { onExistingUserSignUp: async ({ user }: { user: { id: string; email: string; name: string } }) => options.onExistingUser!(user) } : {}) },
     emailVerification,
     session: { expiresIn: 8 * 3600, disableSessionRefresh: true, freshAge: 300, cookieCache: { enabled: false }, additionalFields: {
       mfaVerifiedAt: { type: 'date', required: false, input: false },
       lastActiveAt: { type: 'date', required: true, input: false, defaultValue: () => new Date() },
     } },
-    advanced: { useSecureCookies: config.origin.startsWith('https:'), cookiePrefix: 'veycord', defaultCookieAttributes: { httpOnly: true, sameSite: 'lax', path: '/' }, ipAddress: { ipAddressHeaders: [], disableIpTracking: true } },
+    advanced: {
+      // Email goes out after the sign-up transaction commits, so a slow mail API never holds the capacity lock
+      // and new and existing addresses take the same time to answer.
+      backgroundTasks: { handler: (task: Promise<unknown>) => { void task.catch(() => {}) } },
+      useSecureCookies: config.origin.startsWith('https:'), cookiePrefix: 'veycord', defaultCookieAttributes: { httpOnly: true, sameSite: 'lax', path: '/' }, ipAddress: { ipAddressHeaders: [], disableIpTracking: true } },
     // The identity service enforces per-client, per-account and route budgets before Better Auth runs. Without a
     // client address the built-in limiter would share one bucket across every user, and giving it the address
     // would also store it on each session.

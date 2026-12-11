@@ -152,3 +152,4 @@
 .governance-guide .account-integration-note{display:flex;align-items:flex-start;gap:.5rem;line-height:1.5}
 .governance-guide .account-integration-note svg{flex:0 0 auto;margin-top:.1rem;color:#93c5a5}
 @media(max-width:700px){.account-section-heading{align-items:flex-start;flex-direction:column}.connection-options{grid-template-columns:minmax(0,1fr)}.account-source-list li{grid-template-columns:minmax(0,1fr) auto;gap:.65rem}.account-source-list li .account-link{grid-column:1/-1;justify-self:start}.governance-checklist article{grid-template-columns:30px minmax(0,1fr)}.integration-center__links{align-items:stretch;flex-direction:column}.integration-center__links>*{width:100%}}
+.account-panel .account-field-help { margin: 6px 0 0; font-size: 14px; }

@@ -58,3 +58,17 @@ test('connection-string overrides cannot redirect loopback or weaken TLS in any 
     if(!extra.startsWith('options='))assert.throws(()=>createAdminPool(url,true))
   }
 })
+
+test('open sign-up is off by default and needs email confirmation, a bot check and a bounded daily cap',()=>{
+  const delivery={SENTINEL_CLOUDFLARE_ACCOUNT_ID:'0123456789abcdef0123456789abcdef',SENTINEL_CLOUDFLARE_EMAIL_TOKEN:'synthetic-email-token-0000000',SENTINEL_EMAIL_FROM:'accounts@veycordsentinel.com',SENTINEL_TURNSTILE_SITE_KEY:'synthetic_site_key_000000',SENTINEL_TURNSTILE_SECRET:'synthetic_turnstile_secret_000'}
+  assert.equal(identityConfig(env)?.openSignup,null)
+  assert.equal(identityConfig({...env,...delivery,SENTINEL_OPEN_SIGNUP:'false'})?.openSignup,null)
+  assert.deepEqual(identityConfig({...env,...delivery,SENTINEL_OPEN_SIGNUP:'true'})?.openSignup,{dailyLimit:50})
+  assert.deepEqual(identityConfig({...env,...delivery,SENTINEL_OPEN_SIGNUP:'true',SENTINEL_OPEN_SIGNUP_DAILY_LIMIT:'200'})?.openSignup,{dailyLimit:200})
+  assert.throws(()=>identityConfig({...env,SENTINEL_OPEN_SIGNUP:'true'}),'open sign-up without email confirmation and Turnstile fails closed')
+  assert.throws(()=>identityConfig({...env,...delivery,SENTINEL_OPEN_SIGNUP:'yes'}))
+  assert.equal(identityConfig({...env,...delivery,SENTINEL_OPEN_SIGNUP:'',SENTINEL_OPEN_SIGNUP_DAILY_LIMIT:''})?.openSignup,null,'empty values count as unset')
+  assert.deepEqual(identityConfig({...env,...delivery,SENTINEL_OPEN_SIGNUP:'true',SENTINEL_OPEN_SIGNUP_DAILY_LIMIT:'1000'})?.openSignup,{dailyLimit:1000})
+  for(const limit of ['0','-1','1001','10000','12abc','1e3'])assert.throws(()=>identityConfig({...env,...delivery,SENTINEL_OPEN_SIGNUP:'true',SENTINEL_OPEN_SIGNUP_DAILY_LIMIT:limit}),limit)
+  assert.throws(()=>identityConfig({...env,...delivery,SENTINEL_OPEN_SIGNUP_DAILY_LIMIT:'20'}),'a cap without open sign-up is a configuration mistake')
+})
