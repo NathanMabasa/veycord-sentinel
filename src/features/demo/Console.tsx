@@ -989,7 +989,7 @@ function EventTable({
                 </span>
                 <button
                   className="event-open"
-                  aria-label={`Inspect event ${r.event} (${r.id})`}
+                  aria-label={`${plainEventName(r)}, inspect event ${r.id}`}
                   onClick={() => open(r)}
                 >
                   {plainEventName(r)}
