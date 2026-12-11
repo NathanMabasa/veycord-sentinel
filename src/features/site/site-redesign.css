@@ -159,6 +159,28 @@
 .site-page:not(.site-page--home) .footer-links>a:not(.button) { color: #c1cad7; }
 .site-page:not(.site-page--home) .footer-links>span,
 .site-page:not(.site-page--home) .footer-bottom { color: #8290a2; }
+/* onboarding.css hard-codes light-theme colours; inner pages are dark, so restate them here. */
+.site-page:not(.site-page--home) .onboarding-status,
+.site-page:not(.site-page--home) .onboarding-path p.onboarding-note,
+.site-page:not(.site-page--home) .connection-primary .connection-contract,
+.site-page:not(.site-page--home) #connection-origin-help,
+.site-page:not(.site-page--home) .connection-setup .connection-origin-status { color: #aab5c4; }
+.site-page:not(.site-page--home) li .onboarding-status { background: #172231; color: #c0cad6; }
+.site-page:not(.site-page--home) .onboarding-path li { color: #c0cad6; }
+.site-page:not(.site-page--home) .onboarding-path li svg,
+.site-page:not(.site-page--home) .connection-primary__icon { color: #ffad7a; }
+.site-page:not(.site-page--home) .connection-primary__icon { background: #151f2b; }
+.site-page:not(.site-page--home) .onboarding-actions>a:not(.button),
+.site-page:not(.site-page--home) .onboarding-boundary a,
+.site-page:not(.site-page--home) .connection-setup a { color: #ffad7a; }
+.site-page:not(.site-page--home) .onboarding-boundary { background: #211a16; }
+.site-page:not(.site-page--home) .onboarding-boundary h2 { color: #f1f4f8; }
+.site-page:not(.site-page--home) .onboarding-boundary p { color: #c4b7ac; }
+.site-page:not(.site-page--home) .api-back,
+.site-page:not(.site-page--home) .roadmap-list article>span { color: #ffad7a; }
+.site-page:not(.site-page--home) .api-response-title [role="status"] { color: #aab5c4; }
+.site-page:not(.site-page--home) .api-request-path code { background: #0c141e; color: #e9edf3; }
+.site-page:not(.site-page--home) .community-grid article>a.button-dark-outline { border-color: #3a4a60; background: transparent; color: #e6ebf1; }
 .site-page:not(.site-page--home) .self-hosting-guide pre,
 .site-page:not(.site-page--home) pre {
   border: 1px solid #29384a;
@@ -203,7 +225,8 @@
   border-radius: 6px;
   font-size: 14px;
 }
-.site-page--home .hero-buttons .button-primary { color: #111821; }
+.site-page--home .hero-buttons .button-primary { border-color: #ff6a00; background: #ff6a00; color: #111821; }
+.site-page--home .hero-buttons .button-primary:hover { border-color: #ff8a3d; background: #ff8a3d; }
 .site-page--home .hero-buttons .button-outline {
   border-color: #3a4a60;
   color: #e6ebf1;
