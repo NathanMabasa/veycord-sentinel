@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { ArrowRight, Copy, Download, ExternalLink, LogOut, ShieldCheck, ShieldAlert, CircleCheck, Ban } from 'lucide-react'
 import { PageFrame } from '../site/SitePages'
 import PrivateWorkspace from '../../PrivateWorkspace'
+import { appConfig } from '../../config'
 import './account.css'
 
 type Session = { name:string; email:string; enrolled:boolean; mfa:boolean; role:'admin'|'analyst'|'viewer'|null; workspaceId:string|null; workspaces:{workspaceId:string;workspaceName:string;role:'admin'|'analyst'|'viewer'}[] }
@@ -67,7 +68,9 @@ export default function AccountPage(){
   const [inviteToken,setInviteToken]=useState('')
   const [inviteLink,setInviteLink]=useState('')
   const [accountMode,setAccountMode]=useState<'login'|'signup'>('login')
-  const [authConfig,setAuthConfig]=useState<{signupEnabled:boolean;turnstileSiteKey:string|null}|null>(null)
+  const [authConfig,setAuthConfig]=useState<{signupEnabled:boolean;openSignup?:boolean;termsVersion?:string;turnstileSiteKey:string|null}|null>(null)
+  const [workspaceName,setWorkspaceName]=useState('')
+  const [acceptedTerms,setAcceptedTerms]=useState(false)
   const [captchaToken,setCaptchaToken]=useState('')
   const [captchaKey,setCaptchaKey]=useState(0)
   const [verificationPending,setVerificationPending]=useState(false)
@@ -84,12 +87,18 @@ export default function AccountPage(){
     const response=await fetch('/api/session/v1',{cache:'no-store',credentials:'same-origin',signal:signal??AbortSignal.timeout(15000),headers})
     const result=await response.json()
     if(!response.ok){if(result.error?.code==='AUTH_DISABLED'){setDisabled(true);return}throw new Error(result.error?.message??'Account access is unavailable.')}
-    setDisabled(false);setSession(result.data)
+    // A new self-service founder belongs to one workspace that is not the installation default; open it for them.
+    const data=result.data as Session|null
+    if(!workspaceId&&data?.mfa&&!data.role&&data.workspaces.length===1){
+      const chosen=await fetch('/api/session/v1',{cache:'no-store',credentials:'same-origin',signal:signal??AbortSignal.timeout(15000),headers:{'x-veycord-workspace-id':data.workspaces[0].workspaceId}})
+      if(chosen.ok){setDisabled(false);setSession((await chosen.json()).data);return}
+    }
+    setDisabled(false);setSession(data)
   },[])
   useEffect(()=>{const controller=new AbortController();void reload(controller.signal).catch(caught=>{if(!controller.signal.aborted)setError(caught instanceof Error?caught.message:'Account access is unavailable.')}).finally(()=>{if(!controller.signal.aborted)setLoading(false)});return()=>controller.abort()},[reload])
   useEffect(()=>{const controller=new AbortController();void fetch('/api/auth/config',{credentials:'same-origin',cache:'no-store',signal:controller.signal}).then(response=>response.json()).then(result=>setAuthConfig(result.data??{signupEnabled:false,turnstileSiteKey:null})).catch(()=>setAuthConfig({signupEnabled:false,turnstileSiteKey:null}));return()=>controller.abort()},[])
   useEffect(()=>{const params=new URLSearchParams(window.location.hash.slice(1));const invite=params.get('invite')??'';const confirm=params.get('confirm-email')??'';if(invite)setInviteToken(invite);if(confirm)setConfirmationToken(confirm);if(invite||confirm)window.history.replaceState(null,'',window.location.pathname+window.location.search);if(new URLSearchParams(window.location.search).get('verified')==='1'){setNotice('Email confirmed. Sign in with your email and password to continue.');setAccountMode('login')}},[])
-  async function perform(action:()=>Promise<void>){setPending(true);setError('');setNotice('');try{await action()}catch(caught){setError(caught instanceof Error?caught.message:'Could not reach your private installation. Try again.')}finally{setPending(false);setPassword('');setCode('');setFreshCode('');setNewPassword('')}}
+  async function perform(action:()=>Promise<void>){setPending(true);setError('');setNotice('');try{await action()}catch(caught){setError(caught instanceof Error?caught.message:'Could not reach your private installation. Try again.')}finally{setPending(false);setPassword('');setCode('');setFreshCode('');setNewPassword('');setCaptchaToken('');setCaptchaKey(value=>value+1)}}
   function signIn(event:FormEvent){event.preventDefault();void perform(async()=>{const result=await accountRequest('/sign-in/email',{email,password});if(result.twoFactorRedirect)setStage('challenge');else await reload()})}
   function acceptInviteLink(event:FormEvent){event.preventDefault();setError('');const value=inviteLink.trim();let token=value
     if(value.includes('#')){const fragment=value.slice(value.indexOf('#')+1);token=new URLSearchParams(fragment).get('invite')??''}
@@ -98,6 +107,7 @@ export default function AccountPage(){
     setInviteToken(token);setInviteLink('');setAccountMode('signup');setError('');setNotice('Invitation accepted. Enter the invited email address shown by your administrator.')
   }
   function signUp(event:FormEvent){event.preventDefault();void perform(async()=>{await accountRequest('/sign-up/email',{name,email,password,inviteToken,turnstileToken:captchaToken});setInviteToken('');setVerificationPending(true);setNotice('If the invitation is valid, a confirmation link has been sent. Confirm your email before signing in.');setCaptchaToken('');setCaptchaKey(value=>value+1)})}
+  function openSignUp(event:FormEvent){event.preventDefault();void perform(async()=>{await accountRequest('/sign-up/email',{name,email,password,workspaceName,acceptedTerms:acceptedTerms?authConfig?.termsVersion:undefined,turnstileToken:captchaToken});setVerificationPending(true);setNotice('Check your inbox. We sent a confirmation link to that address. Your workspace is created when you confirm it.');setCaptchaToken('');setCaptchaKey(value=>value+1)})}
   function resendConfirmation(event:FormEvent){event.preventDefault();void perform(async()=>{await accountRequest('/send-verification-email',{email,callbackURL:`${window.location.origin}/account?verified=1`,turnstileToken:captchaToken});setNotice('If this address has an unconfirmed account, a fresh confirmation link has been sent.');setCaptchaToken('');setCaptchaKey(value=>value+1)})}
   function confirmEmail(event:FormEvent){event.preventDefault();void perform(async()=>{await accountRequest('/confirm-email',{token:confirmationToken});setConfirmationToken('');setNotice('Email confirmed. Sign in with your email and password to continue.');setAccountMode('login');window.history.replaceState(null,'',window.location.pathname)})}
   function enroll(event:FormEvent){event.preventDefault();void perform(async()=>{const result=await accountRequest('/two-factor/enable',{password,method:'totp'});if(!result.totpURI||!result.backupCodes)throw new Error('Authenticator setup could not be completed. Try again.');setSetup({uri:result.totpURI,codes:result.backupCodes});setSaved(false)})}
@@ -130,13 +140,26 @@ export default function AccountPage(){
                 <button className="button button-primary" disabled={pending||!authConfig?.signupEnabled||!captchaToken}>{pending?'Creating account…':'Accept invitation'}<ArrowRight size={17}/></button>
               </form>}
             </>:accountMode==='signup'?<>
-              <h2>Sign up with an invitation</h2>
-              {!authConfig?<p>Checking signup settings…</p>:!authConfig.signupEnabled?<p>Signup is temporarily unavailable while this installation’s email confirmation and security check are configured. You can still log in to an existing account.</p>:verificationPending?<><p>Check your inbox for a confirmation link. Confirm your email before your account can access its workspace.</p><form onSubmit={resendConfirmation}><label htmlFor="account-email">Email address</label><input id="account-email" type="email" maxLength={254} autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)}/>{authConfig.turnstileSiteKey&&<TurnstileChallenge key={captchaKey} siteKey={authConfig.turnstileSiteKey} onToken={setCaptchaToken}/>}<button className="button button-primary" disabled={pending||!captchaToken}>{pending?'Sending…':'Resend confirmation email'}<ArrowRight size={17}/></button></form></>:<><p>Veycord is invitation-only during the trial. Paste the private link from your workspace administrator to create your account.</p><form onSubmit={acceptInviteLink}>
+              <h2>{verificationPending?'Confirm your email':authConfig?.openSignup?'Create your Veycord workspace':'Sign up with an invitation'}</h2>
+              {!authConfig?<p>Checking signup settings…</p>:!authConfig.signupEnabled?<p>Signup is temporarily unavailable while this installation’s email confirmation and security check are configured. You can still log in to an existing account.</p>:verificationPending?<><p>Check your inbox for a confirmation link. Confirm your email before your account can access its workspace.</p><form onSubmit={resendConfirmation}><label htmlFor="account-email">Email address</label><input id="account-email" type="email" maxLength={254} autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)}/>{authConfig.turnstileSiteKey&&<TurnstileChallenge key={captchaKey} siteKey={authConfig.turnstileSiteKey} onToken={setCaptchaToken}/>}<button className="button button-primary" disabled={pending||!captchaToken}>{pending?'Sending…':'Resend confirmation email'}<ArrowRight size={17}/></button></form></>:authConfig.openSignup?<><p>Create a private workspace for your team. You will confirm your email, then set up an authenticator app before any security data is shown.</p><form onSubmit={openSignUp}>
+                <label htmlFor="account-name">Your name</label><input id="account-name" type="text" maxLength={100} autoComplete="name" required value={name} onChange={e=>setName(e.target.value)}/>
+                <label htmlFor="account-email">Work email address</label><input id="account-email" type="email" maxLength={254} autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)}/>
+                <label htmlFor="account-workspace">Organisation or team name</label><input id="account-workspace" type="text" maxLength={120} autoComplete="organization" required value={workspaceName} onChange={e=>setWorkspaceName(e.target.value)}/>
+                <label htmlFor="account-password">Create a password</label><input id="account-password" type="password" minLength={14} maxLength={128} autoComplete="new-password" required aria-describedby="account-password-help" value={password} onChange={e=>setPassword(e.target.value)}/>
+                <p id="account-password-help" className="account-field-help">At least 14 characters. A short phrase of unrelated words works well.</p>
+                <label className="account-check"><input type="checkbox" required checked={acceptedTerms} onChange={e=>setAcceptedTerms(e.target.checked)}/><span>I accept the <a href={`${appConfig.githubUrl}/blob/main/docs/legal/TERMS.md`} target="_blank" rel="noreferrer">Terms</a> and have read the <a href={`${appConfig.githubUrl}/blob/main/docs/legal/PRIVACY.md`} target="_blank" rel="noreferrer">Privacy notice</a>.</span></label>
+                {authConfig.turnstileSiteKey&&<TurnstileChallenge key={captchaKey} siteKey={authConfig.turnstileSiteKey} onToken={setCaptchaToken}/>}
+                <button className="button button-primary" disabled={pending||!captchaToken||!acceptedTerms}>{pending?'Creating account…':'Create account'}<ArrowRight size={17}/></button>
+              </form>
+              <details className="account-invite-help"><summary>Joining an existing workspace? Use your invitation link</summary><form onSubmit={acceptInviteLink}>
                 <label htmlFor="invitation-link">Private invitation link</label>
                 <input id="invitation-link" type="text" autoComplete="off" spellCheck={false} value={inviteLink} onChange={e=>setInviteLink(e.target.value)} placeholder="Paste the invitation link" required/>
                 <button className="button button-primary" disabled={pending}>Continue with invitation<ArrowRight size={17}/></button>
-              </form></>}
-              <p className="account-invite-help">No invitation yet? Ask your workspace administrator to invite you.</p>
+              </form></details></>:<><p>Veycord is invitation-only during the trial. Paste the private link from your workspace administrator to create your account.</p><form onSubmit={acceptInviteLink}>
+                <label htmlFor="invitation-link">Private invitation link</label>
+                <input id="invitation-link" type="text" autoComplete="off" spellCheck={false} value={inviteLink} onChange={e=>setInviteLink(e.target.value)} placeholder="Paste the invitation link" required/>
+                <button className="button button-primary" disabled={pending}>Continue with invitation<ArrowRight size={17}/></button>
+              </form><p className="account-invite-help">No invitation yet? Ask your workspace administrator to invite you.</p></>}
             </>:<>
               <h2>Welcome back</h2>
               <form onSubmit={signIn}>
@@ -144,10 +167,10 @@ export default function AccountPage(){
                 <label htmlFor="account-password">Password</label><input id="account-password" type="password" maxLength={128} autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/>
                 <button className="button button-primary" disabled={pending}>{pending?'Signing in…':'Continue'}<ArrowRight size={17}/></button>
               </form>
-              <details><summary>Need help signing in?</summary><p>Accounts are invitation-only. Ask your workspace administrator to send a new invitation or reset your password. If you lost your authenticator, choose a recovery code at the next step.</p></details>
+              <details><summary>Need help signing in?</summary><p>{authConfig?.openSignup?'If you have not confirmed your email yet, sign in once to get a new confirmation link. For a forgotten password, ask your workspace administrator.':'Accounts are invitation-only. Ask your workspace administrator to send a new invitation or reset your password.'} If you lost your authenticator, choose a recovery code at the next step.</p></details>
             </>}
           </section>
-          <aside className="account-context"><ShieldCheck size={25}/><h2>Your installation, your data</h2><p>Account access and MFA protect the stored workspace. Each request is checked against your assigned role.</p><p>New users need a private invitation from an administrator.</p></aside>
+          <aside className="account-context"><ShieldCheck size={25}/><h2>Your installation, your data</h2><p>Account access and MFA protect the stored workspace. Each request is checked against your assigned role.</p><p>{authConfig?.openSignup?'New users can create their own private workspace, or join one with an invitation from its administrator.':'New users need a private invitation from an administrator.'}</p></aside>
         </div>}
         {!session&&stage==='challenge'&&<section className="account-panel"><h2>{recovery?'Use a recovery code':'Verify your authenticator'}</h2><p>{recovery?'Enter one unused recovery code. Each code works once.':'Enter the current six-digit code from your authenticator app.'}</p><form onSubmit={verify}><label htmlFor="account-code">{recovery?'Recovery code':'Authentication code'}</label><input id="account-code" value={code} onChange={e=>setCode(e.target.value)} autoComplete="one-time-code" inputMode={recovery?'text':'numeric'} maxLength={recovery?32:6} pattern={recovery?undefined:'[0-9]{6}'} required autoFocus/><button className="button button-primary" disabled={pending}>{pending?'Verifying…':'Verify and sign in'}</button></form><button type="button" className="account-link" onClick={()=>{setRecovery(!recovery);setCode('');setError('')}}>{recovery?'Use an authenticator instead':'Use a recovery code'}</button><button type="button" className="account-link" onClick={()=>{setStage('password');setCode('');setError('')}}>Return to sign-in</button></section>}
         {session&&!session.mfa&&<section className="account-panel account-panel--setup"><h2>{session.enrolled?'Verify before continuing':'Set up your authenticator'}</h2>{!session.enrolled&&!setup?<><p>Confirm your password to create an authenticator key and recovery codes. Workspace access stays locked until verification is complete.</p><form onSubmit={enroll}><label htmlFor="enroll-password">Current password</label><input id="enroll-password" type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} maxLength={128} required/><button className="button button-primary" disabled={pending}>{pending?'Preparing…':'Set up authenticator'}</button></form></>:<>
