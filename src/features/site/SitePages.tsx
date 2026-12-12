@@ -1,41 +1,50 @@
 import { useEffect } from "react";
 import React from "react";
-import { ArrowRight, Bell, Database, BookOpen, Download, ExternalLink, FileSearch, Github, LayoutDashboard, LockKeyhole, Menu, Search, Shield, ShieldAlert } from "lucide-react";
-import gsap from "gsap";
+import { ArrowRight, Database, BookOpen, Check, Download, ExternalLink, FileSearch, Github, HardDrive, LayoutDashboard, LockKeyhole, Menu, Search, Shield, ShieldAlert } from "lucide-react";
 import { Link, NavLink } from "react-router-dom";
-import { demoEvents } from "../../data/demo";
 import { appConfig } from "../../config";
 import Brand from "../../components/Brand";
+import "./site-redesign.css";
 function SiteHeader() {
+  const publicSite = appConfig.publicDemo;
   return (
     <header className="site-header">
       <Brand />
       <nav aria-label="Main navigation">
-        <NavLink to="/product">Product</NavLink>
-        <NavLink to="/connections">Connections</NavLink>
-        <NavLink to="/docs">Docs</NavLink>
-        <NavLink to="/security">Security</NavLink>
-        <NavLink to="/community">Community</NavLink>
+        {publicSite ? <>
+          <NavLink to="/product">Product</NavLink>
+          <NavLink to="/integrations">Integrations</NavLink>
+          <NavLink to="/demo">Demo</NavLink>
+          <NavLink to="/docs">Docs</NavLink>
+          <NavLink to="/security">Security</NavLink>
+        </> : <>
+          <NavLink to="/account">Workspace</NavLink>
+          <NavLink to="/integrations">Integrations</NavLink>
+        </>}
       </nav>
       <div className="site-actions">
-        <GithubLink />
-        <Link to="/get-started" className="button button-primary">
-          Get started <ArrowRight size={16} />
-        </Link>
+        {publicSite ? <>
+          <GithubLink />
+          <a href="https://app.veycordsentinel.com/account" className="button button-primary">Sign in <ArrowRight size={16} /></a>
+        </> : <a href="https://veycordsentinel.com" className="button button-dark-outline">Veycord website <ExternalLink size={14} /></a>}
       </div>
       <details className="mobile-site-nav">
         <summary aria-label="Open navigation menu">
           <Menu size={21} />
         </summary>
         <nav aria-label="Mobile navigation">
-          <NavLink to="/product">Product</NavLink>
-          <NavLink to="/connections">Connections</NavLink>
-          <NavLink to="/docs">Docs</NavLink>
-          <NavLink to="/security">Security</NavLink>
-          <NavLink to="/community">Community</NavLink>
-          <Link to="/get-started" className="button button-primary">
-            Get started <ArrowRight size={16} />
-          </Link>
+          {publicSite ? <>
+            <NavLink to="/product">Product</NavLink>
+            <NavLink to="/integrations">Integrations</NavLink>
+            <NavLink to="/demo">Demo</NavLink>
+            <NavLink to="/docs">Docs</NavLink>
+            <NavLink to="/security">Security</NavLink>
+            <a href="https://app.veycordsentinel.com/account" className="button button-primary">Sign in <ArrowRight size={16} /></a>
+          </> : <>
+            <NavLink to="/account">Workspace</NavLink>
+            <NavLink to="/integrations">Integrations</NavLink>
+            <a href="https://veycordsentinel.com" className="button button-dark-outline">Veycord website <ExternalLink size={14} /></a>
+          </>}
         </nav>
       </details>
     </header>
@@ -65,14 +74,14 @@ function SiteFooter() {
     <footer className="site-footer">
       <div className="footer-main">
         <div>
-          <Brand />
-          <p>Open security monitoring, built in the open.</p>
+          <Brand placement="footer" />
+          <p>Open-source security for web app builders.</p>
         </div>
         <div className="footer-links">
           <span>Explore</span>
           <Link to="/product">Product</Link>
           <Link to="/get-started">Getting started</Link>
-          <Link to="/connections">Connections</Link>
+          <Link to="/integrations">Integrations</Link>
           <Link to="/roadmap">Roadmap</Link>
         </div>
         <div className="footer-links">
@@ -84,90 +93,89 @@ function SiteFooter() {
       </div>
       <div className="footer-bottom">
         <span>Veycord Sentinel · Early development</span>
-        <span>Demo data is synthetic. Hosted telemetry is not available.</span>
+        <span>Private workspaces · real event collection is configured by each workspace administrator.</span>
       </div>
     </footer>
   );
 }
 function ProductPreview() {
+  const checks = [
+    ["Sign-in", "Can bots keep guessing passwords?"],
+    ["Customer data", "Can one user open someone else’s records?"],
+    ["Private keys", "Could a secret appear in your browser?"],
+    ["Error messages", "Do errors reveal how your app works?"],
+  ];
   return (
-    <div
-      className="product-preview"
-      aria-label="Preview of the Veycord Sentinel event investigation console"
-    >
+    <div className="product-preview" aria-label="Synthetic Veycord Sentinel preview">
       <div className="preview-window">
         <div className="preview-top">
-          <Brand />
-          <span className="preview-demo-tag">SAMPLE WORKSPACE</span>
+          <Brand placement="preview" />
+          <span className="preview-demo-tag">Illustrative dashboard preview</span>
         </div>
         <div className="preview-layout">
           <div className="preview-nav">
-            <b>Workspace</b>
+            <b>Sample app</b>
             <span className="selected">
               <LayoutDashboard size={15} />
               Overview
             </span>
             <span>
-              <Search size={15} />
-              Explore events
+              <Shield size={15} />
+              Sign-in
             </span>
             <span>
-              <ShieldAlert size={15} />
-              Detections
-            </span>
-            <span>
-              <Bell size={15} />
-              Alerts
+              <LockKeyhole size={15} />
+              Customer data
             </span>
             <span>
               <FileSearch size={15} />
-              Cases
+              Private keys
+            </span>
+            <span>
+              <BookOpen size={15} />
+              Error messages
             </span>
           </div>
           <div className="preview-content">
             <div className="preview-title">
               <div>
-                <small>WORKSPACE OVERVIEW</small>
-                <h2>Security activity</h2>
+                <small>WEB APP SECURITY BASICS</small>
+                <h2>What should I check?</h2>
               </div>
-              <span>Last 24 hours</span>
+              <span>Workspace preview · not a live scan</span>
             </div>
             <div className="preview-counts">
               <div>
-                <small>Sample events</small>
-                <b>8</b>
+                <small>Practice topics</small>
+                <b>04</b>
               </div>
               <div>
-                <small>Open alerts</small>
-                <b>3</b>
+                <small>Site scans</small>
+                <b>0</b>
               </div>
               <div>
-                <small>Detections</small>
-                <b>4</b>
+                <small>Connection</small>
+                <b>None</b>
               </div>
             </div>
-            <div className="preview-events">
+            <div className="preview-events preview-checklist">
               <div className="preview-section-title">
-                <b>Recent events</b>
-                <span>View all</span>
+                <b>Start with these questions</b>
+                <span>Plain English</span>
               </div>
-              {demoEvents.slice(0, 3).map((event) => (
-                <div className="preview-event" key={event.id}>
-                  <i
-                    className={`severity-dot ${event.severity.toLowerCase()}`}
-                  />
+              {checks.map(([topic, question], index) => (
+                <div className="preview-event" key={topic}>
+                  <i className="preview-check-number"><Check size={12} /></i>
                   <span>
-                    <b>{event.event}</b>
-                    <small>
-                      {event.source} · {event.host}
-                    </small>
+                    <b>{question}</b>
+                    <small>{String(index + 1).padStart(2, "0")} · {topic}</small>
                   </span>
-                  <em>{event.time}</em>
+                  <em>Read guide</em>
                 </div>
               ))}
             </div>
             <div className="preview-caption">
-              Synthetic data · Example interface, not a live service
+              Example layout only · connect your own server-side events
             </div>
           </div>
         </div>
@@ -177,126 +185,115 @@ function ProductPreview() {
 }
 export function Landing() {
   React.useEffect(() => {
-    document.title = "Veycord Sentinel | Open security analytics";
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const ctx = gsap.context(() => {
-      gsap.from(".hero-copy > *", {
-        y: 18,
-        opacity: 0,
-        duration: 0.65,
-        stagger: 0.08,
-        ease: "power2.out",
-      });
-      gsap.from(".product-preview", {
-        y: 24,
-        opacity: 0,
-        duration: 0.8,
-        delay: 0.18,
-        ease: "power2.out",
-      });
-    });
-    return () => ctx.revert();
+    document.title = "Veycord Sentinel | Web app security in plain English";
   }, []);
   return (
     <>
-      <main className="site-page">
+      <main className="site-page site-page--home">
         <SiteHeader />
-        <section className="hero hero-editorial">
+        <section className="hero hero-editorial hero-panther">
           <div className="hero-copy">
-            <div className="eyebrow">
-              Open-source security monitoring and investigation
+          <div className="eyebrow">
+              Open-source security for web app builders
             </div>
-            <h1><span className="hero-headline-line">Security data.</span><span className="hero-headline-line">Clear decisions.</span></h1>
+            <h1><span className="hero-headline-line">Know what to check</span>{" "}<span className="hero-headline-line">before you <em>ship.</em></span></h1>
             <p className="hero-lede">
-              Search events, investigate detections, and document cases in a
-              workspace designed to be approachable, self-hostable, and open
-              source.
+              Connect selected server-side events from your web application or WordPress site. Review activity, findings, and cases in one workspace, with plain-English guidance for what to check next.
             </p>
             <div className="hero-buttons">
-              <Link to="/demo" className="button button-primary button-large">
-                Try the web demo <ArrowRight size={17} />
+              <Link to="/integrations" className="button button-primary button-large">
+                Connect an application <ArrowRight size={17} />
               </Link>
               <Link
-                to="/get-started#self-host"
+                to="/product"
                 className="button button-outline button-large"
               >
-                Download and self-host <Download size={16} />
+                See how it works <ArrowRight size={16} />
               </Link>
             </div>
             <p className="hero-disclosure">
-              No account required. The demo runs on synthetic sample events in
-              your browser.
+              Invitation-only workspace. An administrator issues a private collector key for each source.
             </p>
-            <Link className="hero-connection-link" to="/connections">Set up a data connection <ArrowRight size={15} /></Link>
+            <Link className="hero-connection-link" to="/integrations">View integrations and WordPress plugin <ArrowRight size={15} /></Link>
           </div>
-          <ProductPreview />
+          <div className="hero-panther-art" aria-hidden="true">
+            <img src="/brand/veycord-sentinel-panther-hero.png" alt="" />
+          </div>
         </section>
         <div className="proof-strip">
-          <span>BUILT FOR PRACTICAL SECURITY WORK</span>
+          <span>OPEN BY DESIGN</span>
           <div>
-            <Search />
-            Search normalized events
+            <Shield />
+            <span><b>Apache-2.0</b><small>Open-source core</small></span>
           </div>
           <div>
-            <ShieldAlert />
-            Understand detections
+            <HardDrive />
+            <span><b>Self-hostable</b><small>Run in your environment</small></span>
           </div>
           <div>
-            <FileSearch />
-            Document investigations
+            <Database />
+            <span><b>WordPress plugin</b><small>Optional server-side event delivery</small></span>
           </div>
         </div>
-        <section className="site-section intro-section" id="product">
+        <section className="site-section platform-section" id="product">
+          <div className="platform-copy">
+            <span className="eyebrow">THE SENTINEL WORKSPACE</span>
+            <h2>Security guidance for your web app.</h2>
+            <p>Send a small, selected set of security events from your server. Veycord helps your team search activity and investigate findings in one place.</p>
+            <ul className="platform-points">
+              <li><Search size={18} />Ask better questions about sign-in and user access</li>
+              <li><ShieldAlert size={18} />Keep private keys out of browser code</li>
+              <li><FileSearch size={18} />Review events, findings, and investigation cases</li>
+            </ul>
+            <Link to="/integrations" className="button button-primary button-large">Connect your application <ArrowRight size={17} /></Link>
+          </div>
+          <div className="platform-device">
+            <ProductPreview />
+          </div>
+        </section>
+        <section className="site-section intro-section workflow-section" id="workflow">
           <div className="section-heading">
-            <span className="eyebrow">A CLEAR PATH THROUGH THE WORK</span>
+            <span className="eyebrow">FROM YOUR APP TO AN INVESTIGATION</span>
             <h2>
-              From an event to an
+              Connect an event,
               <br />
-              investigation you can explain.
+              understand what happened.
             </h2>
           </div>
-          <p className="section-copy">
-            Security tools should help you see the evidence and make a
-            decision—not hide the workflow behind a query language or a maze of
-            screens.
-          </p>
+          <p className="section-copy">Keep the collector on your server. Send only the events your team chooses, then investigate them from the private Veycord workspace.</p>
           <div className="workflow-grid">
             <article>
               <span className="step-index">01</span>
               <Search />
-              <h3>Search the activity</h3>
+              <h3>Connect your server</h3>
               <p>
-                Filter sample records by event, source, host, user, IP address,
-                or severity. Open a result to inspect normalized fields and raw
-                evidence.
+                Add a source-bound collector credential to your server-side environment. Never put it in browser code or a page builder.
               </p>
-              <Link to="/demo">
-                Explore events <ArrowRight />
+              <Link to="/integrations">
+                Set up a web app <ArrowRight />
               </Link>
             </article>
             <article>
               <span className="step-index">02</span>
               <ShieldAlert />
-              <h3>Review the signal</h3>
+              <h3>Choose what to send</h3>
               <p>
-                See why a starter detection matched, what it can’t tell you, and
-                which checks can help validate the activity.
+                Send selected sign-in and security events in small batches. The collector cannot read your workspace or change your application.
               </p>
-              <Link to="/demo">
-                Review detections <ArrowRight />
+              <Link to="/integrations">
+                View connection options <ArrowRight />
               </Link>
             </article>
             <article>
               <span className="step-index">03</span>
               <FileSearch />
-              <h3>Keep the context</h3>
+              <h3>Investigate in Veycord</h3>
               <p>
-                Resolve an alert or create a case linked to the underlying event
-                so the investigation has an understandable trail.
+                Search stored events, review rule-based findings, and keep investigation cases in your workspace.
               </p>
-              <Link to="/demo">
-                Open the demo <ArrowRight />
-              </Link>
+              <a href="https://app.veycordsentinel.com/account">
+                Sign in to your workspace <ArrowRight />
+              </a>
             </article>
           </div>
         </section>
@@ -326,10 +323,9 @@ export function Landing() {
               </p>
             </article>
             <article>
-              <b>Explainable detections</b>
+              <b>Plain-English first</b>
               <p>
-                Rules should expose rationale, evidence, provenance, and likely
-                false positives—not just a severity badge.
+                Explain what a check means, why it matters, and what a builder can do next.
               </p>
             </article>
             <article>
@@ -346,43 +342,41 @@ export function Landing() {
         </section>
         <section className="architecture-band">
           <div>
-            <span className="eyebrow">A PORTABLE STARTING POINT</span>
+            <span className="eyebrow">PRODUCT DIRECTION · EARLY DEVELOPMENT</span>
             <h2>
-              Built for a real
+              One workflow for
               <br />
-              self-hosting path.
+              code and activity.
             </h2>
             <p>
-              React and TypeScript for the console. A Cloudflare Worker API is
-              the current hosted-path proposal. The search and detection engine
-              remains a benchmark decision.
+              Code and configuration scanning are not included yet. The current application stores events you choose to send, evaluates its detection rules, and helps your team review findings and cases.
             </p>
             <Link to="/product" className="button button-outline">
-              Read the architecture direction <ArrowRight size={15} />
+              Read the current product scope <ArrowRight size={15} />
             </Link>
           </div>
           <div className="architecture-flow">
             <div>
-              <b>Sources</b>
-              <span>Linux · Windows · Network</span>
+              <b>Code and settings</b>
+              <span>Checks planned</span>
             </div>
             <i />
             <div>
-              <b>Collect and normalize</b>
-              <span>OpenTelemetry candidate</span>
+              <b>App activity</b>
+              <span>Server-side event API</span>
             </div>
             <i />
             <div>
-              <b>Search and detect</b>
-              <span>Backend under benchmark</span>
+              <b>Plain-English guidance</b>
+              <span>Explain the signal and next check</span>
             </div>
             <i />
             <div>
-              <b>Investigate</b>
-              <span>Events · Alerts · Cases</span>
+              <b>Investigate findings</b>
+              <span>Cases stored in your workspace</span>
             </div>
             <small>
-              Proposed architecture · not yet implemented end to end
+              Live connection requires an administrator-issued collector credential
             </small>
           </div>
         </section>
@@ -395,14 +389,12 @@ export function Landing() {
               more open and teachable.
             </h2>
             <p>
-              Explore the demo, run your own workspace, or help improve the
-              source on GitHub. The project is Apache-2.0 licensed, with
-              architecture decisions and known limits open for review.
+              Connect an application, run Sentinel on infrastructure you control, or help improve the source on GitHub. The project is Apache-2.0 licensed, with architecture decisions and known limits open for review.
             </p>
           </div>
           <div className="github-actions">
-            <Link to="/demo" className="button button-primary button-large">
-              Try the interactive demo <ArrowRight size={17} />
+            <Link to="/integrations" className="button button-primary button-large">
+              Browse integrations <ArrowRight size={17} />
             </Link>
             <GithubLink large />
             <span>
@@ -451,69 +443,65 @@ export function ProductPage() {
   return (
     <PageFrame
       eyebrow="PRODUCT"
-      title="An investigation workflow you can follow."
-      lead="Veycord Sentinel is an open-source security monitoring workbench in early development. The current browser demo shows the intended analyst workflow using synthetic data."
+      title="Understand the security activity from your web app."
+      lead="Veycord Sentinel receives selected server-side events, applies its current detection rules, and gives your team a workspace to search activity and manage investigations."
     >
       <div className="page-feature-grid">
         {[
           [
-            "Event search",
-            "Search fixture records by host, user, source, IP, or severity. Inspect normalized fields and the raw sample record.",
+            "Connect your web app",
+            "Send selected authentication and application security events from your server using a source-bound, ingest-only credential.",
+            "/integrations",
           ],
           [
-            "Detections",
-            "Read rule rationale, limitations, recommended checks, and linked event evidence.",
+            "Review activity",
+            "Search the events your application sends and read matching rule-based findings in one workspace.",
+            "https://app.veycordsentinel.com/account",
           ],
           [
-            "Alerts",
-            "Review the queue, resolve or reopen an alert, and create a linked case.",
+            "Investigate cases",
+            "Keep findings, notes, status, and evidence together while your team reviews what happened.",
+            "https://app.veycordsentinel.com/account",
           ],
           [
-            "Cases",
-            "Keep a browser-local record of investigation context and linked alerts.",
+            "Connect WordPress",
+            "Install the lightweight plugin to keep a small local activity history or send selected events to your private workspace.",
+            "/integrations#wordpress",
           ],
           [
-            "Sources",
-            "Inspect sample source families, then follow the private HTTP setup for a self-hosted workspace. Managed source collectors are planned.",
+            "Manage your data",
+            "Run the Node and PostgreSQL application on infrastructure you control. Customer telemetry is not sent to Veycord’s public website.",
+            "/get-started",
           ],
           [
-            "Workspace settings",
-            "Change browser-only preferences and reset the sample state.",
+            "Plain-English guidance",
+            "Understand what an event or finding means and what to review next. Sentinel does not scan or automatically fix application code.",
+            "/docs",
           ],
-        ].map(([title, body]) => (
+        ].map(([title, body, href]) => (
           <article key={title}>
             <h2>{title}</h2>
             <p>{body}</p>
-            <Link to="/demo">
-              Try it in the demo <ArrowRight size={15} />
-            </Link>
+            {href.startsWith("http") ? <a href={href}>Open workspace <ArrowRight size={15} /></a> : <Link to={href}>Learn more <ArrowRight size={15} /></Link>}
           </article>
         ))}
       </div>
       <div className="notice-block">
         <LockKeyhole />
         <p>
-          <b>Current boundary</b>
+          <b>Current product boundary</b>
           <br />
-          The console uses bundled synthetic records and local browser state. It
-          is separate from the optional private Node/PostgreSQL workspace. The
-          private API supports bounded authenticated JSON ingestion; hosted
-          accounts, tenant membership and managed collectors remain pending.
+          This release monitors events you deliberately send. It does not inspect a repository, crawl a live website, find every vulnerability, or apply code fixes. Workspace access is invitation-only and connection credentials are set up by an administrator.
         </p>
       </div>
       <h2 className="subheading">Architecture direction</h2>
       <p className="wide-copy">
-        React + TypeScript + Vite is the selected console framework. Cloudflare
-        Workers with Hono serve the public synthetic API. The private data path
-        runs on Node and PostgreSQL. OpenSearch Security
-        Analytics and ClickHouse remain under workload benchmark before
-        selecting a data engine. See the project brain for detailed architecture
-        and release gates.
+        The public website is deployed separately from the private application. Cloudflare serves the website; a Cloudflare Tunnel publishes the Node and PostgreSQL workspace at app.veycordsentinel.com without exposing the database port. The WordPress adapter and HTTP collector send bounded events to that private service.
       </p>
       <div className="inline-links">
         <Link to="/roadmap">See the roadmap</Link>
         <Link to="/security">See security requirements</Link>
-        <Link to="/docs">Get started with the sample</Link>
+        <Link to="/integrations">Connect an application</Link>
       </div>
     </PageFrame>
   );
@@ -522,90 +510,40 @@ export function DocsPage() {
   return (
     <PageFrame
       eyebrow="DOCUMENTATION"
-      title="Start with the sample workspace."
-      lead="No install or account is needed for the browser demo. Follow a guided investigation, or configure a private workspace backed by PostgreSQL."
+      title="Set up your private Sentinel workspace."
+      lead="Start with the open-source application, connect one server-side source, and send a synthetic event before enabling real event delivery."
     >
       <div className="docs-layout">
         <aside className="docs-toc">
           <b>On this page</b>
-          <a href="#demo">Try the demo</a>
-          <a href="#walkthrough">Investigation walkthrough</a>
-          <a href="#self-host">Run locally</a>
-          <a href="#api">API contract</a>
-          <a href="#limits">Demo limitations</a>
+          <a href="#install">Install</a>
+          <a href="#connect">Connect a source</a>
+          <a href="#wordpress">WordPress</a>
+          <a href="#limits">Product limits</a>
         </aside>
         <div className="docs-article">
-          <section id="demo">
-            <h2>Try the interactive demo</h2>
-            <p>
-              The demo contains deterministic, synthetic security records using
-              reserved example IP ranges. State changes stay in your browser.
-            </p>
-            <Link className="button button-primary" to="/demo">
-              Start the demo <ArrowRight size={16} />
-            </Link>
-          </section>
-          <section id="walkthrough">
-            <h2>Practice an investigation</h2>
-            <ol>
-              <li>Search Explore for a host, user, source, or severity.</li>
-              <li>
-                Open a matching event and compare normalized fields with the raw
-                record.
-              </li>
-              <li>
-                Review its linked detection. Read the reason and the next
-                checks.
-              </li>
-              <li>
-                Resolve the alert or create a case linked to its evidence.
-              </li>
-              <li>
-                Reset the demo from the top bar to restore the original state.
-              </li>
-            </ol>
-          </section>
-          <section id="self-host">
-            <h2>Run the project locally</h2>
-            <p>The source checkout currently needs Node.js and npm.</p>
+          <section id="install">
+            <h2>Install the private application</h2>
+            <p>Use the Node.js and PostgreSQL setup guide on a server you control. Keep the database bound to loopback and place the application behind HTTPS.</p>
             <pre>
-              <code>
-                npm install
-                <br />
-                npm run dev
-              </code>
+              <code>npm ci<br />npm run build<br />npm start</code>
             </pre>
-            <p>
-              The public console uses synthetic data. The optional private workspace stores events, detection findings, and cases in PostgreSQL. Follow docs/PRIVATE-WORKSPACE.md in the checkout to configure the separate runtime role and service key. The database Compose file is a local development setup.
-            </p>
+            <p>Follow <a href={`${appConfig.githubUrl}/blob/main/docs/PRIVATE-WORKSPACE.md`} target="_blank" rel="noreferrer">private workspace setup</a> and complete the security checklist before sending real telemetry.</p>
           </section>
-          <section id="private-workspace">
-            <h2>Use your private workspace</h2>
-            <p>The service must be configured before connecting. The public demo never reads your database. A shared service key grants operator access; use a private environment while stronger identity and operational controls are being built.</p>
-            <Link className="button button-primary" to="/workspace">Open private workspace <Database size={16}/></Link>
+          <section id="connect">
+            <h2>Connect a web application</h2>
+            <p>An administrator creates a source-bound collector credential on the Sentinel server. Store it as a server-side secret, then send only selected events to the collector endpoint. Browser code must never contain the credential.</p>
+            <Link className="button button-primary" to="/connections/http">Read the web app setup guide <ArrowRight size={16}/></Link>
           </section>
-          <section id="api">
-            <h2>API reference and request explorer</h2>
-            <p>The development server and public Worker deployment expose a read-only API over synthetic fixtures. It returns no customer data and has no accounts or ingest endpoint. A static-only deployment does not include this API.</p>
-            <div className="api-route-list">
-              <div><code>GET /api/v1/health</code><span>Demo mode and unauthenticated status.</span></div>
-              <div><code>GET /api/v1/events</code><span>Validated fixture search with bounded pages, filters and cursors.</span></div>
-              <div><code>GET /api/v1/events/:id</code><span>One synthetic event and its evidence fields.</span></div>
-              <div><code>GET /api/v1/detections</code><span>Starter detection metadata and analyst guidance.</span></div>
-            </div>
-            <Link className="button button-primary" to="/docs/api">Try the API request explorer <ArrowRight size={16}/></Link>
-            <p>The separate private API accepts bounded event batches and persists findings and cases behind a server-configured service key. This is a single-operator foundation; interactive identity and corporate roles remain pending. See docs/PRIVATE-API.md and <code>docs/API-v1.md</code>.</p>
+          <section id="wordpress">
+            <h2>Connect WordPress</h2>
+            <p>Install the plugin ZIP, set the private collector URL and credential in wp-config.php, then enable delivery in WordPress settings. Events stay local until the site administrator explicitly enables sending.</p>
+            <a className="button button-primary" href="/downloads/veycord-sentinel-wordpress-0.1.0.zip" download>Download the WordPress plugin <Download size={16}/></a>
           </section>
           <section id="limits">
-            <h2>Know what this demo does not do</h2>
-            <p>
-              It does not accept logs, authenticate users, provide tenant
-              isolation, store data on a server, run real detection rules, or
-              connect live sources. It runs on Cloudflare with synthetic fixtures. Do not submit real telemetry.
-            </p>
-            <Link to="/security">
-              Read security status <ArrowRight size={15} />
-            </Link>
+            <h2>Know the current limits</h2>
+            <p>Sentinel records selected events and evaluates its current rule set. It does not scan code or deployed pages, guarantee detection, or automatically repair vulnerabilities. User access is invitation-only, and administrators manage collector credentials.</p>
+            <Link to="/security">Read the security status <ArrowRight size={15} /></Link>
           </section>
         </div>
       </div>
@@ -661,8 +599,8 @@ export function RoadmapPage() {
           and multi-node scale are outside the initial product scope.
         </p>
       </div>
-      <Link to="/demo" className="button button-primary">
-        Try what exists today <ArrowRight size={15} />
+      <Link to="/integrations" className="button button-primary">
+        Connect a source <ArrowRight size={15} />
       </Link>
     </PageFrame>
   );
@@ -676,23 +614,23 @@ export function SecurityPage() {
     >
       <div className="status-table">
         <div>
-          <b>Demo data</b>
-          <span>Synthetic fixtures only. No log upload route.</span>
+          <b>Application event collection</b>
+          <span>Private collector accepts bounded, source-bound event batches. Workspace admin must issue a credential.</span>
+          <em className="status-ready">Available for controlled pilot</em>
+        </div>
+        <div>
+          <b>Account access</b>
+          <span>Invitation-only sign-in, MFA, roles, and workspace membership checks are implemented.</span>
           <em className="status-ready">Available</em>
         </div>
         <div>
-          <b>Browser state</b>
-          <span>Alerts and cases remain in this browser's local storage.</span>
-          <em className="status-ready">Local only</em>
+          <b>Self-service signup</b>
+          <span>Open registration and automated college/workspace provisioning are not enabled.</span>
+          <em className="status-planned">Not available</em>
         </div>
         <div>
-          <b>Authentication and roles</b>
-          <span>Private workspace uses a server-configured operator key. Interactive user accounts and roles are pending.</span>
-          <em className="status-planned">Not implemented</em>
-        </div>
-        <div>
-          <b>Hosted ingestion</b>
-          <span>Private bounded ingestion and PostgreSQL persistence are implemented locally. A hosted telemetry service is not available.</span>
+          <b>Code scanning and fixes</b>
+          <span>Sentinel does not scan repositories or deployed sites and does not make code changes.</span>
           <em className="status-planned">Not available</em>
         </div>
         <div>
@@ -708,8 +646,7 @@ export function SecurityPage() {
       <h2 className="subheading">Before real telemetry is accepted</h2>
       <ul className="security-list">
         <li>
-          Verified identity and server-side authorization for every tenant-bound
-          operation.
+          Independent verification of identity, workspace isolation, and server-side authorization.
         </li>
         <li>Input, query, retention, concurrency, and cost limits.</li>
         <li>
@@ -793,7 +730,7 @@ export function SecurityPage() {
         </a>
       </p>
       <Link to="/docs">
-        Review demo boundaries <ArrowRight size={15} />
+        Review the setup and product limits <ArrowRight size={15} />
       </Link>
     </PageFrame>
   );

@@ -1,3 +1,7 @@
+import { assertDatabaseUrlParameters } from '../database-url-policy.js'
+import { CollectorDeniedError, type CollectorDecision } from '../collector-contract.js'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { currentWorkspace, runInWorkspace } from '../workspace-context.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { Pool, type PoolClient } from 'pg'
 import type {
@@ -14,7 +18,13 @@ import type {
   StoredCase,
   StoredEvent,
   StoredFinding,
+  CaseActivity,
+  CaseDisposition,
+  CaseReport,
+  WorkspaceMember,
+  CollectorSource,
 } from '../data-model.js'
+import { COLLECTOR_SOURCE_PATTERN } from '../collector-contract.js'
 
 const MAX_BATCH = 200
 const MAX_BATCH_BYTES = 1_048_576
@@ -22,7 +32,7 @@ const MAX_BATCH_FINDINGS = 1000
 const MAX_PAGE = 100
 const SEVERITIES = new Set<SeverityLevel>(['high', 'medium', 'low'])
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-const DATA_TABLES = ['workspaces', 'events', 'findings', 'cases', 'audit_entries']
+const DATA_TABLES = ['workspaces', 'events', 'findings', 'cases', 'audit_entries', 'collector_credentials', 'case_activity']
 
 export class StoreInputError extends Error {
   constructor(message = 'Storage input is invalid') {
@@ -50,6 +60,10 @@ export class StoreQuotaError extends Error {
     super('Workspace quota exceeded')
     this.name = 'StoreQuotaError'
   }
+}
+
+export class CaseConflictError extends Error {
+  constructor() { super('Case was changed by another analyst'); this.name = 'CaseConflictError' }
 }
 
 type PgEventRow = {
@@ -89,6 +103,10 @@ type PgCaseRow = {
   note: string
   status: StoredCase['status']
   finding_id: string | null
+  disposition: CaseDisposition
+  assignee_id: string | null
+  assignee_name: string | null
+  version: number
   created_at: Date
   updated_at: Date
 }
@@ -228,6 +246,10 @@ function caseFromRow(row: PgCaseRow): StoredCase {
     title: row.title,
     note: row.note,
     status: row.status,
+    disposition: row.disposition,
+    assigneeId: row.assignee_id,
+    assigneeName: row.assignee_name ?? null,
+    version: row.version,
     findingId: row.finding_id,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
@@ -242,6 +264,7 @@ function makePoolOptions(connectionString: string, allowLocalInsecure: boolean) 
     throw new Error('Database connection configuration is invalid')
   }
   if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') throw new Error('Database connection configuration is invalid')
+  assertDatabaseUrlParameters(parsed)
   const host = parsed.hostname.toLowerCase()
   const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1'
   const sslmode = parsed.searchParams.get('sslmode')
@@ -272,13 +295,24 @@ function makePoolOptions(connectionString: string, allowLocalInsecure: boolean) 
 
 export class PostgresStore implements DataStore {
   private readonly pool: Pool
-  private readonly workspaceId: string
+  private readonly defaultWorkspaceId: string
+  private readonly identityEnabled: boolean
 
-  constructor(options: { connectionString: string; workspaceId: string; allowLocalInsecure?: boolean }) {
+  private readonly actorContext = new AsyncLocalStorage<string>()
+  private get workspaceId(): string { return currentWorkspace(this.defaultWorkspaceId) }
+  runInWorkspace<T>(workspaceId: string, operation: () => Promise<T>): Promise<T> {
+    return runInWorkspace(workspaceId, operation)
+  }
+  runAsActor<T>(userId: string, operation: () => Promise<T>): Promise<T> {
+    if (!userId || userId.length > 128) throw new StoreInputError('Actor is invalid')
+    return this.actorContext.run(userId, operation)
+  }
+  constructor(options: { connectionString: string; workspaceId: string; allowLocalInsecure?: boolean; identityEnabled?: boolean }) {
     if (!options || typeof options.connectionString !== 'string' || !isUuid(options.workspaceId)) {
       throw new Error('Storage configuration is invalid')
     }
-    this.workspaceId = options.workspaceId
+    this.defaultWorkspaceId = options.workspaceId
+    this.identityEnabled = options.identityEnabled === true
     try {
       this.pool = new Pool(makePoolOptions(options.connectionString, options.allowLocalInsecure === true))
       this.pool.on('error', () => {})
@@ -301,7 +335,7 @@ export class PostgresStore implements DataStore {
       return result
     } catch (cause) {
       if (inTransaction) await client.query('ROLLBACK').catch(() => {})
-      if (cause instanceof StoreInputError || cause instanceof StoreNotFoundError || cause instanceof StoreQuotaError || cause instanceof StorageOperationError) throw cause
+      if (cause instanceof StoreInputError || cause instanceof StoreNotFoundError || cause instanceof StoreQuotaError || cause instanceof StorageOperationError || cause instanceof CollectorDeniedError) throw cause
       throw new StorageOperationError()
     } finally {
       client.release()
@@ -357,12 +391,19 @@ export class PostgresStore implements DataStore {
     await client.query(
       `INSERT INTO audit_entries (id, workspace_id, action, actor, resource_id, details)
        VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
-      [randomUUID(), this.workspaceId, action, actor, resourceId, JSON.stringify(details)],
+      [randomUUID(), this.workspaceId, action, this.actorContext.getStore() ? 'user' : actor, resourceId, JSON.stringify(this.actorContext.getStore() ? { ...details, actorId:this.actorContext.getStore() } : details)],
     )
   }
 
   async ping(): Promise<void> {
     await this.withWorkspace(async (client) => { await client.query('SELECT 1') })
+  }
+
+  async resolveCollectorWorkspace(hash: string): Promise<string | null> {
+    return this.withWorkspace(async client => {
+      const result=await client.query<{workspace_id:string|null}>('SELECT public.resolve_collector_workspace($1) AS workspace_id',[hash])
+      return result.rows[0]?.workspace_id??null
+    })
   }
 
   async summary(): Promise<StoreSummary> {
@@ -389,7 +430,34 @@ export class PostgresStore implements DataStore {
     })
   }
 
+  async authorizeCollector(hash: string): Promise<CollectorDecision> {
+    if (!/^[a-f0-9]{64}$/.test(hash)) throw new StoreInputError()
+    return this.withWorkspace(async client => {
+      const result = await client.query<{ id: string; source: string; request_count: number; retry: number }>(
+        `UPDATE collector_credentials SET
+           request_count = CASE WHEN window_start >= date_trunc('minute', statement_timestamp()) THEN LEAST(request_count + 1, 11) ELSE 1 END,
+           window_start = GREATEST(window_start, date_trunc('minute', statement_timestamp()))
+         WHERE workspace_id=$1 AND token_hash=$2 AND revoked_at IS NULL AND expires_at > statement_timestamp()
+         RETURNING id, source, request_count,
+           LEAST(60, GREATEST(1, CEIL(EXTRACT(EPOCH FROM window_start + interval '1 minute' - statement_timestamp()))))::int AS retry`,
+        [this.workspaceId, hash],
+      )
+      const row = result.rows[0]
+      if (!row) return null
+      return row.request_count > 10 ? { allowed: false, retryAfterSeconds: row.retry } : { allowed: true, id: row.id, source: row.source }
+    })
+  }
+
   async ingest(events: EventInput[], matches: DetectionMatch[][]): Promise<{ accepted: number; duplicates: number; findings: number }> {
+    return this.ingestBatch(events, matches)
+  }
+
+  async ingestFromCollector(hash: string, events: EventInput[], matches: DetectionMatch[][]) {
+    if (!/^[a-f0-9]{64}$/.test(hash)) throw new StoreInputError()
+    return this.ingestBatch(events, matches, hash)
+  }
+
+  private async ingestBatch(events: EventInput[], matches: DetectionMatch[][], collectorHash?: string): Promise<{ accepted: number; duplicates: number; findings: number }> {
     if (!Array.isArray(events) || events.length > MAX_BATCH || !Array.isArray(matches) || matches.length !== events.length) throw new StoreInputError()
     let batchBytes = 0
     let batchFindingCount = 0
@@ -408,6 +476,16 @@ export class PostgresStore implements DataStore {
     if (batchBytes > MAX_BATCH_BYTES || batchFindingCount > MAX_BATCH_FINDINGS) throw new StoreInputError()
     return this.withWorkspace(async (client) => {
       await this.lockWorkspaceWrites(client)
+      let collectorId: string | undefined
+      if (collectorHash) {
+        const credential = (await client.query<{ id: string; source: string }>(
+          `SELECT id, source FROM collector_credentials WHERE workspace_id=$1 AND token_hash=$2
+             AND revoked_at IS NULL AND expires_at > clock_timestamp() FOR SHARE`, [this.workspaceId, collectorHash],
+        )).rows[0]
+        if (!credential) throw new CollectorDeniedError()
+        if (events.some(event => event.source !== credential.source)) throw new StoreInputError()
+        collectorId = credential.id
+      }
       const limits = await this.getWorkspaceLimits(client)
       const usage = await client.query<{ event_count: string; event_bytes: string }>(
         `SELECT count(*) AS event_count, COALESCE(sum(quota_bytes), 0) AS event_bytes FROM events WHERE workspace_id = $1`,
@@ -457,7 +535,7 @@ export class PostgresStore implements DataStore {
           findings += finding.rowCount ?? 0
         }
       }
-      if (accepted > 0) await this.appendAudit(client, 'events.ingested', 'operator-service', null, { accepted, duplicates, findings, bytes: acceptedBytes })
+      if (accepted > 0) await this.appendAudit(client, 'events.ingested', collectorId ? 'collector' : 'operator-service', collectorId ?? null, { accepted, duplicates, findings, bytes: acceptedBytes, ...(collectorId ? { collectorId } : {}) })
       return { accepted, duplicates, findings }
     })
   }
@@ -526,9 +604,11 @@ export class PostgresStore implements DataStore {
   async listCases(limit: number): Promise<StoredCase[]> {
     this.validateLimit(limit)
     return this.withWorkspace(async (client) => {
+      const assigneeName = this.identityEnabled ? 'u.name' : 'NULL::text'
+      const identityJoin = this.identityEnabled ? 'LEFT JOIN sentinel_identity."user" u ON u.id=c.assignee_id' : ''
       const result = await client.query<PgCaseRow>(
-        `SELECT id, title, note, status, finding_id, created_at, updated_at
-           FROM cases WHERE workspace_id = $1 ORDER BY updated_at DESC, id DESC LIMIT $2`,
+        `SELECT c.id, c.title, c.note, c.status, c.finding_id, c.disposition, c.assignee_id, ${assigneeName} assignee_name, c.version, c.created_at, c.updated_at
+           FROM cases c ${identityJoin} WHERE c.workspace_id = $1 ORDER BY c.updated_at DESC, c.id DESC LIMIT $2`,
         [this.workspaceId, limit],
       )
       return result.rows.map(caseFromRow)
@@ -593,7 +673,7 @@ export class PostgresStore implements DataStore {
     })
   }
 
-  async createCase(input: { title: string; note: string; findingId?: string }): Promise<StoredCase> {
+  async createCase(input: { title: string; note: string; findingId?: string }, actorId?: string): Promise<StoredCase> {
     boundedString(input?.title, 'title', 200)
     boundedString(input?.note, 'note', 5000, false)
     if (input.findingId !== undefined && !isUuid(input.findingId)) throw new StoreInputError()
@@ -606,34 +686,127 @@ export class PostgresStore implements DataStore {
         `INSERT INTO cases (id, workspace_id, title, note, finding_id)
          SELECT $1, $2, $3, $4, $5::uuid
           WHERE $5::uuid IS NULL OR EXISTS (SELECT 1 FROM findings WHERE workspace_id = $2 AND id = $5::uuid)
-         RETURNING id, title, note, status, finding_id, created_at, updated_at`,
+         RETURNING id, title, note, status, finding_id, disposition, assignee_id, version, created_at, updated_at`,
         [randomUUID(), this.workspaceId, input.title, input.note ?? '', input.findingId ?? null],
       )
       if (result.rowCount === 0) throw new StoreNotFoundError()
       await this.appendAudit(client, 'case.created', 'operator-service', result.rows[0].id, { findingLinked: result.rows[0].finding_id !== null })
+      const activityActor = actorId ?? this.actorContext.getStore()
+      await this.appendCaseActivity(client, result.rows[0].id, 'created', activityActor, 'Case created', null)
+      if (result.rows[0].finding_id) {
+        await this.appendCaseActivity(client, result.rows[0].id, 'evidence', activityActor, 'Finding linked to case', result.rows[0].finding_id)
+      }
       return caseFromRow(result.rows[0])
     })
   }
 
-  async updateCase(id: string, patch: { note?: string; status?: 'open' | 'closed' }): Promise<StoredCase | null> {
-    if (!isUuid(id) || !patch || (patch.note === undefined && patch.status === undefined)) throw new StoreInputError()
+  async updateCase(id: string, patch: { note?: string; status?: 'open' | 'closed'; disposition?: CaseDisposition; assigneeId?: string | null; version: number }, actorId?: string): Promise<StoredCase | null> {
+    if (!isUuid(id) || !patch || (patch.note === undefined && patch.status === undefined && patch.disposition === undefined && patch.assigneeId === undefined) || !Number.isSafeInteger(patch.version) || patch.version < 1) throw new StoreInputError()
     if (patch.note !== undefined) boundedString(patch.note, 'note', 5000, false)
     if (patch.status !== undefined && patch.status !== 'open' && patch.status !== 'closed') throw new StoreInputError()
+    if (patch.disposition !== undefined && !['undetermined','benign','confirmed','escalated'].includes(patch.disposition)) throw new StoreInputError()
+    if (patch.assigneeId !== undefined && patch.assigneeId !== null && (typeof patch.assigneeId !== 'string' || patch.assigneeId.length < 1 || patch.assigneeId.length > 128)) throw new StoreInputError()
     return this.withWorkspace(async (client) => {
       await this.lockWorkspaceWrites(client)
+      if (patch.assigneeId && !this.identityEnabled) throw new StoreInputError()
+      if (patch.assigneeId && this.identityEnabled) {
+        const membership = await client.query('SELECT 1 FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2 AND active=true', [patch.assigneeId, this.workspaceId])
+        if (!membership.rowCount) throw new StoreNotFoundError()
+      }
       const result = await client.query<PgCaseRow>(
-        `UPDATE cases SET note = COALESCE($3, note), status = COALESCE($4, status), updated_at = now()
-          WHERE workspace_id = $1 AND id = $2
-         RETURNING id, title, note, status, finding_id, created_at, updated_at`,
-        [this.workspaceId, id, patch.note ?? null, patch.status ?? null],
+        `UPDATE cases SET note = COALESCE($3, note), status = COALESCE($4, status), disposition=COALESCE($5,disposition),
+             assignee_id=CASE WHEN $6::boolean THEN $7::text ELSE assignee_id END, version=version+1, updated_at=now()
+          WHERE workspace_id = $1 AND id = $2 AND version=$8
+         RETURNING id, title, note, status, finding_id, disposition, assignee_id, version, created_at, updated_at`,
+        [this.workspaceId, id, patch.note ?? null, patch.status ?? null, patch.disposition ?? null, patch.assigneeId !== undefined, patch.assigneeId ?? null, patch.version],
       )
-      if (!result.rows[0]) return null
+      if (!result.rows[0]) {
+        const exists = await client.query('SELECT 1 FROM cases WHERE workspace_id=$1 AND id=$2', [this.workspaceId, id])
+        if (exists.rowCount) throw new CaseConflictError()
+        return null
+      }
       await this.appendAudit(client, 'case.updated', 'operator-service', result.rows[0].id, {
         noteChanged: patch.note !== undefined,
         statusChanged: patch.status !== undefined,
         ...(patch.status === undefined ? {} : { status: patch.status }),
       })
+      const actor = actorId ?? this.actorContext.getStore()
+      if (patch.note !== undefined) await this.appendCaseActivity(client, id, 'note', actor, 'Investigation note updated', null)
+      if (patch.status !== undefined) await this.appendCaseActivity(client, id, 'status', actor, `Case ${patch.status}`, null)
+      if (patch.disposition !== undefined) await this.appendCaseActivity(client, id, 'disposition', actor, `Disposition set to ${patch.disposition}`, null)
+      if (patch.assigneeId !== undefined) await this.appendCaseActivity(client, id, 'assignment', actor, patch.assigneeId ? 'Case assigned' : 'Case unassigned', null)
       return caseFromRow(result.rows[0])
+    })
+  }
+
+  private async appendCaseActivity(client: PoolClient, caseId: string, kind: CaseActivity['kind'], actorId: string | undefined, summary: string, findingId: string | null) {
+    await client.query('INSERT INTO case_activity(id,workspace_id,case_id,kind,actor_id,summary,finding_id) VALUES($1,$2,$3,$4,$5,$6,$7)', [randomUUID(), this.workspaceId, caseId, kind, actorId ?? null, summary, findingId])
+  }
+
+  async listMembers(): Promise<WorkspaceMember[]> {
+    if (!this.identityEnabled) return []
+    return this.withWorkspace(async (client) => {
+      const result = await client.query<{ id: string; name: string; role: WorkspaceMember['role'] }>('SELECT u.id,u.name,m.role FROM sentinel_identity.memberships m JOIN sentinel_identity."user" u ON u.id=m.user_id WHERE m.workspace_id=$1 AND m.active=true ORDER BY u.name,u.id LIMIT 100', [this.workspaceId])
+      return result.rows
+    })
+  }
+
+  async listCollectorSources(): Promise<CollectorSource[]> {
+    return this.withWorkspace(async client => {
+      const result = await client.query<{ id: string; source: string; created_at: Date; expires_at: Date; revoked_at: Date | null }>(
+        'SELECT id,source,created_at,expires_at,revoked_at FROM collector_credentials WHERE workspace_id=$1 ORDER BY created_at DESC,id LIMIT 32',
+        [this.workspaceId],
+      )
+      return result.rows.map(row => ({ id: row.id, source: row.source, createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), revokedAt: row.revoked_at?.toISOString() ?? null }))
+    })
+  }
+
+  async issueCollectorSource(input: { source: string; tokenHash: string; ttlHours: number; id: string }): Promise<CollectorSource | null> {
+    if (!input || !COLLECTOR_SOURCE_PATTERN.test(input.source) || !/^[a-f0-9]{64}$/.test(input.tokenHash) || !isUuid(input.id) || !Number.isInteger(input.ttlHours) || input.ttlHours < 1 || input.ttlHours > 2160) throw new StoreInputError()
+    return this.withWorkspace(async client => {
+      const result = await client.query<{ id: string; source: string; created_at: Date; expires_at: Date }>(
+        'SELECT * FROM public.issue_collector_credential($1,$2,$3,$4,$5)',
+        [input.id, input.source, input.tokenHash, input.ttlHours, this.actorContext.getStore() ?? null],
+      )
+      const row = result.rows[0]
+      return row ? { id: row.id, source: row.source, createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), revokedAt: null } : null
+    })
+  }
+
+  async revokeCollectorSource(id: string): Promise<boolean> {
+    if (!isUuid(id)) throw new StoreInputError()
+    return this.withWorkspace(async client => {
+      const result = await client.query<{ revoke_collector_credential: boolean }>(
+        'SELECT public.revoke_collector_credential($1,$2) AS revoke_collector_credential',
+        [id, this.actorContext.getStore() ?? null],
+      )
+      return result.rows[0]?.revoke_collector_credential ?? false
+    })
+  }
+
+  async caseReport(id: string): Promise<CaseReport | null> {
+    if (!isUuid(id)) throw new StoreInputError()
+    return this.withWorkspace(async (client) => {
+      const assigneeName = this.identityEnabled ? 'u.name' : 'NULL::text'
+      const identityJoin = this.identityEnabled ? 'LEFT JOIN sentinel_identity."user" u ON u.id=c.assignee_id' : ''
+      const result = await client.query<PgCaseRow>(`SELECT c.id,c.title,c.note,c.status,c.finding_id,c.disposition,c.assignee_id,${assigneeName} assignee_name,c.version,c.created_at,c.updated_at FROM cases c ${identityJoin} WHERE c.workspace_id=$1 AND c.id=$2`, [this.workspaceId, id])
+      const row = result.rows[0]
+      if (!row) return null
+      const activityActorName = this.identityEnabled ? 'u.name' : 'NULL::text'
+      const activityIdentityJoin = this.identityEnabled ? 'LEFT JOIN sentinel_identity."user" u ON u.id=a.actor_id' : ''
+      const activityRows = await client.query<{ id: string; kind: CaseActivity['kind']; actor_id: string | null; actor_name: string | null; occurred_at: Date; summary: string; finding_id: string | null; event_id: string | null }>(`SELECT a.id,a.kind,a.actor_id,${activityActorName} actor_name,a.occurred_at,a.summary,a.finding_id,a.event_id FROM case_activity a ${activityIdentityJoin} WHERE a.workspace_id=$1 AND a.case_id=$2 ORDER BY a.occurred_at,a.id LIMIT 200`, [this.workspaceId, id])
+      let linkedFinding: StoredFinding | null = null
+      let linkedEvent: StoredEvent | null = null
+      if (row.finding_id) {
+        const f = await client.query<PgFindingRow>('SELECT f.id,f.rule_id,f.rule_version,f.name,f.severity,f.technique_id,f.reason,f.evidence,f.status,e.event_id,e.timestamp,e.host FROM findings f JOIN events e ON e.workspace_id=f.workspace_id AND e.id=f.event_uuid WHERE f.workspace_id=$1 AND f.id=$2', [this.workspaceId, row.finding_id])
+        if (f.rows[0]) {
+          linkedFinding = findingFromRow(f.rows[0])
+          const e = await client.query<PgEventRow>('SELECT e.id,e.event_id,e.timestamp,e.received_at,e.event,e.source,e.host,e.event_user,e.src_ip,e.severity,e.outcome,e.attributes,e.raw FROM events e JOIN findings f ON f.workspace_id=e.workspace_id AND f.event_uuid=e.id WHERE f.workspace_id=$1 AND f.id=$2', [this.workspaceId, row.finding_id])
+          if (e.rows[0]) linkedEvent = eventFromRow(e.rows[0])
+        }
+      }
+      await this.appendAudit(client, 'case.reported', 'operator-service', id, { activityCount: activityRows.rowCount ?? 0 })
+      return { generatedAt: new Date().toISOString(), case: caseFromRow(row), activity: activityRows.rows.map((a) => ({ id: a.id, kind: a.kind, actorId: a.actor_id, actorName: a.actor_name ?? 'Former member', occurredAt: a.occurred_at.toISOString(), summary: a.summary, findingId: a.finding_id, eventId: a.event_id })), linkedFinding, linkedEvent }
     })
   }
 

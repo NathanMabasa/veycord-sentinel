@@ -7,6 +7,8 @@ from pathlib import Path
 from playwright.async_api import async_playwright
 
 BASE = os.environ.get('VEYCORD_AUDIT_URL', 'http://127.0.0.1:5173')
+# The workspace lives in the private application build, which can differ from the public site under test.
+APP_BASE = os.environ.get('VEYCORD_APP_AUDIT_URL', BASE)
 ROOT = Path(__file__).resolve().parents[1]
 checks = []
 completed = False
@@ -31,7 +33,7 @@ async def main():
         check('startup visible during real module loading',await loading.is_visible())
         await page.screenshot(path=str(ROOT/'docs/audit/screenshots/startup-loading.png'))
         await page.locator('.startup-screen').wait_for(state='hidden')
-        await page.get_by_role('heading',name='Security data. Clear decisions.').wait_for()
+        await page.get_by_role('heading',name='Know what to check before you ship.',exact=True).wait_for()
         check('startup releases application interaction',await page.locator('.application-root').evaluate('(el)=>!el.inert && !el.hasAttribute("aria-hidden")'))
         await page.get_by_role('navigation',name='Main navigation',exact=True).get_by_role('link',name='Docs',exact=True).click()
         check('normal navigation does not replay loader',await page.locator('.startup-screen').count()==0)
@@ -61,7 +63,7 @@ async def main():
         stalled=await browser.new_context(viewport={'width':390,'height':844})
         stalledpage=await stalled.new_page()
         await stalledpage.add_init_script('window.requestAnimationFrame = () => 1; window.cancelAnimationFrame = () => {}')
-        await stalledpage.goto(BASE+'/workspace',wait_until='networkidle')
+        await stalledpage.goto(APP_BASE+'/workspace',wait_until='networkidle')
         await stalledpage.locator('.startup-screen').wait_for(state='hidden')
         check('stalled animation frames cannot block a loaded workspace',await stalledpage.get_by_role('heading',name='Investigation workspace',exact=True).is_visible() and await stalledpage.locator('.application-root').evaluate('(el)=>!el.inert'))
         await stalled.close()

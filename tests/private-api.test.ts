@@ -41,6 +41,10 @@ const createdCase: StoredCase = {
   title: "Review synthetic alert",
   note: "Validate the source record.",
   status: "open",
+  disposition: "undetermined",
+  assigneeId: null,
+  assigneeName: null,
+  version: 1,
   findingId: FINDING_ID,
   createdAt: "2026-10-24T10:00:00.000Z",
   updatedAt: "2026-10-24T10:00:00.000Z",
@@ -53,6 +57,7 @@ class FakeStore implements DataStore {
   ingested: EventInput[] = [];
   matches: DetectionMatch[][] = [];
   query: EventQuery | undefined;
+  issuedSource: { source:string; tokenHash:string; ttlHours:number; id:string } | undefined;
   analyticsResult: WorkspaceAnalytics = {
     from: "2026-10-23T10:00:00.000Z",
     to: "2026-10-24T10:00:00.000Z",
@@ -129,6 +134,14 @@ class FakeStore implements DataStore {
     if (this.fail) throw new Error("database secret");
     return [];
   }
+  async listMembers() { return []; }
+  async listCollectorSources() { return []; }
+  async issueCollectorSource(input: { source:string; tokenHash:string; ttlHours:number; id:string }) {
+    this.issuedSource = input
+    return { id:input.id, source:input.source, createdAt:'2026-12-09T12:00:00.000Z', expiresAt:'2026-12-16T12:00:00.000Z', revokedAt:null }
+  }
+  async revokeCollectorSource() { return true }
+  async caseReport() { return null; }
   async createCase(input: {
     title: string;
     note: string;
@@ -140,11 +153,11 @@ class FakeStore implements DataStore {
   }
   async updateCase(
     _id: string,
-    patch: { note?: string; status?: "open" | "closed" },
+    patch: { note?: string; status?: "open" | "closed"; disposition?: "undetermined"|"benign"|"confirmed"|"escalated"; assigneeId?: string|null; version: number },
   ): Promise<StoredCase | null> {
     this.calls += 1;
     if (this.fail) throw new Error("database secret");
-    return { ...createdCase, ...patch };
+    return { ...createdCase, ...patch, version: createdCase.version + 1 };
   }
   async close() {}
 }
@@ -161,6 +174,29 @@ const json = (value: unknown, extra: Record<string, string> = {}) => ({
   headers: { ...auth, "content-type": "application/json", ...extra },
   body: JSON.stringify(value),
 });
+test('workspace collector keys are one-time, source-bound, bounded and protected by fresh MFA', async () => {
+  const store = new FakeStore()
+  const api = createPrivateApi({store,token:TOKEN,prefix:'/api/workspace/v1',manageCollector:async()=>true,collectorEnabled:true})
+  const headers = { ...auth, origin:'http://localhost', 'content-type':'application/json' }
+  const created = await api.fetch(request('/api/workspace/v1/sources',{method:'POST',headers,body:JSON.stringify({source:'wordpress-college',ttlHours:168})}))
+  assert.equal(created.status,201)
+  assert.equal(created.headers.get('cache-control'),'no-store')
+  const payload = await created.json() as {data:{token:string;source:string;id:string}}
+  assert.match(payload.data.token,/^vsc_[A-Za-z0-9_-]{43}$/)
+  assert.equal(payload.data.source,'wordpress-college')
+  assert.equal(store.issuedSource?.source,'wordpress-college')
+  assert.match(store.issuedSource?.tokenHash ?? '',/^[a-f0-9]{64}$/)
+  assert.equal(JSON.stringify(payload).includes(store.issuedSource?.tokenHash ?? 'impossible'),false)
+
+  const deniedApi=createPrivateApi({store,token:TOKEN,prefix:'/api/workspace/v1',manageCollector:async()=>false,collectorEnabled:true})
+  const denied=await deniedApi.fetch(request('/api/workspace/v1/sources',{method:'POST',headers,body:JSON.stringify({source:'another-site',ttlHours:24})}))
+  assert.equal(denied.status,403)
+  const disabledApi=createPrivateApi({store,token:TOKEN,prefix:'/api/workspace/v1',manageCollector:async()=>true,collectorEnabled:false})
+  const disabled=await disabledApi.fetch(request('/api/workspace/v1/sources',{method:'POST',headers,body:JSON.stringify({source:'another-site',ttlHours:24})}))
+  assert.equal(disabled.status,503)
+  const invalid=await api.fetch(request('/api/workspace/v1/sources',{method:'POST',headers,body:JSON.stringify({source:'Uppercase',ttlHours:99999})}))
+  assert.equal(invalid.status,400)
+})
 test("requires a strong configured token and authenticates before store access", async () => {
   assert.throws(
     () =>
@@ -399,7 +435,7 @@ test("creates and patches UUID cases; rejects extra client workspace fields", as
   );
   const patched = await api.fetch(
     request(`/api/private/v1/cases/${CASE_ID}`, {
-      ...json({ note: "Checked", status: "closed" }),
+      ...json({ note: "Checked", status: "closed", version: 1 }),
       method: "PATCH",
     }),
   );
@@ -408,6 +444,7 @@ test("creates and patches UUID cases; rejects extra client workspace fields", as
     ...createdCase,
     note: "Checked",
     status: "closed",
+    version: 2,
   });
   for (const body of [
     { title: "x", note: "y", workspaceId: "foreign" },
@@ -548,4 +585,31 @@ test('public setup commands authenticate and ingest their downloaded sample over
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('injected durable budgets replace local counters and return a bounded wait', async () => {
+  const store = new FakeStore();
+  let allowed = true;
+  const kinds: string[] = [];
+  const app = createPrivateApi({ store, token: TOKEN, consumeBudget: async (kind) => {
+    kinds.push(kind);
+    return { allowed, retryAfterSeconds: 17 };
+  } });
+  const request = () => app.request('/api/private/v1/rules', { headers: { Authorization: `Bearer ${TOKEN}` } });
+  for (let index=0; index<65; index++) assert.equal((await request()).status, 200);
+  allowed = false;
+  const denied = await request();
+  assert.equal(denied.status, 429);
+  assert.equal(denied.headers.get('retry-after'), '17');
+  assert.equal(denied.headers.get('cache-control'), 'no-store');
+  assert.ok(kinds.every(kind=>kind==='read'));
+});
+
+test('budget failures deny data operations rather than falling back to memory', async () => {
+  const store = new FakeStore();
+  const app = createPrivateApi({ store, token: TOKEN, consumeBudget: async () => { throw new Error('Synthetic budget outage'); } });
+  const response = await app.request('/api/private/v1/summary', { headers: { Authorization: `Bearer ${TOKEN}` } });
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error.code, 'BUDGET_UNAVAILABLE');
+  assert.equal(store.calls, 0);
 });

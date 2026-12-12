@@ -20,7 +20,8 @@
   --console-amber: #96601e;
   display: flex;
   height: 100vh;
-  min-height: 620px;
+  height: 100dvh;
+  min-height: 0;
   overflow: hidden;
   color: var(--console-text);
   background: var(--console-canvas);
@@ -88,6 +89,7 @@
   min-width: 0;
   flex: 1;
   overflow: auto;
+  overscroll-behavior-y: contain;
   background: var(--console-canvas);
 }
 
@@ -99,8 +101,8 @@
   align-items: center;
   height: 64px;
   padding-inline: clamp(18px, 3vw, 42px);
-  gap: 16px;
-  border-color: var(--console-border);
+  gap: 18px;
+  border-bottom: 1px solid var(--console-border);
   background: color-mix(in srgb, var(--console-surface) 94%, transparent);
   color: var(--console-text);
   backdrop-filter: blur(10px);
@@ -153,6 +155,16 @@
   letter-spacing: 0;
 }
 
+.console-shell .demo-banner > .demo-banner-label {
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid var(--console-border);
+  border-radius: 5px;
+  color: var(--console-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 .console-shell .demo-banner p {
   color: var(--console-muted);
   font-size: 14px;
@@ -190,31 +202,45 @@
 
 .console-shell .page-heading {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 26px;
+  gap: 28px;
+  padding: 0 0 21px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--console-border);
 }
 
 .console-shell .heading-kicker {
-  margin-bottom: 8px;
-  color: var(--console-subtle);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 9px;
+  color: var(--console-action-text);
   font-size: 12px;
-  letter-spacing: 0.055em;
+  letter-spacing: 0.075em;
   text-transform: uppercase;
+  font-weight: 650;
+}
+
+.console-shell .heading-kicker::before {
+  content: "";
+  width: 18px;
+  height: 2px;
+  background: var(--console-action-fill);
+  border-radius: 2px;
 }
 
 .console-shell .page-heading h1 {
   margin: 0;
   color: var(--console-text);
-  font-size: clamp(27px, 2.4vw, 34px);
+  font-size: clamp(30px, 2.6vw, 38px);
   line-height: 1.18;
   letter-spacing: -0.035em;
-  font-weight: 650;
+  font-weight: 680;
 }
 
 .console-shell .page-heading p {
-  max-width: 760px;
+  max-width: 800px;
   margin: 9px 0 0;
   color: var(--console-muted);
   font-size: 15px;
@@ -225,7 +251,8 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 9px;
+  gap: 10px;
+  justify-content: flex-end;
 }
 
 .console-shell .sample-label {
@@ -1527,6 +1554,8 @@
     padding: 4px 14px 10px;
   }
 
+  .console-shell .console-topbar { padding-inline: 12px; }
+
   .console-shell .demo-banner > span {
     align-self: center;
     font-size: 13px;
@@ -1595,10 +1624,10 @@
   }
 
   .console-shell .metric-bottom {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 1px;
-    font-size: 11px;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    font-size: 12px;
   }
 
   .console-shell .dashboard-grid {

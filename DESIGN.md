@@ -4,13 +4,14 @@ This is the implementation-facing visual guide for the product UI. For the ratio
 
 ## Product feel
 
-Veycord Sentinel should feel like a calm, trustworthy security operations console: precise enough for analysts, legible to a learner, and restrained under pressure. Veycord's orange mark is the recognizable brand accent; it should not color every chart, alert, and button.
+Veycord Sentinel should feel like a calm, trustworthy security operations console: precise enough for analysts, legible to a learner, and restrained under pressure. Use the dark Veycord identity across the public site, account pages, and console. Veycord's orange mark is the recognizable brand accent; it should not color every chart, alert, and button.
 
 ## Brand assets
 
-- Preserve and use the Veycord symbol and wordmark from the provided brand package when clean asset files are available.
-- Use horizontal lockup in the public site header and a compact symbol in the application sidebar/app icon.
-- Do not crop the mark out of a brand-board screenshot for production use. Request/export transparent SVG and PNG assets in light/dark variants, plus favicon/app-icon sizes.
+- Use the owner-supplied Veycord Sentinel horizontal lockup in the public site header and application sidebar.
+- The application lockup omits the “Security moves forward” slogan; retain “Sentinel” as the product descriptor.
+- Size the same lockup to its context: full in the site header, compact in the synthetic preview and footer, and scaled down when the console rail is collapsed.
+- Use the supplied logo lockup without the slogan. Its black matte is blended into the dark canvas; use the full lockup at compact sizes until a separate approved symbol export is available.
 - Keep the slogan and scenic mountain artwork for marketing pages; do not place decorative banners behind operational data tables.
 
 ## Tokens
@@ -71,6 +72,21 @@ The token names indicate roles. Keep severity colors semantic: orange is brand/a
 - Equal visual weight for all KPI cards and content panels.
 - Glows, glass blur, and large rounded cards on every surface.
 - Charts without time range, units, legend, empty state, and accessible text alternative.
+
+## Veycord homepage and console composition (2026-11-09)
+
+- The public homepage uses a two-line editorial hero with original Veycord panther artwork; keep the logo artwork separate from the hero illustration and preserve clear text contrast over the image.
+- Put the synthetic product preview in its own section after the proof strip so the hero and product evidence have distinct jobs.
+- The demo overview pairs a timestamp-bucket activity chart with alert triage, recent event evidence, and starter detections. Chart counts must be calculated from fixture records and expose their interval and synthetic status.
+- Do not add invented customers, operator identities, trend comparisons, coverage percentages, service claims, or live telemetry indicators to either surface.
+
+## Plain-English web app builder direction
+
+- Lead the demo with a sample web app and simple questions about sign-in, access to user data, private keys, and error messages.
+- Explain what a signal means, why it could matter, and what the builder can check next. Keep technical fields available as a secondary detail.
+- Label practice prompts, synthetic activity, and actual scan/monitor results distinctly. The current demo does not inspect a website, repository, or live application.
+- Prefer everyday labels such as “Things to review” and “Security checks”; define necessary terms like severity when they appear.
+- Keep the product path broad enough to bring code/configuration checks and runtime application activity together. Do not imply either capability is shipped before it exists.
 
 
 ## Dashboard refinement, 2026-10-25

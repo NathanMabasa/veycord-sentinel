@@ -9,6 +9,7 @@ import { createServer } from 'node:net'
 import { test } from 'node:test'
 import { Pool } from 'pg'
 import { PostgresStore, StoreNotFoundError, StoreQuotaError, StoreInputError } from '../server/storage/postgres-store.js'
+import { exerciseCollectorIntegration } from './collector-integration.js'
 
 const execFile = promisify(execFileCallback)
 
@@ -129,6 +130,7 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       await admin.query('UPDATE workspaces SET max_events = 2, max_event_bytes = 100000, max_cases = 1 WHERE id = $1', [workspaceId])
       await admin.query('UPDATE workspaces SET max_events = 1 WHERE id = $1', [raceWorkspaceId])
       await admin.query('UPDATE workspaces SET max_event_bytes = 1 WHERE id = $1', [byteWorkspaceId])
+      await exerciseCollectorIntegration(admin, runtimeUrl, cliEnv, temp)
 
       const analyticsStore = new PostgresStore({ connectionString: runtimeUrl, workspaceId: analyticsWorkspaceId, allowLocalInsecure: true })
       try {
@@ -215,17 +217,22 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       }
       const caseRecord = await store.createCase({ title: 'Synthetic investigation', note: 'Fixture-only note.', findingId: findings[0].id })
       assert.equal(caseRecord.findingId, findings[0].id)
-      assert.equal((await store.updateCase(caseRecord.id, { status: 'closed' }))?.status, 'closed')
+      assert.equal((await store.updateCase(caseRecord.id, { status: 'closed', version: caseRecord.version }))?.status, 'closed')
       assert.equal((await store.listCases(10)).length, 1)
+      assert.deepEqual(await store.listMembers(), [])
+      const report = await store.caseReport(caseRecord.id)
+      assert.equal(report?.case.assigneeName, null)
+      assert.ok(report?.activity.some(activity => activity.kind === 'created'))
+      assert.ok(report?.activity.some(activity => activity.kind === 'evidence' && activity.findingId === findings[0].id))
       await assert.rejects(store.createCase({ title: 'Second case', note: 'Over quota.' }), StoreQuotaError)
       const auditSize = (await store.listAudit(100)).length
       await admin.query('UPDATE workspaces SET max_audit_entries=$2 WHERE id=$1',[workspaceId,auditSize])
-      await assert.rejects(store.updateCase(caseRecord.id,{note:'Must roll back at audit cap'}),StoreQuotaError)
+      await assert.rejects(store.updateCase(caseRecord.id,{note:'Must roll back at audit cap',version:caseRecord.version+1}),StoreQuotaError)
       assert.equal((await store.listCases(10))[0].note,'Fixture-only note.')
       assert.equal((await store.listAudit(100)).length,auditSize)
       await admin.query('UPDATE workspaces SET max_audit_entries=200000 WHERE id=$1',[workspaceId])
       const mutationAudit = await store.listAudit(100)
-      assert.deepEqual(new Set(mutationAudit.map((entry) => entry.action)), new Set(['events.ingested', 'case.created', 'case.updated']))
+      assert.deepEqual(new Set(mutationAudit.map((entry) => entry.action)), new Set(['events.ingested', 'case.created', 'case.updated', 'case.reported']))
       assert.ok(mutationAudit.every((entry) => !JSON.stringify(entry.details).includes('Fixture-only note.')))
       assert.ok(mutationAudit.every((entry) => !JSON.stringify(entry.details).includes('synthetic":true')))
 

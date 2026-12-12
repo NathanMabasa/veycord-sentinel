@@ -1,0 +1,14 @@
+.git
+.github
+.data
+backups
+node_modules
+dist
+build
+.env
+.env.*
+!.env.example
+*.log
+*.tsbuildinfo
+__pycache__
+*.pyc
