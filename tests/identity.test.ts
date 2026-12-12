@@ -535,8 +535,11 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       try{assert.equal((await client.request('/api/workspace/v1/summary')).status,403)}finally{await admin.query('UPDATE sentinel_identity.memberships SET active=true WHERE user_id=$1 AND workspace_id=$2',[users.admin.id,fixture.workspaceId])}
     })
     await t.test('per-client and per-account auth budgets stop one client from locking everyone out',async()=>{
+      // Budgets are counted per database-clock minute, so each counting run must not straddle a minute boundary.
+      const freshMinute=async()=>{const left=Number((await admin.query("SELECT extract(epoch FROM date_trunc('minute',now())+interval '1 minute'-now()) AS left")).rows[0].left);if(left<20)await new Promise(resolve=>setTimeout(resolve,left*1000+250))}
       const trusted=createGateway({...env,SENTINEL_TRUSTED_IP_HEADER:'cf-connecting-ip'})
       const attempt=(ip:string,email:string)=>new Client(trusted).request('/api/auth/sign-in/email',{email,password:'not-the-password-123'},{'cf-connecting-ip':ip})
+      await freshMinute()
       await admin.query("INSERT INTO sentinel_identity.request_budget(bucket,started_at,attempts) VALUES ('stale-synthetic-bucket',now()-interval '1 hour',1)")
       assert.equal((await attempt('203.0.113.50','flood-sweep@example.test')).status,401)
       assert.equal((await admin.query("SELECT count(*) FROM sentinel_identity.request_budget WHERE bucket='stale-synthetic-bucket'")).rows[0].count,'0','expired budget rows are swept so distinct clients cannot grow the table forever')
@@ -546,15 +549,15 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       assert.equal((await admin.query('SELECT count(*) FROM sentinel_identity.request_budget')).rows[0].count,accountRows,'a refused client creates no account budget rows')
       const other=await new Client(trusted).request('/api/auth/sign-in/email',{email:users.admin.email,password:users.admin.password},{'cf-connecting-ip':'198.51.100.20'})
       assert.equal(other.status,200,'a different client can still sign in')
-      await resetBudgets()
+      await resetBudgets();await freshMinute()
       for(let i=0;i<10;i++)assert.equal((await attempt('192.0.2.66',users.viewer.email)).status,401)
       assert.equal((await attempt('192.0.2.66',users.viewer.email)).status,429,'one network is capped per account')
       const victim=await new Client(trusted).request('/api/auth/sign-in/email',{email:users.viewer.email,password:users.viewer.password},{'cf-connecting-ip':'198.51.100.77'})
       assert.equal(victim.status,200,'guessing from another network does not lock the account owner out')
-      await resetBudgets()
+      await resetBudgets();await freshMinute()
       for(let i=0;i<60;i++)assert.equal((await attempt(`10.${Math.floor(i/250)}.${i%250}.9`,users.analyst.email)).status,401)
       assert.equal((await attempt('10.9.9.9',users.analyst.email)).status,429,'distributed guessing against one account is capped')
-      await resetBudgets()
+      await resetBudgets();await freshMinute()
       const forged=(ip:string)=>new Client().request('/api/auth/sign-in/email',{email:`forged-${ip}@example.test`,password:'not-the-password-123'},{'cf-connecting-ip':ip})
       for(let i=0;i<30;i++)assert.equal((await forged(`192.0.2.${i+1}`)).status,401)
       assert.equal((await forged('192.0.2.200')).status,429,'without the trusted setting a forged header earns no separate allowance')
