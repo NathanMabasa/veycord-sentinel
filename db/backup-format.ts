@@ -99,7 +99,7 @@ function makeHeader(key: Buffer, createdAt: string, nonce = randomBytes(GCM_NONC
   nonce.copy(fixed, 5);
   fixed.writeUInt32BE(metadata.length, 5 + GCM_NONCE_BYTES);
   const aad = Buffer.concat([fixed, metadata]);
-  const cipher = createCipheriv('aes-256-gcm', key, nonce);
+  const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: GCM_TAG_BYTES });
   cipher.setAAD(aad);
   return { header: aad, cipher };
 }
@@ -199,7 +199,7 @@ export async function decryptArchiveFile(envelopePath: string, archivePath: stri
     const ciphertextLength = envelopeStat.size - ciphertextStart - GCM_TAG_BYTES;
     if (ciphertextLength < 1 || ciphertextLength > MAX_ARCHIVE_BYTES) throw new Error('Backup archive size is invalid');
     const tag = await readExact(input, GCM_TAG_BYTES, envelopeStat.size - GCM_TAG_BYTES);
-    const decipher = createDecipheriv('aes-256-gcm', key, nonce);
+    const decipher = createDecipheriv('aes-256-gcm', key, nonce, { authTagLength: GCM_TAG_BYTES });
     decipher.setAAD(header);
     decipher.setAuthTag(tag);
     const output = createWriteStream(archivePath, { flags: 'wx', mode: 0o600 });

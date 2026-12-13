@@ -127,6 +127,12 @@ test('backup key, local admin connection, and AES-GCM envelope reject unsafe or 
   }
 });
 
+test('AES-GCM cipher and decipher pin the 16-byte tag length so a short tag cannot be accepted', async () => {
+  const source = await readFile(new URL('../db/backup-format.ts', import.meta.url), 'utf8');
+  assert.equal(source.match(/create(?:Cipheriv|Decipheriv)\('aes-256-gcm', key, nonce, \{ authTagLength: GCM_TAG_BYTES \}\)/g)?.length, 2);
+  assert.doesNotMatch(source, /create(?:Cipheriv|Decipheriv)\('aes-256-gcm', key, nonce\)/);
+});
+
 test('PostgreSQL backup restores a synthetic Sentinel workspace and restricted runtime access', async (context) => {
   const binaryChecks = await Promise.all(['initdb', 'pg_ctl', 'pg_dump', 'pg_restore', 'psql'].map((name) => execFile(name, ['--version']).then(() => true).catch(() => false)));
   if (binaryChecks.some((present) => !present)) {
