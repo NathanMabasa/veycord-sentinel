@@ -1,25 +1,27 @@
 .git
 .github
-.data
+.claude
+.openai
+.wrangler
+.worktrees
+.sec-audit
 backups
-node_modules
 dist
 build
-.env
-.env.*
-!.env.example
+output
 *.log
 *.tsbuildinfo
 __pycache__
 *.pyc
 
-# Nested copies: root-only patterns above do not match inside subfolders.
+# Root-only patterns do not match inside subfolders, so every secret or local-data pattern also has a **/ form.
+node_modules
+**/node_modules
+.data
+**/.data
+.env
+.env.*
 **/.env
 **/.env.*
+!.env.example
 !**/.env.example
-**/node_modules
-.worktrees
-.claude
-.openai
-.wrangler
-output
