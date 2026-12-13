@@ -251,6 +251,18 @@ test('PostgreSQL backup restores a synthetic Sentinel workspace and restricted r
     await sourceStore.close();
     sourceStore = undefined;
 
+    await execFile(process.execPath, ['--import', 'tsx', 'db/identity/setup.ts'], {
+      cwd: process.cwd(), env: { ...migrationEnv, SENTINEL_AUTH_RUNTIME_PASSWORD: randomBytes(36).toString('base64url') },
+    });
+    const identityUserId = `synthetic-${randomUUID()}`;
+    await sourceAdmin.query(`INSERT INTO sentinel_identity."user" (id, name, email, "emailVerified") VALUES ($1, 'Synthetic analyst', 'analyst@example.test', true)`, [identityUserId]);
+    await sourceAdmin.query(`INSERT INTO sentinel_identity.session (id, "expiresAt", token, "updatedAt", "userId") VALUES ($1, now() + interval '1 day', $2, now(), $3)`, [randomUUID(), randomBytes(24).toString('hex'), identityUserId]);
+    const pendingInviteHash = randomBytes(32).toString('hex');
+    const redeemedInviteHash = randomBytes(32).toString('hex');
+    await sourceAdmin.query(`INSERT INTO sentinel_identity.signup_invites (token_hash, email, workspace_id, role, expires_at, redeemed_at)
+      VALUES ($1, 'pending@example.test', $3, 'viewer', now() + interval '7 days', NULL), ($2, 'redeemed@example.test', $3, 'viewer', now() + interval '7 days', now())`,
+      [pendingInviteHash, redeemedInviteHash, workspaceId]);
+
     const targetUrl = localUrl('postgres', adminPassword, port, 'target_db');
     await createDatabaseBackup({
       connectionString: sourceUrl, allowLocalInsecure: true, backupKey, outputPath,
@@ -313,6 +325,27 @@ test('PostgreSQL backup restores a synthetic Sentinel workspace and restricted r
       eventCount: 0, findingCount: 0, openCaseCount: 0, latestEventAt: null,
     });
     assert.equal((await otherRestoredStore.listAudit(20)).length, 0);
+    const targetAdmin = new Pool({ connectionString: targetUrl, ssl: false, max: 1 });
+    try {
+      const exposed = await targetAdmin.query(`SELECT p.oid::regprocedure::text AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace,
+        LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) acl
+        WHERE p.prosecdef AND n.nspname IN ('public', 'sentinel_identity') AND acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'`);
+      assert.deepEqual(exposed.rows, [], 'restore must not leave SECURITY DEFINER functions executable by PUBLIC');
+      const definers = await targetAdmin.query<{ count: string }>(`SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.prosecdef AND n.nspname IN ('public', 'sentinel_identity')`);
+      assert.ok(Number(definers.rows[0].count) > 10, 'the fixture must include identity and collector definer functions');
+      const access = await targetAdmin.query<{ resolve: boolean; reserve: boolean; legacyRedeem: boolean; capacity: boolean; appReserve: boolean }>(`SELECT
+        has_function_privilege('sentinel_app', 'public.resolve_collector_workspace(text)', 'EXECUTE') AS resolve,
+        has_function_privilege('sentinel_identity_app', 'sentinel_identity.reserve_signup_invite(text,text,text)', 'EXECUTE') AS reserve,
+        has_function_privilege('sentinel_identity_app', 'sentinel_identity.redeem_signup_invite(text,text,text)', 'EXECUTE') AS "legacyRedeem",
+        has_function_privilege('sentinel_identity_app', 'sentinel_identity.enforce_capacity()', 'EXECUTE') AS capacity,
+        has_function_privilege('sentinel_app', 'sentinel_identity.reserve_signup_invite(text,text,text)', 'EXECUTE') AS "appReserve"`);
+      assert.deepEqual(access.rows[0], { resolve: true, reserve: true, legacyRedeem: false, capacity: false, appReserve: false });
+      assert.equal(Number((await targetAdmin.query<{ count: string }>('SELECT count(*) FROM sentinel_identity.session')).rows[0].count), 0);
+      const invites = await targetAdmin.query<{ token_hash: string; live: boolean }>('SELECT token_hash, expires_at > now() AS live FROM sentinel_identity.signup_invites');
+      assert.deepEqual(Object.fromEntries(invites.rows.map((row) => [row.token_hash, row.live])), { [pendingInviteHash]: false, [redeemedInviteHash]: true });
+    } finally {
+      await targetAdmin.end();
+    }
 
     const legacyTargetUrl = localUrl('postgres', adminPassword, port, 'legacy_target_db');
     await restoreDatabaseBackup({
