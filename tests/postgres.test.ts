@@ -8,7 +8,7 @@ import { spawn, execFile as execFileCallback } from 'node:child_process'
 import { createServer } from 'node:net'
 import { test } from 'node:test'
 import { Pool } from 'pg'
-import { PostgresStore, StoreNotFoundError, StoreQuotaError, StoreInputError } from '../server/storage/postgres-store.js'
+import { PostgresStore, StoreNotFoundError, StoreQuotaError, StoreInputError, StorageOperationError } from '../server/storage/postgres-store.js'
 import { exerciseCollectorIntegration } from './collector-integration.js'
 
 const execFile = promisify(execFileCallback)
@@ -239,6 +239,24 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       assert.deepEqual(new Set(mutationAudit.map((entry) => entry.action)), new Set(['events.ingested', 'case.created', 'case.updated', 'case.reported']))
       assert.ok(mutationAudit.every((entry) => !JSON.stringify(entry.details).includes('Fixture-only note.')))
       assert.ok(mutationAudit.every((entry) => !JSON.stringify(entry.details).includes('synthetic":true')))
+
+      const locker = new Pool({ connectionString: adminUrl, ssl: false, max: 1, connectionTimeoutMillis: 3000 })
+      const lockClient = await locker.connect()
+      try {
+        await lockClient.query('BEGIN')
+        await lockClient.query('LOCK TABLE events IN ACCESS EXCLUSIVE MODE')
+        for (const heavyRead of [() => store!.listEvents({ q: 'synthetic', from: '2026-01-01T00:00:00.000Z', to: '2026-01-31T00:00:00.000Z', limit: 10 }), () => store!.operations()]) {
+          const started = Date.now()
+          await assert.rejects(heavyRead(), StorageOperationError)
+          const elapsed = Date.now() - started
+          assert.ok(elapsed >= 1000 && elapsed < 4000, `heavy read must stop near 1.5 s, took ${elapsed} ms`)
+        }
+      } finally {
+        await lockClient.query('ROLLBACK').catch(() => {})
+        lockClient.release()
+        await locker.end()
+      }
+      assert.equal((await store.summary()).eventCount, 2)
 
       const raceStoreA = new PostgresStore({ connectionString: runtimeUrl, workspaceId: raceWorkspaceId, allowLocalInsecure: true })
       const raceStoreB = new PostgresStore({ connectionString: runtimeUrl, workspaceId: raceWorkspaceId, allowLocalInsecure: true })

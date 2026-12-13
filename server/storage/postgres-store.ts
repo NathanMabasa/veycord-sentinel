@@ -33,6 +33,8 @@ const MAX_BATCH_FINDINGS = 1000
 const MAX_PAGE = 100
 const SEVERITIES = new Set<SeverityLevel>(['high', 'medium', 'low'])
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+// Heavy tenant reads release a shared pool connection well before the pool-wide 5 s limit.
+const HEAVY_READ_STATEMENT_TIMEOUT = '1500ms'
 const DATA_TABLES = ['workspaces', 'events', 'findings', 'cases', 'audit_entries', 'collector_credentials', 'case_activity']
 
 export class StoreInputError extends Error {
@@ -343,6 +345,10 @@ export class PostgresStore implements DataStore {
     }
   }
 
+  private async limitHeavyRead(client: PoolClient): Promise<void> {
+    await client.query("SELECT set_config('statement_timeout', $1, true)", [HEAVY_READ_STATEMENT_TIMEOUT])
+  }
+
   private async assertRuntimeRole(client: PoolClient): Promise<void> {
     const result = await client.query<{ role_name: string; superuser: boolean; bypass_rls: boolean; owns_data: boolean }>(
       `SELECT current_user AS role_name,
@@ -553,6 +559,7 @@ export class PostgresStore implements DataStore {
     const fingerprint = createHash('sha256').update(JSON.stringify(filters)).digest('base64url')
     const cursor = decodeCursor(query.cursor, fingerprint)
     return this.withWorkspace(async (client) => {
+      if (query.q !== undefined) await this.limitHeavyRead(client)
       const conditions = ['workspace_id = $1', 'timestamp >= $2::timestamptz', 'timestamp <= $3::timestamptz']
       const values: unknown[] = [this.workspaceId, query.from, query.to]
       if (query.source !== undefined) {
@@ -855,6 +862,7 @@ export class PostgresStore implements DataStore {
 
   async operations(): Promise<OperationsStatus> {
     return this.withWorkspace(async (client) => {
+      await this.limitHeavyRead(client)
       const result = await client.query<{
         max_events: string
         max_event_bytes: string
