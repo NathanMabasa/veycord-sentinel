@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import type { Pool } from 'pg'
 import { createAdminPool, localInsecureFromEnv, requiredEnv } from './admin-connection.js'
 
 const MAX_DELETE_PER_RUN = 5000
-const workspaceId = requiredEnv('SENTINEL_WORKSPACE_ID')
-if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(workspaceId)) {
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const configuredWorkspaceId = process.env.SENTINEL_WORKSPACE_ID
+if (configuredWorkspaceId !== undefined && !UUID_PATTERN.test(configuredWorkspaceId)) {
   throw new Error('SENTINEL_WORKSPACE_ID must be a UUID')
 }
 const args = process.argv.slice(2)
@@ -11,8 +13,29 @@ if (args.some((arg) => arg !== '--apply') || args.length > 1) throw new Error('U
 const apply = args.includes('--apply')
 const pool = createAdminPool(requiredEnv('DATABASE_ADMIN_URL'), localInsecureFromEnv('DATABASE_ADMIN_ALLOW_LOCAL_INSECURE'))
 
-try {
-  const client = await pool.connect()
+type WorkspaceResult =
+  | { workspaceId: string; cutoff: string; retentionDays: number; eligibleEvents: number; heldEvents: number; deletedEvents: number; remainingEligibleEvents: number }
+  | { workspaceId: string; error: string }
+
+async function listWorkspaces(adminPool: Pool): Promise<string[]> {
+  const client = await adminPool.connect()
+  try {
+    const ids = new Set<string>()
+    if (configuredWorkspaceId) ids.add(configuredWorkspaceId.toLowerCase())
+    // A migration owner without BYPASSRLS sees no rows here under forced RLS, so the identity directory is what lists self-service workspaces.
+    for (const row of (await client.query<{ id: string }>('SELECT id FROM public.workspaces')).rows) ids.add(row.id)
+    const directory = await client.query<{ present: boolean }>("SELECT to_regclass('sentinel_identity.workspace_directory') IS NOT NULL AS present")
+    if (directory.rows[0]?.present) {
+      for (const row of (await client.query<{ id: string }>('SELECT workspace_id AS id FROM sentinel_identity.workspace_directory')).rows) ids.add(row.id)
+    }
+    return [...ids].sort()
+  } finally {
+    client.release()
+  }
+}
+
+async function retainWorkspace(adminPool: Pool, workspaceId: string): Promise<WorkspaceResult> {
+  const client = await adminPool.connect()
   try {
     await client.query('BEGIN')
     await client.query("SELECT set_config('app.workspace_id', $1, true)", [workspaceId])
@@ -40,7 +63,7 @@ try {
         GROUP BY w.cutoff, w.retention_days`,
       [workspaceId],
     )
-    if (snapshot.rowCount === 0) throw new Error('Configured workspace was not found')
+    if (snapshot.rowCount === 0) throw new Error('Workspace was not found')
     const row = snapshot.rows[0]
     let deleted = 0
     let remaining = Number(row.eligible)
@@ -72,26 +95,38 @@ try {
       )
     }
     await client.query('COMMIT')
-    const result = {
-      mode: apply ? 'applied' : 'dry-run',
+    return {
+      workspaceId,
       cutoff: row.cutoff.toISOString(),
       retentionDays: row.retention_days,
       eligibleEvents: Number(row.eligible),
       heldEvents: Number(row.held),
       deletedEvents: deleted,
       remainingEligibleEvents: remaining,
-      maxDeletesPerRun: MAX_DELETE_PER_RUN,
     }
-    process.stdout.write(`${JSON.stringify(result)}\n`)
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {})
-    if (error instanceof Error && /^(Configured workspace|Audit capacity)/.test(error.message)) throw error
-    throw new Error('Retention operation failed; database details were suppressed')
+    const known = error instanceof Error && /^(Workspace was not found|Audit capacity)/.test(error.message)
+    return { workspaceId, error: known ? error.message : 'Retention operation failed; database details were suppressed' }
   } finally {
     client.release()
   }
+}
+
+try {
+  const workspaceIds = await listWorkspaces(pool)
+  if (workspaceIds.length === 0) throw new Error('No workspaces were found')
+  const workspaces: WorkspaceResult[] = []
+  // Sequential and one transaction each, so a refusal or failure in one workspace never blocks or rolls back another.
+  for (const workspaceId of workspaceIds) workspaces.push(await retainWorkspace(pool, workspaceId))
+  const failedWorkspaces = workspaces.filter((workspace) => 'error' in workspace).length
+  process.stdout.write(`${JSON.stringify({ mode: apply ? 'applied' : 'dry-run', maxDeletesPerRun: MAX_DELETE_PER_RUN, failedWorkspaces, workspaces })}\n`)
+  if (failedWorkspaces > 0) {
+    process.stderr.write(`Retention did not complete for ${failedWorkspaces} workspace(s); see the per-workspace errors\n`)
+    process.exitCode = 1
+  }
 } catch (error) {
-  const message = error instanceof Error && /^(Configured workspace|Audit capacity|Use no arguments|SENTINEL_WORKSPACE_ID)/.test(error.message)
+  const message = error instanceof Error && /^(No workspaces|Use no arguments|SENTINEL_WORKSPACE_ID)/.test(error.message)
     ? error.message
     : 'Retention operation failed; verify private admin configuration and server availability'
   process.stderr.write(`${message}\n`)

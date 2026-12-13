@@ -13,6 +13,13 @@ import { exerciseCollectorIntegration } from './collector-integration.js'
 
 const execFile = promisify(execFileCallback)
 
+type RetentionRun = { mode: string; failedWorkspaces: number; workspaces: ({ workspaceId: string; eligibleEvents: number; heldEvents: number; deletedEvents: number } | { workspaceId: string; error: string })[] }
+function retentionFor(run: RetentionRun, workspaceId: string) {
+  const entry = run.workspaces.find((workspace) => workspace.workspaceId === workspaceId)
+  assert.ok(entry && !('error' in entry), `retention result missing for ${workspaceId}`)
+  return entry as { workspaceId: string; eligibleEvents: number; heldEvents: number; deletedEvents: number }
+}
+
 function runningInCi(): boolean {
   return /^(1|true)$/i.test(process.env.CI ?? '') || process.env.GITHUB_ACTIONS === 'true'
 }
@@ -366,16 +373,41 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       assert.equal(beforeRetention.retention.heldEvents, 1)
       const retentionEnv = { ...cliEnv, SENTINEL_WORKSPACE_ID: workspaceId }
       const dryRun = await execFile(process.execPath, ['--import', 'tsx', 'db/retention.ts'], { cwd: process.cwd(), env: retentionEnv })
-      const dryRunResult = JSON.parse(dryRun.stdout) as { mode: string; deletedEvents: number; eligibleEvents: number; heldEvents: number }
-      assert.deepEqual({ mode: dryRunResult.mode, deletedEvents: dryRunResult.deletedEvents, eligibleEvents: dryRunResult.eligibleEvents, heldEvents: dryRunResult.heldEvents },
+      const dryRunRun = JSON.parse(dryRun.stdout) as RetentionRun
+      const dryRunResult = retentionFor(dryRunRun, workspaceId)
+      assert.deepEqual({ mode: dryRunRun.mode, deletedEvents: dryRunResult.deletedEvents, eligibleEvents: dryRunResult.eligibleEvents, heldEvents: dryRunResult.heldEvents },
         { mode: 'dry-run', deletedEvents: 0, eligibleEvents: 1, heldEvents: 1 })
       assert.equal((await store.summary()).eventCount, 2)
       const applied = await execFile(process.execPath, ['--import', 'tsx', 'db/retention.ts', '--apply'], { cwd: process.cwd(), env: retentionEnv })
-      const applyResult = JSON.parse(applied.stdout) as { mode: string; deletedEvents: number; heldEvents: number }
-      assert.deepEqual({ mode: applyResult.mode, deletedEvents: applyResult.deletedEvents, heldEvents: applyResult.heldEvents },
+      const appliedRun = JSON.parse(applied.stdout) as RetentionRun
+      const applyResult = retentionFor(appliedRun, workspaceId)
+      assert.deepEqual({ mode: appliedRun.mode, deletedEvents: applyResult.deletedEvents, heldEvents: applyResult.heldEvents },
         { mode: 'applied', deletedEvents: 1, heldEvents: 1 })
       assert.equal((await store.summary()).eventCount, 1)
       assert.ok((await store.listAudit(100)).some((entry) => entry.action === 'retention.applied' && entry.actor === 'maintenance'))
+
+      const selfServiceWorkspaceId = randomUUID(), fullAuditWorkspaceId = randomUUID()
+      await admin.query("INSERT INTO workspaces (id, name, retention_days) VALUES ($1, 'Synthetic self-service workspace', 30), ($2, 'Synthetic full audit workspace', 30)", [selfServiceWorkspaceId, fullAuditWorkspaceId])
+      for (const id of [selfServiceWorkspaceId, fullAuditWorkspaceId]) {
+        const tenantStore = new PostgresStore({ connectionString: runtimeUrl, workspaceId: id, allowLocalInsecure: true })
+        try { assert.equal((await tenantStore.ingest([{ ...second, eventId: 'retention-all-workspaces' }], [[]])).accepted, 1) } finally { await tenantStore.close() }
+      }
+      await admin.query("UPDATE events SET received_at = now() - interval '31 days' WHERE workspace_id = ANY($1::uuid[])", [[selfServiceWorkspaceId, fullAuditWorkspaceId]])
+      await admin.query('UPDATE workspaces SET max_audit_entries = (SELECT count(*) FROM audit_entries WHERE workspace_id = $1) WHERE id = $1', [fullAuditWorkspaceId])
+      const allWorkspacesRun = await execFile(process.execPath, ['--import', 'tsx', 'db/retention.ts', '--apply'], { cwd: process.cwd(), env: retentionEnv })
+        .then(() => assert.fail('a refused workspace must make the run exit non-zero'), (error: { stdout: string }) => JSON.parse(error.stdout) as RetentionRun)
+      assert.equal(allWorkspacesRun.failedWorkspaces, 1)
+      assert.equal(retentionFor(allWorkspacesRun, selfServiceWorkspaceId).deletedEvents, 1)
+      assert.match(String((allWorkspacesRun.workspaces.find((entry) => entry.workspaceId === fullAuditWorkspaceId) as { error?: string }).error), /^Audit capacity reached/)
+      assert.ok(retentionFor(allWorkspacesRun, workspaceId))
+      for (const [id, events, audited] of [[selfServiceWorkspaceId, 0, true], [fullAuditWorkspaceId, 1, false]] as const) {
+        const tenantStore = new PostgresStore({ connectionString: runtimeUrl, workspaceId: id, allowLocalInsecure: true })
+        try {
+          assert.equal((await tenantStore.summary()).eventCount, events)
+          assert.equal((await tenantStore.listAudit(100)).some((entry) => entry.action === 'retention.applied'), audited)
+        } finally { await tenantStore.close() }
+      }
+      await admin.query('UPDATE workspaces SET max_audit_entries = 200000 WHERE id = $1', [fullAuditWorkspaceId])
 
       const retentionRaceStore = new PostgresStore({ connectionString: runtimeUrl, workspaceId: retentionRaceWorkspaceId, allowLocalInsecure: true })
       try {
