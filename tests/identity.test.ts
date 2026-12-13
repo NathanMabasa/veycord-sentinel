@@ -206,6 +206,19 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         assert.equal((await colleague.request('/api/auth/confirm-email',{token:await confirmationToken('analyst@college.example.test')})).status,200)
         assert.equal((await admin.query('SELECT m.role FROM sentinel_identity.memberships m JOIN sentinel_identity."user" u ON u.id=m.user_id WHERE u.email=$1 AND m.workspace_id=$2',['analyst@college.example.test',workspace])).rows[0].role,'analyst')
         assert.equal((await users.viewer.client.request('/api/workspace/v1/invitations',{email:'no@college.example.test',role:'viewer'},{'x-veycord-workspace-id':workspace})).status,403)
+        const inviteFor=async(address:string)=>{
+          const issuedInvite=await client.request('/api/workspace/v1/invitations',{email:address,role:'viewer'},{'x-veycord-workspace-id':workspace})
+          assert.equal(issuedInvite.status,201)
+          return new URLSearchParams(new URL(((await issuedInvite.json()) as {data:{signupUrl:string}}).data.signupUrl).hash.slice(1)).get('invite')!
+        }
+        const newAddress='new-colleague@college.example.test',existingToken=await inviteFor(users.viewer.email),newToken=await inviteFor(newAddress)
+        const signUpWith=async(inviteToken:string,address:string)=>{const response=await new Client(signupGateway).request('/api/auth/sign-up/email',{inviteToken,email:address,name:'Synthetic invitee',password:randomBytes(24).toString('base64url'),turnstileToken:'synthetic-pass'});return {status:response.status,body:await response.json() as unknown}}
+        const existingResult=await signUpWith(existingToken,users.viewer.email),newResult=await signUpWith(newToken,newAddress)
+        assert.deepEqual(existingResult,newResult,'an invitation to an address that already has an account answers exactly like one to a new address')
+        assert.equal(newResult.status,200)
+        const existingInvite=(await admin.query('SELECT reserved_user_id,redeemed_at FROM sentinel_identity.signup_invites WHERE token_hash=$1',[createHash('sha256').update(existingToken).digest('hex')])).rows[0]
+        assert.deepEqual(existingInvite,{reserved_user_id:null,redeemed_at:null},'the invitation for an existing account is not consumed')
+        assert.ok((await admin.query('SELECT reserved_user_id FROM sentinel_identity.signup_invites WHERE token_hash=$1',[createHash('sha256').update(newToken).digest('hex')])).rows[0].reserved_user_id)
         const replay=await client.request('/api/auth/sign-up/email',{inviteToken:token,email:'second@college.example.test',name:'Replay attempt',password,turnstileToken:'synthetic-pass'})
         assert.equal(replay.status,400)
       } finally { globalThis.fetch=realFetch }

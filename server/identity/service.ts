@@ -243,11 +243,15 @@ export async function createIdentityService(config: IdentityConfig) {
         const userId=typeof user?.id==='string'?user.id:''
         const email=typeof body.email==='string'?body.email.trim().toLowerCase():''
         if(!userId||!inviteHash){return identityError(503,'SIGNUP_UNAVAILABLE','Account setup could not be completed. Contact your operator.')}
-        const reserved=(await pool.query<{reserved:boolean}>('SELECT sentinel_identity.reserve_signup_invite($1,$2,$3) AS reserved',[userId,email,inviteHash])).rows[0]?.reserved
-        if(!reserved){await pool.query('DELETE FROM sentinel_identity."user" WHERE id=$1',[userId]);return identityError(400,'INVITE_INVALID','This invitation is invalid or expired. Ask your administrator for a new invitation.')}
-        const verified=(await pool.query<{emailVerified:boolean}>('SELECT "emailVerified" FROM sentinel_identity."user" WHERE id=$1',[userId])).rows[0]?.emailVerified
-        if(verified)await pool.query('SELECT sentinel_identity.redeem_reserved_signup_invite($1,$2)',[userId,email])
-        await audit('sign-up.pending_email_verification',userId,true)
+        // An existing address gets Better Auth's look-alike user whose id matches no row. Answer exactly as for a new
+        // account and leave the invitation unused, so the response does not reveal which addresses have accounts.
+        if((await pool.query('SELECT 1 FROM sentinel_identity."user" WHERE id=$1',[userId])).rowCount){
+          const reserved=(await pool.query<{reserved:boolean}>('SELECT sentinel_identity.reserve_signup_invite($1,$2,$3) AS reserved',[userId,email,inviteHash])).rows[0]?.reserved
+          if(!reserved){await pool.query('DELETE FROM sentinel_identity."user" WHERE id=$1',[userId]);return identityError(400,'INVITE_INVALID','This invitation is invalid or expired. Ask your administrator for a new invitation.')}
+          const verified=(await pool.query<{emailVerified:boolean}>('SELECT "emailVerified" FROM sentinel_identity."user" WHERE id=$1',[userId])).rows[0]?.emailVerified
+          if(verified)await pool.query('SELECT sentinel_identity.redeem_reserved_signup_invite($1,$2)',[userId,email])
+          await audit('sign-up.pending_email_verification',userId,true)
+        }
       }
       if(result.ok && (path==='/two-factor/verify-totp'||path==='/two-factor/verify-backup-code')) {
         const cookieMap=new Map((request.headers.get('cookie')??'').split(';').map(pair=>{const i=pair.indexOf('=');return [pair.slice(0,i).trim(),pair.slice(i+1)] as [string,string]}).filter(([key])=>Boolean(key)))
