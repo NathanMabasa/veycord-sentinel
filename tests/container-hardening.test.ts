@@ -11,3 +11,14 @@ test('docker build context excludes secrets and local data at every depth', asyn
   for (const example of ['!.env.example', '!**/.env.example']) assert.ok(lines.indexOf(example) > lastExclusion, `${example} must come after every env exclusion`);
   assert.deepEqual(lines.filter((line) => line.startsWith('!')).sort(), ['!**/.env.example', '!.env.example']);
 });
+
+test('production dependency install runs no lifecycle scripts and base images are tracked for updates', async () => {
+  const dockerfile = await readRepoFile('Dockerfile');
+  const production = dockerfile.split(/^FROM /m).find((stage) => /AS production-dependencies/.test(stage)) ?? '';
+  assert.match(production, /^RUN npm ci --omit=dev --ignore-scripts$/m);
+  const lock = JSON.parse(await readRepoFile('package-lock.json')) as { packages: Record<string, { dev?: boolean; hasInstallScript?: boolean }> };
+  assert.deepEqual(Object.entries(lock.packages).filter(([, entry]) => entry.hasInstallScript && !entry.dev).map(([name]) => name), []);
+  const dependabot = await readRepoFile('.github/dependabot.yml');
+  assert.match(dependabot, /- package-ecosystem: docker\n\s+directory: \/\n/);
+  assert.match(dependabot, /- package-ecosystem: docker-compose\n\s+directory: \/infra\n/);
+});
