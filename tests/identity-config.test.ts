@@ -7,6 +7,7 @@ import { identityConfig, identityPoolOptions } from '../server/identity/config.j
 import { PostgresStore } from '../server/storage/postgres-store.js'
 import { createAdminPool } from '../db/admin-connection.js'
 import { readOperatorInput } from '../db/identity/private-input.js'
+import { signupCookieName, signupNonce } from '../server/identity/service.js'
 
 const env = { SENTINEL_AUTH_ENABLED:'true', SENTINEL_AUTH_ORIGIN:'https://sentinel.example.test', SENTINEL_AUTH_SECRET:'a'.repeat(48), SENTINEL_AUTH_DATABASE_URL:'postgresql://identity:fixture@db.example.test/app?sslmode=verify-full', SENTINEL_WORKSPACE_ID:'00000000-0000-4000-8000-000000000001' }
 test('identity configuration fails closed for malformed origins, workspace identifiers and secrets',()=>{
@@ -71,4 +72,18 @@ test('open sign-up is off by default and needs email confirmation, a bot check a
   assert.deepEqual(identityConfig({...env,...delivery,SENTINEL_OPEN_SIGNUP:'true',SENTINEL_OPEN_SIGNUP_DAILY_LIMIT:'1000'})?.openSignup,{dailyLimit:1000})
   for(const limit of ['0','-1','1001','10000','12abc','1e3'])assert.throws(()=>identityConfig({...env,...delivery,SENTINEL_OPEN_SIGNUP:'true',SENTINEL_OPEN_SIGNUP_DAILY_LIMIT:limit}),limit)
   assert.throws(()=>identityConfig({...env,...delivery,SENTINEL_OPEN_SIGNUP_DAILY_LIMIT:'20'}),'a cap without open sign-up is a configuration mistake')
+})
+
+test('sign-up browser cookie uses the __Host- prefix on HTTPS and ignores duplicated or wrong-name copies',()=>{
+  const nonce='a'.repeat(43),other='b'.repeat(43)
+  const withCookie=(cookie:string)=>new Request('https://sentinel.example.test/api/auth/confirm-email',{headers:{cookie}})
+  assert.equal(signupCookieName('https://sentinel.example.test'),'__Host-veycord_signup')
+  assert.equal(signupCookieName('http://localhost:5173'),'veycord_signup')
+  assert.equal(signupNonce(withCookie(`theme=dark; __Host-veycord_signup=${nonce}`),'https://sentinel.example.test'),nonce)
+  assert.equal(signupNonce(withCookie(`veycord_signup=${nonce}`),'https://sentinel.example.test'),null,'the unprefixed name is not accepted on HTTPS')
+  assert.equal(signupNonce(withCookie(`veycord_signup=${nonce}`),'http://localhost:5173'),nonce)
+  assert.equal(signupNonce(withCookie(`__Host-veycord_signup=${nonce}; __Host-veycord_signup=${other}`),'https://sentinel.example.test'),null)
+  assert.equal(signupNonce(withCookie(`__Host-veycord_signup=${nonce};__Host-veycord_signup=${nonce}`),'https://sentinel.example.test'),null)
+  assert.equal(signupNonce(withCookie(`veycord_signup=${nonce}; veycord_signup=${nonce}`),'http://localhost:5173'),null)
+  assert.equal(signupNonce(withCookie('__Host-veycord_signup=short'),'https://sentinel.example.test'),null)
 })

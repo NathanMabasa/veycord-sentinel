@@ -14,10 +14,16 @@ const CASE_ITEM = /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/request-password-reset','/reset-password','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions'])
 export type WorkspaceRole = 'admin' | 'analyst' | 'viewer'
 const CONFIRMATION_INVALID='This confirmation link is invalid or expired, or it was opened in a different browser from the one used to sign up. Sign up again from this browser to get a new link.'
-const SIGNUP_COOKIE='veycord_signup'
-function signupNonce(request:Request){
-  for(const pair of (request.headers.get('cookie')??'').split(';')){const i=pair.indexOf('=');if(i>0&&pair.slice(0,i).trim()===SIGNUP_COOKIE){const value=pair.slice(i+1).trim();return /^[A-Za-z0-9_-]{43}$/.test(value)?value:null}}
-  return null
+// __Host- needs Secure, so plain-HTTP local development keeps the unprefixed name.
+export function signupCookieName(origin:string){return origin.startsWith('https:')?'__Host-veycord_signup':'veycord_signup'}
+export function signupNonce(request:Request,origin:string){
+  const name=signupCookieName(origin);let found:string|undefined
+  for(const pair of (request.headers.get('cookie')??'').split(';')){const i=pair.indexOf('=');if(i>0&&pair.slice(0,i).trim()===name){
+    // A second copy may have been planted by a sibling subdomain or an injected header, so neither copy is trusted.
+    if(found!==undefined)return null
+    found=pair.slice(i+1).trim()
+  }}
+  return found!==undefined&&/^[A-Za-z0-9_-]{43}$/.test(found)?found:null
 }
 export function identityError(status: number, code: string, message: string) {
   return Response.json({ error: { code, message } }, { status, headers: { 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer' } })
@@ -166,7 +172,7 @@ export async function createIdentityService(config: IdentityConfig) {
         // not checked yet, so every refusal uses the same response as an invalid link and reveals nothing.
         let tokenEmail:unknown
         try{tokenEmail=(JSON.parse(Buffer.from(token.split('.')[1]??'','base64url').toString('utf8')) as {email?:unknown}).email}catch{tokenEmail=undefined}
-        const nonce=signupNonce(request)
+        const nonce=signupNonce(request,config.origin)
         if(typeof tokenEmail==='string'&&tokenEmail.length<=254&&!(await pool.query<{ok:boolean}>('SELECT sentinel_identity.open_signup_confirmation_allowed($1,$2) AS ok',[tokenEmail,nonce?createHash('sha256').update(nonce).digest('hex'):null])).rows[0]?.ok)return identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)
         // No callbackURL: with one, Better Auth answers invalid tokens with a redirect instead of an error status.
         const verifyURL=new URL('/api/auth/verify-email',config.origin);verifyURL.searchParams.set('token',token)
@@ -237,7 +243,7 @@ export async function createIdentityService(config: IdentityConfig) {
         else if(userId&&(await pool.query('DELETE FROM sentinel_identity."user" WHERE id=$1 AND NOT "emailVerified"',[userId])).rowCount)return identityError(503,'SIGNUP_UNAVAILABLE','Account setup could not be completed. Try again later.')
         else await pool.query('SELECT sentinel_identity.release_open_signup_slot()')
         // Set for new and existing addresses alike, so the response does not reveal which it was.
-        responseHeaders.append('Set-Cookie',`${SIGNUP_COOKIE}=${openSignup.nonce}; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax${config.origin.startsWith('https:')?'; Secure':''}`)
+        responseHeaders.append('Set-Cookie',`${signupCookieName(config.origin)}=${openSignup.nonce}; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax${config.origin.startsWith('https:')?'; Secure':''}`)
       } else if(result.ok&&path==='/sign-up/email'){
         const user=data.user as {id?:unknown}|undefined
         const userId=typeof user?.id==='string'?user.id:''
