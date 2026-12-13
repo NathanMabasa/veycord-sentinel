@@ -653,6 +653,19 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       await resetBudgets();const fresh=new Client();assert.equal((await fresh.request('/api/auth/sign-in/email',{email:user.email,password:next})).status,200)
       assert.equal((await fresh.request('/api/workspace/v1/summary')).status,403)
     })
+    await t.test('repeated denials from one viewer write at most one audit row per minute and keep the 403',async()=>{
+      const left=Number((await admin.query("SELECT extract(epoch FROM date_trunc('minute',now())+interval '1 minute'-now()) AS left")).rows[0].left);if(left<20)await new Promise(resolve=>setTimeout(resolve,left*1000+250))
+      const denials=async()=>Number((await admin.query("SELECT count(*) FROM sentinel_identity.security_audit WHERE action='workspace.denied' AND user_id=$1",[users.viewer.id])).rows[0].count)
+      const before=await denials()
+      for(let i=0;i<25;i++){
+        const denied=await users.viewer.client.request('/api/workspace/v1/operations')
+        assert.equal(denied.status,403);assert.deepEqual(await denied.json(),{error:{code:'ACCESS_DENIED',message:'Your workspace role does not allow this action'}})
+      }
+      assert.equal(await denials(),before+1)
+      const otherBefore=Number((await admin.query("SELECT count(*) FROM sentinel_identity.security_audit WHERE action='workspace.denied' AND user_id=$1",[users.analyst.id])).rows[0].count)
+      assert.equal((await users.analyst.client.request('/api/workspace/v1/operations')).status,403)
+      assert.equal(Number((await admin.query("SELECT count(*) FROM sentinel_identity.security_audit WHERE action='workspace.denied' AND user_id=$1",[users.analyst.id])).rows[0].count),otherBefore+1,'one user\'s throttle does not hide another user\'s denial')
+    })
     await t.test('membership in a different workspace cannot unlock this installation',async()=>{
       const client=await signIn('admin');const other=randomUUID()
       await admin.query('INSERT INTO public.workspaces(id,name) VALUES ($1,$2)',[other,'Foreign identity scope'])

@@ -297,7 +297,8 @@ export async function createIdentityService(config: IdentityConfig) {
     const caseReport = request.method === 'GET' && /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/report$/i.test(path)
     const permitted = member.role === 'admin' || (read && WORKSPACE_READ.has(path)) || (member.role === 'analyst' && (caseWrite || caseReport))
     if (!permitted) {
-      await audit('workspace.denied', member.userId, false)
+      // security_audit has an installation-wide cap, so unthrottled denials from one viewer could fill it and block every sign-in audit.
+      if (!(await overBudget([{ key: createHash('sha256').update(`workspace-denied-audit\n${member.userId}`).digest('hex'), limit: 1, phase: 'account' }]))) await audit('workspace.denied', member.userId, false)
       return { response: identityError(403, 'ACCESS_DENIED', 'Your workspace role does not allow this action') }
     }
     return member
