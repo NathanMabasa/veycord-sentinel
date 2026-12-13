@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import type { Context } from 'hono'
 import { COLLECTOR_PREFIX, COLLECTOR_TOKEN_PATTERN, CollectorDeniedError, collectorTokenHash } from './collector-contract.js'
 import type { CollectorDecision } from './collector-contract.js'
 import type { DetectionMatch, EventInput } from './data-model.js'
@@ -19,12 +20,15 @@ export interface CollectorStore {
 export const OSV_SCAN_PATH = `${COLLECTOR_PREFIX}/osv-scans`
 /** Below the shared store pool (5 connections) so the workspace API always keeps a connection. */
 export const COLLECTOR_CONCURRENCY = 4
+/** One workspace's slow or abusive collectors may hold at most half the receiver, so other tenants keep ingesting. */
+export const WORKSPACE_CONCURRENCY = 2
 export const FAILED_TOKENS_PER_NETWORK = 20
 /** IPv6 callers usually hold a /64 and can often rotate across a /48, so the wider network gets its own budget. */
 export const FAILED_TOKENS_PER_WIDE_NETWORK = 60
 const FAILURE_WINDOW_MS = 60_000
 const MAX_TRACKED = 10_000
 const ACCEPTED_MEMORY_MS = 10 * 60_000
+const BODY_READ_TIMEOUT_MS = 3_000
 
 export interface CollectorOptions {
   /** The caller's networks, narrowest first, from a trusted proxy header; null when no trusted address is available. */
@@ -92,7 +96,7 @@ async function readCollectorJson(request: Request): Promise<unknown> {
   const buffer = new Uint8Array(MAX_BODY_BYTES)
   let size = 0
   let timedOut = false
-  const timer = setTimeout(() => { timedOut = true; void reader.cancel().catch(() => {}) }, 10_000)
+  const timer = setTimeout(() => { timedOut = true; void reader.cancel().catch(() => {}) }, BODY_READ_TIMEOUT_MS)
   try {
     while (true) {
       const { done, value } = await reader.read()
@@ -128,6 +132,19 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
     guard.recordSuccess(hash)
     return workspaceId
   }
+  const workspaceInFlight = new Map<string, number>()
+  const withWorkspaceSlot = async (c: Context, workspaceId: string, run: () => Promise<Response | void>) => {
+    const held = workspaceInFlight.get(workspaceId) ?? 0
+    if (held >= WORKSPACE_CONCURRENCY) {
+      c.header('Retry-After', '1')
+      return c.json({ error: { code: 'BUSY', message: 'Collector receiver is busy' } }, 503)
+    }
+    workspaceInFlight.set(workspaceId, held + 1)
+    try { return await run() } finally {
+      const remaining = (workspaceInFlight.get(workspaceId) ?? 1) - 1
+      if (remaining > 0) workspaceInFlight.set(workspaceId, remaining); else workspaceInFlight.delete(workspaceId)
+    }
+  }
   app.use('*', async (c, next) => {
     await next()
     c.header('Cache-Control', 'no-store')
@@ -162,7 +179,7 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
     if ((declared !== undefined && Number(declared) > MAX_BODY_BYTES) || c.req.header('content-encoding') !== undefined) {
       return c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Send bounded uncompressed JSON' } }, 413)
     }
-    return store.runInWorkspace(workspaceId,async()=>{
+    return withWorkspaceSlot(c, workspaceId, () => store.runInWorkspace(workspaceId,async()=>{
       const decision = await store.authorizeCollector(hash)
       if (!decision) throw new CollectorDeniedError()
       if (!decision.allowed) {
@@ -170,7 +187,7 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
         return c.json({ error: { code: 'RATE_LIMITED', message: 'Collector request limit exceeded' } }, 429)
       }
       await next()
-    })
+    }))
   }, async c => {
     if (!/^application\/json(?:\s*;\s*charset\s*=\s*"?utf-8"?)?\s*$/i.test(c.req.header('content-type') ?? '')) throw new ValidationError()
     const events = parseEventBatch(await readCollectorJson(c.req.raw))
@@ -192,7 +209,7 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
     if ((declared !== undefined && Number(declared) > MAX_BODY_BYTES) || c.req.header('content-encoding') !== undefined) {
       return c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Send a bounded, uncompressed OSV-Scanner JSON report' } }, 413)
     }
-    return store.runInWorkspace(workspaceId, async () => {
+    return withWorkspaceSlot(c, workspaceId, () => store.runInWorkspace(workspaceId, async () => {
       const decision = await store.authorizeCollector(hash)
       if (!decision) throw new CollectorDeniedError()
       if (!decision.allowed) {
@@ -201,7 +218,7 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
       }
       if (decision.source !== 'osv-scanner') throw new CollectorDeniedError()
       await next()
-    })
+    }))
   }, async c => {
     if (!/^application\/json(?:\s*;\s*charset\s*=\s*"?utf-8"?)?\s*$/i.test(c.req.header('content-type') ?? '')) throw new ValidationError()
     const report = await readCollectorJson(c.req.raw)

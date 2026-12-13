@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { COLLECTOR_CONCURRENCY, FAILED_TOKENS_PER_NETWORK, FAILED_TOKENS_PER_WIDE_NETWORK, createCollectorApi, type CollectorOptions, type CollectorStore } from '../server/collector-api.js'
+import { COLLECTOR_CONCURRENCY, WORKSPACE_CONCURRENCY, FAILED_TOKENS_PER_NETWORK, FAILED_TOKENS_PER_WIDE_NETWORK, createCollectorApi, type CollectorOptions, type CollectorStore } from '../server/collector-api.js'
 import { newCollectorToken, collectorTokenHash, CollectorDeniedError } from '../server/collector-contract.js'
 
 const event = { eventId:'test-1',timestamp:'2026-11-02T10:00:00Z',source:'linux-auth',host:'lab-01',event:'Synthetic login',severity:'low' }
@@ -58,14 +58,47 @@ test('collector fails closed on absent/revoked credentials, quota and database e
   assert.notEqual(collectorTokenHash(f.token),f.token)
 })
 
-test('collector concurrency is bounded and capacity is released when requests fail',async()=>{
+test('collector concurrency is bounded per workspace and capacity is released when requests fail',async()=>{
   let release!:()=>void
   const pending=new Promise<void>(r=>{release=r})
-  const f=fixture({authorizeCollector:async()=>{await pending;return null}})
-  const requests=Array.from({length:COLLECTOR_CONCURRENCY},()=>f.send())
+  const workspaceOf=new Map<string,string>()
+  const f=fixture({
+    resolveCollectorWorkspace:async(hash)=>workspaceOf.get(hash)??'00000000-0000-4000-8000-000000000001',
+    authorizeCollector:async(hash)=>{if(workspaceOf.get(hash)==='00000000-0000-4000-8000-000000000002')return {allowed:true,source:'linux-auth',id:'synthetic-id'};await pending;return null},
+  })
+  const tokenFor=(workspace:string)=>{const token=newCollectorToken();workspaceOf.set(collectorTokenHash(token),workspace);return token}
+  const sendAs=(token:string)=>f.send('/events',{headers:{authorization:`Bearer ${token}`}})
+  const requests=Array.from({length:WORKSPACE_CONCURRENCY},()=>f.send())
+  await new Promise(r=>setImmediate(r))
   const busy=await f.send();assert.equal(busy.status,503);assert.equal(busy.headers.get('retry-after'),'1')
+  assert.equal((await sendAs(tokenFor('00000000-0000-4000-8000-000000000002'))).status,202)
+  for(let i=WORKSPACE_CONCURRENCY;i<COLLECTOR_CONCURRENCY;i++)requests.push(sendAs(tokenFor(`00000000-0000-4000-8000-00000000010${i}`)))
+  await new Promise(r=>setImmediate(r))
+  assert.equal((await sendAs(tokenFor('00000000-0000-4000-8000-000000000099'))).status,503)
   release();assert.ok((await Promise.all(requests)).every(r=>r.status===401))
   assert.equal((await f.send()).status,401)
+})
+
+test('unauthenticated workspace lookups share the global receiver cap and release it after the lookup',async()=>{
+  let release!:()=>void
+  const pending=new Promise<void>(r=>{release=r})
+  let blocking=true
+  const f=fixture({resolveCollectorWorkspace:async()=>{if(blocking)await pending;return null}})
+  const lookups=Array.from({length:COLLECTOR_CONCURRENCY},()=>f.send())
+  await new Promise(r=>setImmediate(r))
+  const busy=await f.send();assert.equal(busy.status,503);assert.equal(busy.headers.get('retry-after'),'1')
+  blocking=false;release();assert.ok((await Promise.all(lookups)).every(r=>r.status===401))
+  assert.equal((await f.send()).status,401)
+})
+
+test('a stalled collector body is cut off after three seconds and frees its workspace slot',async()=>{
+  const f=fixture()
+  const stalled=()=>f.send('/events',{body:new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode('{"events":['))}}),duplex:'half'} as RequestInit)
+  const started=Date.now()
+  const [first,second]=await Promise.all([stalled(),stalled()])
+  assert.equal(first.status,408);assert.equal(second.status,408)
+  assert.ok(Date.now()-started<4_500)
+  assert.equal((await f.send()).status,202)
 })
 
 test('collector tenant is derived from the presented credential and only then enters tenant context',async()=>{
