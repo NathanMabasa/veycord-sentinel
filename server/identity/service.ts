@@ -84,7 +84,10 @@ export async function createIdentityService(config: IdentityConfig) {
     } catch { /* see above */ }
   }
   async function audit(action: string, userId: string | null, success: boolean) {
-    await pool.query('INSERT INTO sentinel_identity.security_audit (action,user_id,success) VALUES ($1,$2,$3)', [action,userId,success])
+    // Owner decision 2026-12-12: a full or failing audit table must not lock every account out, so the write fails
+    // open and raises an operator alert. The alert carries only the action and a fixed reason, never request data.
+    try { await pool.query('INSERT INTO sentinel_identity.security_audit (action,user_id,success) VALUES ($1,$2,$3)', [action,userId,success]) }
+    catch (error) { console.error(JSON.stringify({ level:'alert', event:'security_audit.write_failed', action, reason: error instanceof Error && error.message.includes('Identity capacity reached') ? 'capacity' : 'error' })) }
   }
   async function session(request: Request) {
     const current = await auth.api.getSession({ headers: request.headers, query: { disableCookieCache: true } })

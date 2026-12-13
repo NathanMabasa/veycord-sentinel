@@ -724,6 +724,29 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       for(let i=0;i<30;i++)assert.equal((await forged(`192.0.2.${i+1}`)).status,401)
       assert.equal((await forged('192.0.2.200')).status,429,'without the trusted setting a forged header earns no separate allowance')
     })
+    await t.test('a full security audit table raises a secret-free alert without blocking sign-in, MFA or denials',async()=>{
+      const auditCount=async()=>Number((await admin.query('SELECT count(*) FROM sentinel_identity.security_audit')).rows[0].count)
+      await admin.query('ALTER TABLE sentinel_identity.security_audit DISABLE TRIGGER identity_audit_capacity')
+      try {
+        await admin.query("INSERT INTO sentinel_identity.security_audit(action,user_id,success) SELECT 'synthetic.capacity_fill',NULL,true FROM generate_series(1,GREATEST(0,100000-(SELECT count(*) FROM sentinel_identity.security_audit)))")
+      } finally { await admin.query('ALTER TABLE sentinel_identity.security_audit ENABLE TRIGGER identity_audit_capacity') }
+      assert.equal(await auditCount(),100000)
+      const logged:string[]=[];const realError=console.error
+      console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '))}
+      try {
+        const client=await signIn('viewer')
+        const denied=await client.request('/api/workspace/v1/operations')
+        assert.equal(denied.status,403);assert.equal((await denied.json()).error.code,'ACCESS_DENIED')
+        assert.equal(await auditCount(),100000,'nothing was written past the cap')
+      } finally {
+        console.error=realError
+        await admin.query("DELETE FROM sentinel_identity.security_audit WHERE action='synthetic.capacity_fill'")
+      }
+      const alerts=logged.map(line=>{try{return JSON.parse(line) as Record<string,unknown>}catch{return null}}).filter(entry=>entry?.event==='security_audit.write_failed') as Record<string,unknown>[]
+      assert.deepEqual(new Set(alerts.map(alert=>alert.action)),new Set(['sign-in.email','mfa.verified','workspace.denied']))
+      for(const alert of alerts){assert.deepEqual(Object.keys(alert).sort(),['action','event','level','reason']);assert.equal(alert.level,'alert');assert.equal(alert.reason,'capacity')}
+      for(const line of logged)for(const secret of [users.viewer.id,users.viewer.email,users.viewer.password])assert.ok(!line.includes(secret),'alerts carry no user identifiers or credentials')
+    })
     await t.test('shared auth budget rejects exhausted routes and security audit retains attribution',async()=>{
       const bucket=createHash('sha256').update('/sign-in/email').digest('hex')
       await admin.query("INSERT INTO sentinel_identity.request_budget(bucket,started_at,attempts) VALUES ($1,date_trunc('minute',now()),30)",[bucket])
