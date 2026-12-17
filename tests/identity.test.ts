@@ -355,6 +355,8 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         const founder=new Client(open)
         assert.equal((await founder.request('/api/auth/sign-up/email',{email:address,name:'Synthetic reset user',password:oldPassword,workspaceName:'Synthetic Reset Team',acceptedTerms:terms.termsVersion,turnstileToken:'synthetic-pass'})).status,200)
         assert.equal((await founder.request('/api/auth/confirm-email',{token:linkParam(await waitForMail(address,/^Confirm/),'confirm-email')})).status,200)
+        assert.equal((await founder.request('/api/auth/confirm-email',{token:'synthetic.invalid.token'})).status,400)
+        assert.ok((await admin.query(`SELECT 1 FROM sentinel_identity.security_audit WHERE action='email.confirmed' AND success=false`)).rowCount,'refused confirmation links are audited')
         await resetBudgets()
         const before=new Client(open)
         assert.equal((await signIn(before,address,oldPassword)).status,200)
@@ -384,13 +386,18 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         for(let i=0;i<3;i++)assert.equal((await requestReset(address)).status,200)
         await settle()
         assert.equal(mailTo(address,/reset/i).length,1,'reset mail is throttled per address')
-        // A confirmed address over its budget must look like any other address, and must not spend a bot check.
+        // A confirmed address over its account budget must look like any other address.
         await resetBudgets()
-        const checksBefore=challenges;let overBudget:Response|undefined
+        let overBudget:Response|undefined
         for(let i=0;i<15;i++)overBudget=await requestReset(address)
-        assert.equal(overBudget!.status,200,'an exhausted budget does not reveal that the address has an account')
+        assert.equal(overBudget!.status,200,'an exhausted account budget does not reveal that the address has an account')
         assert.deepEqual(await overBudget!.json(),knownBody)
-        assert.ok(challenges-checksBefore>0&&challenges-checksBefore<15,'requests over budget skip the bot check')
+        // The client budget is charged before the bot check and is the same for every address, so it may say 429.
+        await resetBudgets()
+        const checksBefore=challenges;const answers:number[]=[]
+        for(let i=0;i<40;i++)answers.push((await requestReset(`flood-${i}@open.example.test`)).status)
+        assert.equal(answers.at(-1),429,'a client over its budget is refused')
+        assert.ok(challenges-checksBefore<40,'requests over the client budget skip the bot check')
         await resetBudgets()
         assert.equal((await new Client(open).request('/api/auth/reset-password',{token,newPassword:'too-short'})).status,400,'the password policy applies')
         assert.equal((await new Client(open).request('/api/auth/reset-password',{token:'A'.repeat(24),newPassword})).status,400,'an unknown token is refused')

@@ -111,11 +111,12 @@ export async function createIdentityService(config: IdentityConfig) {
       }
       const path = url.pathname.slice('/api/auth'.length)
       if (request.method !== 'POST' || !AUTH_POST.has(path)) return identityError(404,'NOT_FOUND','Authentication route not available')
-      const budgetExceeded=async(email:unknown)=>{
+      const budgetExceeded=async(email:unknown,phases:readonly Budget['phase'][]=['client','account'])=>{
         const networks=config.trustedIpHeader?clientNetworks(request.headers.get(config.trustedIpHeader))??['unidentified']:null
         const budgets=budgetBuckets(path,networks,email)
         await sweepExpiredBudgets()
-        return await overBudget(budgets.filter(budget=>budget.phase==='client'))||await overBudget(budgets.filter(budget=>budget.phase==='account'))
+        for(const phase of phases)if(await overBudget(budgets.filter(budget=>budget.phase===phase)))return true
+        return false
       }
       const resetRequestAccepted=()=>Response.json({status:true,message:'If this email exists in our system, check your email for the reset link'},{headers:{'Cache-Control':'no-store'}})
       if (request.headers.get('origin') !== config.origin || !/^application\/json(?:;.*)?$/i.test(request.headers.get('content-type') ?? '')) return identityError(403,'ORIGIN_FORBIDDEN','Use the configured private application origin')
@@ -131,11 +132,14 @@ export async function createIdentityService(config: IdentityConfig) {
         if(path==='/request-password-reset'){
           const email=typeof body.email==='string'?body.email.trim().toLowerCase():''
           if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return identityError(400,'INVALID_REQUEST','Enter a valid email address.')
-          // Budgets are charged before the bot check and the account lookup, and an exhausted budget gets the same
-          // answer as any other address: a 429 reached only by confirmed accounts would reveal which addresses exist.
-          if(await budgetExceeded(email))return resetRequestAccepted()
+          // The client budget is the same for every address, so its 429 reveals nothing and it guards the bot check.
+          // The account budget comes after the bot check, so locking one victim out of recovery costs a solved
+          // challenge per request, and it answers like any other address: a 429 only confirmed accounts could reach
+          // would reveal which addresses exist.
+          if(await budgetExceeded(email,['client']))return identityError(429,'RATE_LIMITED','Too many authentication requests. Wait a minute and try again.')
           const challenge=body.turnstileToken;delete body.turnstileToken
           if(!await verifySignupChallenge(challenge,config.turnstile.secret,new URL(config.origin).hostname,'password-reset'))return identityError(400,'SECURITY_CHECK_REQUIRED','Complete the security check and try again.')
+          if(await budgetExceeded(email,['account']))return resetRequestAccepted()
           body.email=email
           const confirmed=(await pool.query<{id:string}>('SELECT id FROM sentinel_identity."user" WHERE email=$1 AND "emailVerified"=true',[email])).rows[0]
           if(!confirmed){randomBytes(18);await pool.query('SELECT 1 FROM sentinel_identity.verification WHERE identifier=$1 LIMIT 1',['dummy-verification-token']);return resetRequestAccepted()}
@@ -208,6 +212,12 @@ export async function createIdentityService(config: IdentityConfig) {
       if(path==='/sign-in/email')headers.delete('cookie')
       const actorBefore = path === '/sign-in/email' ? null : await session(request)
       const signupAuth=path==='/sign-up/email'?makeIdentity(config,pool,{allowSignup:true,requireEmailVerification:true,mailer,onExistingUser:openSignup?notifyExistingUser:undefined}):auth
+      if(path==='/request-password-reset'){
+        // Only confirmed addresses reach Better Auth here, so its outcome (including a full verification table)
+        // must not show: every reset request ends with the answer unknown addresses get.
+        await signupAuth.handler(new Request(request.url,{method:'POST',headers,body:JSON.stringify(body)})).catch(()=>undefined)
+        return resetRequestAccepted()
+      }
       const result=await signupAuth.handler(new Request(request.url,{method:'POST',headers,body:JSON.stringify(body)}))
       const responseHeaders=new Headers(result.headers); responseHeaders.set('Cache-Control','no-store')
       let data: Record<string,unknown>
@@ -246,7 +256,7 @@ export async function createIdentityService(config: IdentityConfig) {
       } else if(path==='/reset-password') {
         // Successful resets are audited with the account in onPasswordReset; a refused token has no trustworthy owner.
         if(!result.ok)await audit('password.reset',null,false)
-      } else if(path!=='/sign-up/email'&&path!=='/confirm-email'&&path!=='/request-password-reset') { await audit(path.replaceAll('/','.').slice(1),actorBefore?.userId??null,result.ok) }
+      } else if(path!=='/sign-up/email'&&path!=='/confirm-email') { await audit(path.replaceAll('/','.').slice(1),actorBefore?.userId??null,result.ok) }
       // Better Auth checks the password before email confirmation, so only the password holder sees this.
       if(path==='/sign-in/email'&&result.status===403)return identityError(403,'EMAIL_NOT_CONFIRMED',mailer?'Confirm your email address first. A new confirmation link has been sent unless one was sent in the last 5 minutes.':'This account needs email confirmation, but email delivery is not configured on this installation. Contact the installation administrator.')
       if(!result.ok)return new Response(JSON.stringify({error:{code:'AUTH_REJECTED',message:result.status===429?'Too many attempts. Wait before trying again.':'The credentials or verification code were not accepted.'}}),{status:result.status>=500?503:result.status,headers:responseHeaders})
