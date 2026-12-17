@@ -29,7 +29,7 @@ export async function exerciseCollectorIntegration(admin:Pool,runtimeUrl:string,
   assert.equal((await admin.query('SELECT count(*) FROM collector_credentials WHERE workspace_id=$1',[workspace])).rows[0].count,'1')
   const stored=(await admin.query('SELECT token_hash,source FROM collector_credentials WHERE workspace_id=$1',[workspace])).rows[0]
   assert.equal(stored.token_hash,collectorTokenHash(credential.token));assert.equal(stored.source,'linux-auth')
-  const gateway=createGateway({SENTINEL_PRIVATE_ENABLED:'true',SENTINEL_COLLECTOR_ENABLED:'true',DATABASE_URL:runtimeUrl,SENTINEL_ALLOW_LOCAL_DATABASE:'true',SENTINEL_WORKSPACE_ID:workspace,SENTINEL_API_TOKEN:'a'.repeat(48)})
+  const gateway=createGateway({SENTINEL_PRIVATE_ENABLED:'true',SENTINEL_OPERATOR_API_ENABLED:'true',SENTINEL_COLLECTOR_ENABLED:'true',DATABASE_URL:runtimeUrl,SENTINEL_ALLOW_LOCAL_DATABASE:'true',SENTINEL_WORKSPACE_ID:workspace,SENTINEL_API_TOKEN:'a'.repeat(48)})
   const second=createGateway({SENTINEL_PRIVATE_ENABLED:'true',SENTINEL_COLLECTOR_ENABLED:'true',DATABASE_URL:runtimeUrl,SENTINEL_ALLOW_LOCAL_DATABASE:'true',SENTINEL_WORKSPACE_ID:cliEnv.SENTINEL_WORKSPACE_ID,SENTINEL_API_TOKEN:'a'.repeat(48)})
   const app=new Hono()
   app.all('/api/*',c=>gateway.fetch(c.req.raw))

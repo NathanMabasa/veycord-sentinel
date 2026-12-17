@@ -14,7 +14,9 @@ export function createGateway(env: ServerEnvironment = process.env) {
   const identity = identityConfig(env)
   if (identity && env.SENTINEL_PRIVATE_ENABLED !== 'true') throw new Error('Identity requires the private workspace')
   if (env.SENTINEL_OPERATOR_API_ENABLED !== undefined && !['true','false'].includes(env.SENTINEL_OPERATOR_API_ENABLED)) throw new Error('Operator API configuration is invalid')
-  const operatorApiEnabled = env.SENTINEL_OPERATOR_API_ENABLED !== 'false'
+  // Off unless explicitly enabled: this service key bypasses accounts, MFA and roles, so a missing setting must
+  // never turn it on.
+  const operatorApiEnabled = env.SENTINEL_OPERATOR_API_ENABLED === 'true'
   let identityService: Promise<Awaited<ReturnType<typeof createIdentityService>>> | undefined
   const getIdentity = () => {
     if (!identity) throw new Error('Identity is disabled')

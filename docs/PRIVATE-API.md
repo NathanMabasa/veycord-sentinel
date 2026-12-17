@@ -4,7 +4,7 @@
 
 ## Authentication and scope
 
-Every route under `/api/private/v1` requires `Authorization: Bearer <token>`. The configured token must be a cryptographically random base64url string of 43–128 characters. Generate a deployment secret with an operating-system CSPRNG (for example, `openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'`) and pass it through the private runtime configuration. There is no default token. The API never accepts credentials in a URL and does not log or echo credentials.
+This API is off unless `SENTINEL_OPERATOR_API_ENABLED=true`; when the setting is missing the routes return 404. Every route under `/api/private/v1` requires `Authorization: Bearer <token>`. The configured token must be a cryptographically random base64url string of 43–128 characters. Generate a deployment secret with an operating-system CSPRNG (for example, `openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'`) and pass it through the private runtime configuration. There is no default token. The API never accepts credentials in a URL and does not log or echo credentials.
 
 The service credential grants operator access to one trusted workspace selected by the `DataStore` configuration. Requests cannot choose a workspace. This is not multi-tenant authorization, interactive identity, analyst RBAC, or per-user audit attribution. Keep the service private, protect the secret, and use TLS on any network hop. The API adds no CORS allowance; mutation requests with an `Origin` header must be same-origin.
 
