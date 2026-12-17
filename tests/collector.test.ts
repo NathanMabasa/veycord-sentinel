@@ -99,3 +99,17 @@ test('without a trusted client network no shared failure bucket can lock out col
   const guess=()=>f.app.request('http://localhost/api/collector/v1/events',{method:'POST',body:JSON.stringify({events:[event]}),headers:{authorization:`Bearer ${newCollectorToken()}`,'content-type':'application/json'}})
   for(let i=0;i<FAILED_TOKENS_PER_NETWORK+5;i++)assert.equal((await guess()).status,401)
 })
+
+test('NUL characters and nested attribute values are client errors, never a retryable 503',async()=>{
+  const f=fixture()
+  const post=(body:string)=>f.send('/events',{body})
+  const batch=(overrides:Record<string,unknown>)=>JSON.stringify({events:[{...event,...overrides}]})
+  assert.equal((await post(batch({event:'Synthetic\u0000login'}))).status,400)
+  assert.equal((await post(batch({raw:'line one\u0000line two'}))).status,400)
+  assert.equal((await post(batch({attributes:{'key\u0000':'value'}}))).status,400)
+  assert.equal((await post(batch({attributes:{value:'a\u0000b'}}))).status,400)
+  const depth=60_000
+  const nested=`{"events":[${JSON.stringify(event).slice(0,-1)},"attributes":{"deep":${'['.repeat(depth)}${']'.repeat(depth)}}}]}`
+  assert.equal((await post(nested)).status,400,'deep nesting is refused before serialisation')
+  assert.equal(f.ingested(),0)
+})

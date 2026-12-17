@@ -161,6 +161,8 @@ function boundedString(
   return (
     typeof value === "string" &&
     value.length <= max &&
+    // PostgreSQL text and jsonb refuse NUL, so it must be a client error here, not a retryable storage failure.
+    !value.includes("\u0000") &&
     (!required || value.trim().length > 0)
   );
 }
@@ -170,18 +172,19 @@ function validateAttributes(
 ): value is NonNullable<EventInput["attributes"]> {
   if (!isRecord(value)) return false;
   const entries = Object.entries(value);
+  // Values are checked flat before serialising, so deeply nested input is refused instead of exhausting the stack.
   return (
     entries.length <= 32 &&
-    new TextEncoder().encode(JSON.stringify(value)).byteLength <= 16_384 &&
     entries.every(
       ([key, item]) =>
+        boundedString(key, 64) &&
         key.length > 0 &&
-        key.length <= 64 &&
         (item === null ||
           typeof item === "boolean" ||
           (typeof item === "number" && Number.isFinite(item)) ||
           boundedString(item, 1024)),
-    )
+    ) &&
+    new TextEncoder().encode(JSON.stringify(value)).byteLength <= 16_384
   );
 }
 
