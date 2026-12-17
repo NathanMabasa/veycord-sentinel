@@ -86,7 +86,7 @@ GSAP uses its separate [Standard no-charge license](https://gsap.com/standard-li
 | @esbuild/win32-ia32 | 0.28.2 | MIT | Development |
 | @esbuild/win32-x64 | 0.25.12 | MIT | Development |
 | @esbuild/win32-x64 | 0.28.2 | MIT | Development |
-| @hono/node-server | 2.1.5 | MIT | Runtime |
+| @hono/node-server | 2.1.11 | MIT | Runtime |
 | @jridgewell/gen-mapping | 0.3.13 | MIT | Development |
 | @jridgewell/remapping | 2.3.5 | MIT | Development |
 | @jridgewell/resolve-uri | 3.1.2 | MIT | Development |
@@ -129,7 +129,7 @@ GSAP uses its separate [Standard no-charge license](https://gsap.com/standard-li
 | @types/estree | 1.0.9 | MIT | Development |
 | @types/node | 22.20.5 | MIT | Development |
 | @types/pg | 8.23.1 | MIT | Development |
-| @types/react | 19.3.0 | MIT | Development |
+| @types/react | 19.3.0 | MIT | Runtime |
 | @types/react-dom | 19.3.0 | MIT | Development |
 | @vitejs/plugin-react | 4.7.0 | MIT | Development |
 | axe-core | 4.14.0 | MPL-2.0 | Development |
@@ -140,7 +140,7 @@ GSAP uses its separate [Standard no-charge license](https://gsap.com/standard-li
 | caniuse-lite | 1.0.30001819 | CC-BY-4.0 | Development |
 | convert-source-map | 2.0.0 | MIT | Development |
 | cookie | 1.1.1 | MIT | Runtime |
-| csstype | 3.2.3 | MIT | Development |
+| csstype | 3.2.3 | MIT | Runtime |
 | debug | 4.4.3 | MIT | Development |
 | defu | 6.1.7 | MIT | Runtime |
 | electron-to-chromium | 1.5.464 | ISC | Development |
@@ -151,7 +151,7 @@ GSAP uses its separate [Standard no-charge license](https://gsap.com/standard-li
 | fsevents | 2.3.3 | MIT | Development |
 | gensync | 1.0.0-beta.2 | MIT | Development |
 | gsap | 3.15.0 | Standard 'no charge' license: https://gsap.com/standard-license. | Runtime |
-| hono | 4.13.13 | MIT | Runtime |
+| hono | 4.13.24 | MIT | Runtime |
 | jose | 6.2.14 | MIT | Runtime |
 | js-tokens | 4.0.0 | MIT | Development |
 | jsesc | 3.1.0 | MIT | Development |
@@ -181,13 +181,13 @@ GSAP uses its separate [Standard no-charge license](https://gsap.com/standard-li
 | react | 19.3.1 | MIT | Runtime |
 | react-dom | 19.3.1 | MIT | Runtime |
 | react-refresh | 0.17.0 | MIT | Development |
-| react-router | 7.18.4 | MIT | Runtime |
-| react-router-dom | 7.18.4 | MIT | Runtime |
+| react-router | 7.18.7 | MIT | Runtime |
+| react-router-dom | 7.18.7 | MIT | Runtime |
 | rollup | 4.65.0 | MIT | Development |
 | rou3 | 0.9.2 | MIT | Runtime |
 | scheduler | 0.28.0 | MIT | Runtime |
 | semver | 6.3.1 | ISC | Development |
-| set-cookie-parser | 2.7.2 | MIT | Runtime |
+| set-cookie-parser | 2.7.3 | MIT | Runtime |
 | set-cookie-parser | 3.2.1 | MIT | Runtime |
 | source-map-js | 1.2.2 | BSD-3-Clause | Development |
 | split2 | 4.2.0 | ISC | Runtime |

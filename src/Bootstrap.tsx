@@ -4,7 +4,7 @@ import type { ComponentType, ReactNode } from 'react'
 function StartupScreen({ failed = false }: { failed?: boolean }) {
   return <div className="startup-screen" role={failed ? 'alert' : 'status'} aria-label={failed ? 'Application unavailable' : 'Loading Veycord Sentinel'}>
     <div className="startup-content">
-      <div className="startup-brand" aria-hidden="true"><span className="startup-mark"><i /><i /></span><span><b>veycord</b><small>sentinel</small></span></div>
+      <div className="startup-brand" aria-hidden="true"><img className="startup-mark" src="/brand/veycord-mark.svg" alt="" /><span><b>veycord</b><small>sentinel</small></span></div>
       <p>{failed ? 'The application could not load.' : 'Loading Veycord Sentinel…'}</p>
       {failed ? <><span className="startup-help">Check your connection, then try again.</span><button type="button" onClick={() => window.location.reload()}>Reload application</button></> : <span className="startup-indicator" aria-hidden="true"><i /></span>}
     </div>

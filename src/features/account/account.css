@@ -121,8 +121,9 @@
 .account-subheading{padding:.9rem 0}
 .account-subheading h3{margin:0}
 .account-subheading button,.source-create button:not(.button),.source-secret button,.integration-center__links button{display:inline-flex;align-items:center;justify-content:center;gap:.45rem;min-height:40px;padding:.55rem .8rem;border:1px solid #46515f;border-radius:6px;background:#111a25;color:#e4e9f0;font:inherit;cursor:pointer}
+.account-subheading button:disabled,.source-create button:disabled,.source-secret button:disabled,.integration-center__links button:disabled{cursor:wait;opacity:.55}
 .account-source-list ul{margin:0;padding:0;list-style:none}
-.account-source-list li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:1rem;padding:.9rem 0;border-top:1px solid #293543}
+.account-source-list li{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:1rem;padding:.9rem 0;border-top:1px solid #293543}
 .account-source-list li>div{display:grid;gap:.3rem;min-width:0}
 .account-source-list li>div strong{overflow-wrap:anywhere;color:#f3f6fa}
 .account-source-list li>div span{color:#aeb8c5;font-size:.82rem}
@@ -135,6 +136,7 @@
 .source-create small{color:#aeb8c5;line-height:1.5}
 .source-create button.button-primary{justify-self:start;margin-top:.4rem}
 .source-create--revoke{border-color:#884a3d}
+.rotation-guidance{padding:.75rem .85rem;border-left:3px solid #ff934d;background:#1b1c1d;color:#e5d9cf!important}
 .button-danger{display:inline-flex;align-items:center;gap:.45rem;min-height:42px;padding:.6rem .9rem;border:1px solid #a34b39;border-radius:6px;background:#5b241b;color:#ffe5df;font:inherit;font-weight:650;cursor:pointer}
 .source-secret{border-color:#87552e;background:#1a1712}
 .source-secret .integration-center__links{margin:.2rem 0}

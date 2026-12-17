@@ -128,6 +128,30 @@ Owner authorized beginning the updates. Codex owns the current implementation wo
 - Scope: suppression owner, reason, scope, expiry and review; disposition feedback.
 - Accept: access/expiry tests and before/after fixture results show exactly which alerts are suppressed; original evidence remains inspectable; rule/source mapping gaps remain visible.
 
+### SEN-1003-D — Detect unexpected web-server child processes [P1]
+
+- Parent: SEN-1003/SEN-209C. Depends:1001-A/C and a supported process-ancestry source.
+- Scope: compare web-server parent/child process events with a reviewed, bounded baseline and explain suspicious launches without automatic response.
+- Accept: source, host, parent image, child image, timestamp and baseline provenance are present; attack and benign deployment/maintenance fixtures; unknown source coverage is visible; no unbounded baseline or payload execution.
+
+### SEN-1003-E — Detect unusual access to application secrets [P1]
+
+- Parent: SEN-1003/SEN-209C. Depends:1001-A/C, a supported file/cloud secret audit source, and explicit protected-resource configuration.
+- Scope: alert on unexpected access metadata for configured secret-bearing paths or secret-store operations. Never ingest secret values or file contents.
+- Accept: actor/process/resource/action/result provenance, redaction, bounded path classification, benign access fixtures, role/tenant checks, and explicit unknown state when audit coverage is absent.
+
+### SEN-1003-F — Detect unexpected development-server exposure [P2]
+
+- Parent: SEN-1003/SEN-209C. Depends:1001-A/C and source-derived asset/service/interface inventory.
+- Scope: compare observed listeners and reachability context with an owner-approved policy; no unapproved probing or network scan.
+- Accept: source-reported service/interface and policy provenance; benign local/dev cases; exposure claims distinguish observed binding from internet reachability; stale/missing inventory is unknown.
+
+### SEN-1003-G — Detect unusual administrative API activity [P2]
+
+- Parent: SEN-1003/SEN-209C. Depends:1001-A/C and normalized application audit events; window semantics depend on1003-A.
+- Scope: flag privileged actions, denied admin attempts, or bursts on sensitive route templates.
+- Accept: actor, app, route template, action, result and time evidence; benign operator/deployment fixtures; no full URL secrets, request bodies, cookies or tokens; bounded rate/window and false-positive review.
+
 ## Sprint5 — Notifications and transparent data policies
 
 ### SEN-1004-A — Build bounded signed webhook delivery [P1]
@@ -213,6 +237,13 @@ Owner authorized beginning the updates. Codex owns the current implementation wo
 - Parent: SEN-1006. Depends:1001-D,1005-B for identity entities.
 - Scope: known hosts/users, source identity, last seen and provenance; conservative entity linking.
 - Accept: ambiguous identities do not merge silently; stale/missing telemetry is Unknown; no unsupported vulnerability/health claim; reads/search respect workspace authorization.
+
+### SEN-1006-B — Correlate scanner vulnerability inventory with CISA KEV [P1; first proposed detection]
+
+- Parent: SEN-1006/SEN-209C. Depends:1001-A/B/C,1006-A, and a selected supported scanner export.
+- Scope: map scanner-reported package/version/CVE findings into a versioned Veycord contract; compare canonical CVE IDs against a validated, timestamped CISA KEV catalog snapshot. The scanner is the source of package applicability; a producer-supplied KEV flag is never trusted. Show catalog freshness and the evidence/source for each match.
+- Accept: idempotent synthetic exact-match/non-match examples; atomic bounded catalog refresh with schema/CVE/date validation and safe preservation of the last good snapshot; unknown state for stale/unavailable feed; historical matches preserve catalog version; tenant-bound inventory/findings/export/deletion; plain-English guidance that distinguishes a known-exploited CVE from scanner-confirmed package applicability and does not claim compliance or safety.
+- Provenance and user-facing caveats: [Detection roadmap](DETECTION-ROADMAP.md). CISA `dueDate` is not a South African compliance deadline.
 
 ## Sprint8 — Supported release and pilot decision
 

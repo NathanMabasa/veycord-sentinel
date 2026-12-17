@@ -12,8 +12,8 @@ await build({
   build: { outDir: clientDirectory, emptyOutDir: true, sourcemap: false },
 })
 
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.zip': 'application/zip' }
-const publicGuides = ['WEB-APP-INTEGRATION.md', 'WORDPRESS-INTEGRATION.md', 'COLLECTORS.md', 'PRIVATE-WORKSPACE.md', 'PRIVATE-API.md']
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.zip': 'application/zip' }
+const publicGuides = ['WEB-APP-INTEGRATION.md', 'WORDPRESS-INTEGRATION.md', 'OSV-SCANNER-INTEGRATION.md', 'COLLECTORS.md', 'PRIVATE-WORKSPACE.md', 'PRIVATE-API.md']
 await mkdir(path.join(clientDirectory, 'docs'), { recursive: true })
 for (const guide of publicGuides) await copyFile(path.resolve('docs', guide), path.join(clientDirectory, 'docs', guide))
 // Built from the committed plugin source so the published download always matches what is reviewed in Git.

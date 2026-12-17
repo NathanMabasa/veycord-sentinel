@@ -1,18 +1,13 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { Landing, PageFrame, ProductPage, DocsPage, RoadmapPage, SecurityPage, CommunityPage } from "./features/site/SitePages";
+import { Landing, PageFrame, ProductPage, DocsPage, RoadmapPage, SecurityPage, CommunityPage, SolutionsPage, BlogPage, BlogArticlePage, CompanyPage, ThreatBriefingsPage, PlatformTopicPage } from "./features/site/SitePages";
 import PrivateWorkspace from "./PrivateWorkspace";
+import WorkspacePage from "./features/workspace/WorkspacePage";
 import ApiExplorer from "./ApiExplorer";
 import { appConfig } from "./config";
 import { GetStartedPage, ConnectionsPage, HttpSetupPage } from "./features/site/OnboardingPages";
 const AccountPage = lazy(() => import('./features/account/AccountPage'));
 const Console = lazy(() => import('./features/demo/Console'));
-
-function PrivateAccess() {
-  const [mode,setMode] = useState<'loading'|'operator'|'account'>('loading');
-  useEffect(()=>{const controller=new AbortController();void fetch('/api/session/v1',{cache:'no-store',credentials:'same-origin',signal:controller.signal}).then(async response=>{const data=await response.json();if(!controller.signal.aborted)setMode(data.error?.code==='AUTH_DISABLED'?'operator':'account')}).catch(()=>{if(!controller.signal.aborted)setMode('account')});return()=>controller.abort()},[]);
-  return mode==='loading'?<PageFrame compact title="Investigation workspace" eyebrow="Private workspace" lead="Checking account access…"><p role="status">Loading workspace access…</p></PageFrame>:mode==='operator'?<PageFrame compact eyebrow="Private workspace" title="Investigation workspace" lead="Review stored events, investigate findings, and track cases in your private database."><p><Link to="/account">Account sign-in and setup</Link></p><PrivateWorkspace/></PageFrame>:<Suspense fallback={<p role="status">Loading account access…</p>}><AccountPage/></Suspense>;
-}
 
 function RoutePosition() {
   const { pathname, hash } = useLocation();
@@ -42,6 +37,14 @@ function App() {
   return <BrowserRouter><RoutePosition />{appConfig.publicDemo ? <Routes>
     <Route path="/" element={<Landing />} />
     <Route path="/product" element={<ProductPage />} />
+    <Route path="/platform/data-pipelines" element={<PlatformTopicPage topic="data" />} />
+    <Route path="/platform/investigations" element={<PlatformTopicPage topic="investigations" />} />
+    <Route path="/platform/url-review" element={<PlatformTopicPage topic="url" />} />
+    <Route path="/solutions" element={<SolutionsPage />} />
+    <Route path="/blog" element={<BlogPage />} />
+    <Route path="/blog/:slug" element={<BlogArticlePage />} />
+    <Route path="/threat-briefings" element={<ThreatBriefingsPage />} />
+    <Route path="/company" element={<CompanyPage />} />
     <Route path="/get-started" element={<GetStartedPage />} />
     <Route path="/connections" element={<ConnectionsPage />} />
     <Route path="/integrations" element={<ConnectionsPage />} />
@@ -55,12 +58,12 @@ function App() {
     <Route path="/account" element={<ExternalLogin />} />
     <Route path="*" element={<NotFound />} />
   </Routes> : <Routes>
-    <Route path="/" element={<Navigate to="/account" replace />} />
+    <Route path="/" element={<Navigate to="/workspace" replace />} />
     <Route path="/login" element={<Navigate to="/account" replace />} />
     <Route path="/account" element={<Suspense fallback={<p role="status">Loading account access…</p>}><AccountPage/></Suspense>} />
     <Route path="/integrations" element={<ConnectionsPage />} />
     <Route path="/operator" element={<PageFrame compact title="Operator workspace" eyebrow="Private workspace" lead="Service-key access for the configured local operator."><PrivateWorkspace/></PageFrame>} />
-    <Route path="/workspace" element={<PrivateAccess />} />
+    <Route path="/workspace" element={<WorkspacePage />} />
     <Route path="*" element={<Navigate to="/account" replace />} />
   </Routes>}</BrowserRouter>;
 }

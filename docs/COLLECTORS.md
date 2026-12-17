@@ -5,7 +5,7 @@ Status2026-12-09: opt-in, tenant-scoped receiver with bounded canonical JSON ing
 ## What the pieces do
 
 - `db/collector-operator.ts`: offline database-administrator issuance/revocation. Issue creates256 random secret bits, stores a SHA-256 digest and writes the credential once to a new private0600 file; it never prints the token. A maximum32 lifetime credential rows per workspace bounds storage until reviewed cleanup exists. Expired/revoked rows count toward that limit.
-- Authenticated workspace source management: only an active workspace administrator can issue/revoke keys, and the identity service requires MFA confirmation within five minutes. The interface displays each key only once; the database keeps a digest. Migration009 adds narrowly scoped security-definer functions instead of direct runtime write privileges. A maximum32 lifetime rows and audit-capacity checks apply here too.
+- Authenticated workspace source management: only an active workspace administrator can issue/revoke keys, and the identity service requires MFA confirmation within five minutes. In-app rotation issues a replacement key for the same source, leaves the old key active during rollout, and requires an explicit fresh-MFA revocation after delivery is verified. The interface displays each key only once; the database keeps a digest. Migration009 adds narrowly scoped security-definer functions instead of direct runtime write privileges. A maximum32 lifetime rows and audit-capacity checks apply here too.
 - `server/collector-api.ts`: ingest-only `POST /api/collector/v1/events`; no reads, cases or account fallback. Collector bearer tokens use a distinct `vsc_` prefix. A global hash lookup resolves a valid credential to one workspace, then the store applies that tenant's RLS and quotas. The event payload, operator key and login cookies cannot choose/authorize this scope.
 - `collector_credentials`: immutable source/workspace binding, expiry/revocation and database-backed request allowance. Runtime may read and update only counter columns; it cannot issue, extend, rebind or revoke a credential. Forced RLS is defense in depth; as elsewhere, possession of the application DB role is a broader trust boundary than an API credential.
 - Existing PostgreSQL ingestion: rechecks credential validity under a row lock before storing the batch, validates every event's source, evaluates existing authored rules and atomically stores events/findings/audit. Ingestion audit identifies the collector's credential ID, never its secret/hash.
@@ -76,3 +76,20 @@ Encrypted database backups include credential hashes. Restore revokes all restor
 ## Evidence and remaining work
 
 See [Graylog adoption tickets](tickets/GRAYLOG-ADOPTION.md) and `docs/audit/collector-foundation.json` for exact local verification. No production/private lab migration, hosting, GitHub push or publication was performed. Persistent sender spool, processing pipelines, independent review and service-wide abuse/operations evidence remain open. The in-app source view reports key status and expiry, not end-to-end source health or guaranteed delivery. Finance source/build separation and PR16's draft release gates are unaffected.
+
+## OSV-Scanner dependency report
+
+The Node collector also accepts a bounded OSV-Scanner JSON result through `POST /api/collector/v1/osv-scans`. Create a dedicated source key named `osv-scanner` in Account → Your connections. This route accepts only that source-bound key. It stores normalized vulnerability events in the existing tenant-scoped event store and creates Findings with CISA KEV status. See [OSV-Scanner integration](OSV-SCANNER-INTEGRATION.md) for the report envelope, limits, and setup.
+
+## Normalized web application telemetry
+
+Send these categories with the normal source-bound Events collector. Populate policy fields from a reviewed baseline or audit source. The receiver selects the fields shown here and discards raw content and additional attributes for these categories.
+
+| Category | Required attributes besides category | Trigger |
+| --- | --- | --- |
+| `web_process_start` | `parentImage`, `processImage`, `baselineId`, boolean `approvedChild` | A listed web server parent started a child outside the approved baseline |
+| `application_secret_access` | `actor`, `protectedResource` (logical identifier), `policyId`, `action` (`read`, `list`, or `write`), boolean `expectedActor` | The source reported access by an unexpected actor |
+| `development_listener` | `service`, `policyId`, IP `address`, integer `port`, boolean `localOnly` | A local-only development service bound to a non-loopback IP |
+| `administrative_api_audit` | `actor`, `service`, `action`, `routeTemplate`, `policyId`, `result` (`allowed` or `denied`), integer `deniedCount`, boolean `expectedAction` | An allowed action was unexpected or the audit source reported at least five denials |
+
+Host process, secret access, listener, and administrative telemetry require upstream instrumentation. The rules evaluate events as supplied. Internet reachability and unusual activity across separate events require additional evidence.

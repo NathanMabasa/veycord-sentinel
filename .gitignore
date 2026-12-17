@@ -17,3 +17,8 @@ build/
 __pycache__/
 *.pyc
 *.tsbuildinfo
+
+# Generated or machine-local files
+output/
+*.local.jsonc
+integrations/**/*.zip

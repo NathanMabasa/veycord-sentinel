@@ -185,6 +185,10 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       const match = { ruleId: 'TEST-001', ruleVersion: '1.0.0', name: 'Synthetic test finding', severity: 'medium' as const, techniqueId: 'T1110', reason: 'Synthetic test match.', evidence: ['One synthetic evidence item.'] }
       assert.deepEqual(await store.ingest([first, second], [[match], []]), { accepted: 2, duplicates: 0, findings: 1 })
       assert.deepEqual(await store.ingest([first], [[{ ...match, ruleVersion: '2.0.0' }]]), { accepted: 0, duplicates: 1, findings: 0 })
+      const sourceHealth = await store.listSourceHealth()
+      assert.equal(sourceHealth.length, 1)
+      assert.deepEqual({ source: sourceHealth[0].source, eventsLast24Hours: sourceHealth[0].eventsLast24Hours, credentialStatus: sourceHealth[0].credentialStatus }, { source: 'test-source', eventsLast24Hours: 2, credentialStatus: 'unmanaged' })
+      assert.ok(sourceHealth[0]?.lastReceivedAt)
       assert.deepEqual(await store.summary(), { eventCount: 2, findingCount: 1, openCaseCount: 0, latestEventAt: '2026-10-24T09:00:00.000Z' })
       const firstOperations = await store.operations()
       assert.deepEqual(firstOperations.limits, { maxEvents: 2, maxEventBytes: 100000, maxCases: 1, maxAuditEntries: 200000, retentionDays: 30 })

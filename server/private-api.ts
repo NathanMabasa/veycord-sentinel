@@ -3,7 +3,7 @@ import type { BudgetDecision, WorkspaceBudgetKind } from "./workspace-budget.js"
 import { HTTPException } from "hono/http-exception";
 import { bearerAuth } from "hono/bearer-auth";
 import { bodyLimit } from "hono/body-limit";
-import type { DataStore, EventInput } from "./data-model.js";
+import type { DataStore } from "./data-model.js";
 import { randomUUID } from 'node:crypto'
 import { collectorTokenHash, newCollectorToken } from './collector-contract.js'
 import {
@@ -12,7 +12,8 @@ import {
   StoreQuotaError,
   CaseConflictError,
 } from "./storage/postgres-store.js";
-import { evaluateEvent, listRuleCatalog } from "./detections.js";
+import { listRuleCatalog } from "./detections.js";
+import { evaluateIngestBatch } from "./web-detections.js";
 import {
   isUuid,
   MAX_BODY_BYTES,
@@ -278,8 +279,10 @@ export function createPrivateApi({
     async (c) => {
       const body = await parseJson(c);
       const events = parseEventBatch(body);
-      const matches = events.map((event: EventInput) => evaluateEvent(event));
-      const result = await withStore(c, () => store.ingest(events, matches));
+      const result = await withStore(c, async () => {
+        const evaluated = evaluateIngestBatch(events);
+        return store.ingest(evaluated.map(item => item.event), evaluated.map(item => item.matches));
+      });
       return result instanceof Response
         ? result
         : c.json({ data: result }, 202);
@@ -290,6 +293,12 @@ export function createPrivateApi({
     if (new URL(c.req.url).search) throw new ValidationError();
     const result = await withStore(c, () => store.listFindings(100));
     return result instanceof Response ? result : c.json({ data: result });
+  });
+
+  app.get(`${PREFIX}/source-health`, rateLimit("read"), async (c) => {
+    if (new URL(c.req.url).search) throw new ValidationError();
+    const result = await withStore(c, () => store.listSourceHealth());
+    return result instanceof Response ? result : c.json({ data: { enabled: collectorEnabled, windowHours: 24, sources: result } });
   });
 
   app.get(`${PREFIX}/cases`, rateLimit("read"), async (c) => {
@@ -405,6 +414,7 @@ export function createPrivateApi({
       path === `${PREFIX}/audit` ||
       path === `${PREFIX}/events` ||
       path === `${PREFIX}/findings` ||
+      path === `${PREFIX}/source-health` ||
       path === `${PREFIX}/cases` ||
       path === `${PREFIX}/members` ||
       (manageCollector && (path === `${PREFIX}/sources` || new RegExp(`^${PREFIX}/sources/[^/]+$`).test(path))) ||

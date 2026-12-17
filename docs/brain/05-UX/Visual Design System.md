@@ -74,8 +74,9 @@ Use the concept board's left navigation, global search, time selection, recent a
 
 ### Overview
 
-- Start with source health and data freshness so users know whether their security view is complete.
-- Show a few actionable summaries (open high-severity alerts, detection failures, ingest delay), not decorative KPI tiles.
+- Lead with unresolved findings in plain language and the bounded source-delivery snapshot so users see what to review and which sources sent events in the last 24 hours.
+- Keep workspace totals in a compact count strip; show the actual stored-event activity and open cases below it, not decorative KPI tiles.
+- A finding is a reason to investigate, not a verdict. A quiet source is a 24-hour delivery observation, not a source-system health guarantee.
 - Put recent alerts and active cases in scannable lists; charts should support a question or action.
 
 ### Explore
@@ -97,7 +98,7 @@ Use the concept board's left navigation, global search, time selection, recent a
 
 ## Asset handling
 
-The owner supplied a Veycord Sentinel horizontal lockup for application use. The app lockup omits the “Security moves forward” slogan and retains the “Sentinel” product descriptor. It is stored at `public/brand/veycord-sentinel-lockup.png`; blend its black matte into dark surfaces and use the full lockup at every size. The brand boards remain references rather than production assets. A compact symbol, monochrome variant, favicon, and app icon are still needed as separately exported assets; do not crop them from the horizontal lockup.
+The application and public site use the owner-supplied mascot-free wordmark at `public/brand/veycord-wordmark-v2.png` and the compact V mark at `public/brand/veycord-mark.svg`. The older panther lockup is retained only under `docs/brand/reference/` and must not be used in product navigation or connection screens. The wordmark filename is versioned to prevent browsers and CDNs from reusing a cached prior logo. The brand boards remain references rather than production assets. Keep the mascot-free favicon/app mark separate; do not crop it from the horizontal lockup.
 
 ## Product-specific restraint
 
@@ -118,6 +119,10 @@ Use the Refero guidance as pattern research, not a visual template: decide the i
 - Use neutral surfaces and a clear primary action. Remove decorative metrics, glow, and status colors when they do not answer a user question.
 
 This direction follows Refero's dashboard advice to choose analytical versus operational hierarchy intentionally and its design-system guide to define named roles for canvas, surface, text, type, and restraint. Refero references: [dashboard examples](https://styles.refero.design/examples/dashboard-ui-design) and [AI-readable design systems](https://styles.refero.design/design-md/ai-readable-design-systems).
+
+## Public site and private pilot refresh (2026-12-12)
+
+The latest owner direction uses SentinelOne as a reference for page hierarchy and cinematic motion, while retaining Veycord’s own charcoal/navy/orange brand and product language. The public homepage leads with a wide editorial hero, moving orange signal landscape, and a clearly synthetic product preview; subsequent sections give platform, South African pilot context, briefing, and resource content their own space. `/platform/data-pipelines`, `/platform/investigations`, `/platform/url-review`, and `/threat-briefings` are distinct entry paths. The generated hero image is a decorative marketing asset only. The signed-in workspace remains a real, data-backed interface; its first view should use plain-language attention items before analyst detail. Avoid importing Pro-only or unreviewed library code; prefer existing GSAP and accessible native patterns until a dependency has a clear license, runtime, maintenance, and bundle case.
 
 ## Landing page direction v2
 
@@ -207,3 +212,31 @@ Lead the product story with two distinct paths: practice plain-English checks on
 The owner asked to remove live-looking dots and avoid a generic AI-generated visual style. The synthetic-data label is text in a neutral badge, without a pulsing or glowing status mark. The landing hero uses the supplied panther artwork in a bounded two-column layout and a product preview that shows the actual TinyCart learning checklist. Motion and decorative glow were removed so the product and next action carry the page.
 
 The workspace overview follows a SIEM reading order: fixture-derived summary values, activity and items to review, then event evidence and example rules. The TinyCart practice checklist follows this overview. The design uses the security-specific hierarchy of [Elastic's Detection & Response dashboard](https://www.elastic.co/docs/solutions/security/dashboards/detection-response-dashboard) and [Splunk Incident Review](https://help.splunk.com/en/splunk-enterprise-security-7/user-guide/7.2/incident-review/overview-of-incident-review-in-splunk-enterprise-security), and the density guidance from [Refero's dashboard examples](https://styles.refero.design/examples/dashboard-ui-design). Use the hierarchy patterns only; keep all counts tied to actual fixtures and retain plain labels, synthetic-data disclosures, and Veycord's own identity.
+
+## Private workspace separation and URL review (2026-12-11)
+
+The private `/workspace` route contains investigation work; `/account` contains sign-in, source connections, invitations, governance guidance, and account security. The private app root and successful password/MFA verification open the workspace. The private workspace uses dark raised surfaces, a bounded content width and chart height, and distinct Overview, URL, Events, Findings, Cases, and administrator Operations views. Overview prioritizes latest activity, findings, open cases, and up to three unresolved signals; source and severity chart breakdowns stay collapsed by default. Workspace connection status reflects a successful data load, not the presence of a session cookie. The URL reviewer is a local text-only helper: cap input at 2,048 characters, accept HTTP(S) only, never request or resolve the destination, never display query values, and describe results as structural review signals rather than a safety verdict.
+
+## Owner-directed website identity update (2026-12-12)
+
+The current public-site direction uses a typography-only Veycord Sentinel wordmark in the header, hero, preview, and footer. Do not place the V mark beside the hero wordmark. Use the owner-provided V mark for the favicon and application loading screen; a compact version may identify the collapsed console rail. The homepage product illustration is a clearly labeled synthetic private-workspace preview, with illustrative counts only. Platform, Solutions, Resources, Company, and Blog pages describe shipped behavior and roadmap separately. Preserve South African project origin language without implying government approval or regulatory compliance. This owner direction supersedes the earlier mascot-led homepage and full lockup instructions above.
+
+The Company page may use the original generated editorial image at `public/brand/veycord-company-story.jpg`; it is illustrative and is captioned as generated rather than represented as an actual customer, team, or office photograph. Retain the small orange accent, warm charcoal surfaces, and restrained single GSAP hero entrance. Respect reduced-motion preferences and keep all interface-preview figures explicitly synthetic.
+
+## SentinelOne page-composition review (2026-12-12)
+
+The owner asked for a higher front-end craft bar informed by SentinelOne's public site and product, with Veycord branding and product methodology. Reference observations and Veycord's complete page-by-page direction are recorded in the root `DESIGN.md`. Adapt the hierarchy, variety, editorial confidence, and navigational depth; do not reuse its identity, visual assets, claims, or copy.
+
+The public site uses a compact editorial bulletin, grouped platform/resource navigation, and a clear sign-in or demo action. The home page follows a short hero, product proof, open-source/self-hosting context, an explainable event-to-investigation story, South African project context, curated reporting, and an action. Inner pages now use page-specific composition: Solutions is human and audience-led; platform topics use separate labeled pipeline, evidence, and URL-review diagrams; Field notes use an editorial reading list; Company pairs the project's origin with explicitly illustrative imagery; threat briefings retain publisher/date provenance and curated-feed boundaries.
+
+The private application keeps the operational navigation and API-backed data model. Its first-run state has one connection panel followed by a quiet empty state. Avoid fake telemetry or artwork inside the logged-in console. A full dashboard hierarchy and all authenticated subpages remain the next application design work after the public-page review is complete.
+
+## Owner direction correction (2026-12-12)
+
+The homepage hero should follow SentinelOne's current composition: centered, concise claim and actions over an immersive animated background, with a wide product visual entering from the lower part of the first screen. Use Veycord's charcoal and orange signal landscape and existing GSAP. The app capture is not ready yet, so show a plainly labeled workspace placeholder without fabricated counts, alert names, or activity. This direction supersedes the earlier left-copy/right-console hero treatment above.
+
+The private workspace's disconnected first-run view now uses a concise service-key panel and a three-step setup path. The steps describe connection and real event delivery; they are not event data. Keep all dashboard measures API-backed and preserve the no-sample-records behavior. This first-run refinement does not complete the wider authenticated dashboard redesign or the mobile route review.
+
+## Application overview refinement (2026-12-12)
+
+The active dashboard pass prioritizes unresolved findings and bounded source delivery, then a compact set of workspace totals, event activity, and open cases. Counts are keyboard-accessible links to their matching views. Findings shown in the overview are a bounded subset; label the badge as rows shown rather than implying it is the total queue. Remove nested row cards inside the main finding/source panels so the two levels of hierarchy remain clear. Keep charts tied to the workspace analytics response and avoid animation that could imply changing telemetry. The mobile navigation drawer behaves as a modal: focus stays inside, Escape closes it, background scroll is locked, and focus returns to the menu trigger. Review the populated experience only with an authorized workspace session; do not generate or fabricate tenant records to create a screenshot.

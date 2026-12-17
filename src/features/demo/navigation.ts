@@ -11,9 +11,9 @@ export const pageInfo = {
 
 export type Page = keyof typeof pageInfo;
 export const navigationGroups: { label: string; pages: Page[] }[] = [
-  { label: 'Sample app', pages: ['Overview', 'Explore'] },
-  { label: 'Review', pages: ['Alerts', 'Cases', 'Guide'] },
-  { label: 'Learn & settings', pages: ['Detections', 'Sources', 'Settings'] },
+  { label: 'Learn & check', pages: ['Overview', 'Guide'] },
+  { label: 'Example activity', pages: ['Explore', 'Alerts', 'Cases'] },
+  { label: 'Reference & settings', pages: ['Detections', 'Sources', 'Settings'] },
 ];
 
 export function pageFromQuery(value: string | null): Page {

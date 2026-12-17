@@ -1,5 +1,9 @@
 # Source Index
 
+## Owner SIEM feature reference (2026-12-12)
+
+- [SentinelOne, “10 Best SIEM Monitoring Tools for 2026”](https://www.sentinelone.com/cybersecurity-101/data-and-ai/siem-monitoring-tools/) (updated 2026-01-16; accessed 2026-12-12): secondary vendor overview describing centralized collection, analytics/correlation, integrations, threat intelligence, and automated response. Used only as a capability checklist for owner-requested product direction. It is marketing content, not independent product evaluation, architecture evidence, or a claim that Veycord implements those features.
+
 ## Huntress commercial feature research (2026-10-28)
 
 See [[../01-Research/Huntress and Commercial Product Roadmap]] and batch010. Public vendor claims are not independent validation.
@@ -161,3 +165,12 @@ The synthetic API is now publicly deployed in a database-free Worker, separate f
 ## Identity selection (2026-10-29)
 
 [[../02-Architecture/Identity Provider Decision]] records current Neon supported plugins/roadmap, Better Auth Hono/PostgreSQL/2FA/session/security documentation and Keycloak deployment/OIDC sources. Package/license/engine/advisory evidence is in docs/audit/identity-selection-dependencies.json. Better Auth1.7.14 was installed only in ignored isolated selection state with scripts disabled; the application package/lockfile and active identity are unchanged. No runtime or MFA verification is implied.
+
+## South African pilot threat briefing research (checked 2026-12-12)
+
+- [Information Regulator of South Africa media statement, 9 Dec 2026](https://inforegulator.org.za/wp-content/uploads/2026/12/FINAL-MEDIA-STATEMENT-SPIKE-IN-DATA-BREACHES-09-DEC-2026.pdf): primary regulator statement on reported breach trends and safeguards; a regulator statement, not Veycord incident data.
+- [CERT-EU Security Advisory 2026-024, 9 Dec 2026](https://www.cert.europa.eu/publications/security-advisories/2026-024/): technical advisory on IIS, .NET Framework, and HTTP.sys vulnerabilities; contains version-specific scope and mitigations.
+- [Associated Press reporting on the Transnet Port Terminals cyberattack, 7 Dec 2026](https://apnews.com/article/south-africa-transnet-port-terminal-cyberattack-8644ef394b3d377544347d763edb3111): secondary reporting; quotes Transnet’s then-current statements, including that there was no initial evidence of compromised data. Incident status may have changed since publication.
+- [South African CSIRT](https://csirt.org.za/) and [CISA Known Exploited Vulnerabilities catalogue](https://www.cisa.gov/known-exploited-vulnerabilities-catalog): ongoing source directories linked from the pilot page; publisher pages control their own update cadence.
+
+These references support an editorial pilot only. Do not imply the links are a machine-updated feed, that Veycord validates publisher claims, or that a reported threat affects a given workspace without tenant-specific evidence.

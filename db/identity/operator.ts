@@ -6,13 +6,13 @@ import { hashPassword } from 'better-auth/crypto'
 
 async function main(){
   const action=process.argv[2]
-  if(!['provision','reset-password','membership'].includes(action))throw new Error('Choose an explicit identity operator action')
+  if(!['provision','reset-password','verify-email','grant-owner-access','membership'].includes(action))throw new Error('Choose an explicit identity operator action')
   const file=requiredEnv('SENTINEL_BOOTSTRAP_FILE')
   const data=JSON.parse(await readOperatorInput(file)) as {email?:string;password?:string;name?:string;role?:string;resetMfa?:boolean;active?:boolean}
   if ((data.active!==undefined && typeof data.active!=='boolean') || (data.resetMfa!==undefined && typeof data.resetMfa!=='boolean'))throw new Error('Recovery and membership flags must be boolean')
   const email=data.email?.trim().toLowerCase()
   if(!email || email.length>254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw new Error('Email is invalid')
-  if(action!=='membership' && (!data.password || data.password.length<14 || data.password.length>128))throw new Error('Password must be14–128 characters')
+  if(action==='reset-password'||action==='provision')if(!data.password || data.password.length<14 || data.password.length>128)throw new Error('Password must be14–128 characters')
   const config=identityConfig({...process.env,SENTINEL_AUTH_ENABLED:'true'})
   if(!config)throw new Error('Identity configuration is missing')
   const admin=new URL(requiredEnv('DATABASE_ADMIN_URL'));admin.searchParams.set('options','-c search_path=sentinel_identity')
@@ -36,7 +36,19 @@ async function main(){
         if(!id)throw new Error('User was not found')
         await client.query('BEGIN')
         try {
-          if(action==='reset-password'){
+          if(action==='verify-email'){
+            await client.query('UPDATE sentinel_identity."user" SET "emailVerified"=true,"updatedAt"=now() WHERE id=$1',[id])
+          } else if(action==='grant-owner-access'){
+            const verified=(await client.query<{emailVerified:boolean}>('SELECT "emailVerified" FROM sentinel_identity."user" WHERE id=$1 FOR UPDATE',[id])).rows[0]?.emailVerified
+            if(!verified)throw new Error('Owner identity must be verified first')
+            const redeemed=(await client.query<{workspaceId:string|null}>('SELECT sentinel_identity.redeem_reserved_signup_invite($1,$2) AS "workspaceId"',[id,email])).rows[0]?.workspaceId
+            if(!redeemed){
+              const workspaceExists=(await client.query('SELECT 1 FROM public.workspaces WHERE id=$1',[config.workspaceId])).rowCount
+              if(!workspaceExists)throw new Error('Configured workspace was not found')
+              await client.query(`INSERT INTO sentinel_identity.memberships(user_id,workspace_id,role,active) VALUES($1,$2,'admin',true)
+                ON CONFLICT(user_id,workspace_id) DO UPDATE SET role='admin',active=true`,[id,config.workspaceId])
+            }
+          } else if(action==='reset-password'){
             await client.query('UPDATE sentinel_identity.account SET password=$1 WHERE "userId"=$2 AND "providerId"=\'credential\'',[await hashPassword(data.password!),id])
             if(data.resetMfa===true){await client.query('DELETE FROM sentinel_identity."twoFactor" WHERE "userId"=$1',[id]);await client.query('UPDATE sentinel_identity."user" SET "twoFactorEnabled"=false WHERE id=$1',[id])}
           } else {
@@ -50,7 +62,8 @@ async function main(){
             await client.query('UPDATE sentinel_identity.memberships SET role=$1,active=$2 WHERE user_id=$3 AND workspace_id=$4',[data.role,data.active!==false,id,config.workspaceId])
           }
           await client.query('DELETE FROM sentinel_identity.session WHERE "userId"=$1',[id])
-          await client.query('INSERT INTO sentinel_identity.security_audit(action,user_id,success) VALUES ($1,$2,true)',[`operator.${action}`,id]);await client.query('COMMIT')
+          const auditAction=action==='grant-owner-access'?'operator.owner_access_granted':`operator.${action}`
+          await client.query('INSERT INTO sentinel_identity.security_audit(action,user_id,success) VALUES ($1,$2,true)',[auditAction,id]);await client.query('COMMIT')
         } catch {await client.query('ROLLBACK');throw new Error('Operator change failed')}
       }
       process.stdout.write('Identity operator action completed. Account holders must sign in and verify MFA.\n')

@@ -6,6 +6,7 @@ import { identityError, createIdentityService } from './identity/service.js'
 import { PostgresStore } from './storage/postgres-store.js'
 import { createCollectorApi } from './collector-api.js'
 import { COLLECTOR_PREFIX } from './collector-contract.js'
+import { KevCatalog } from './kev-catalog.js'
 
 export type ServerEnvironment = Record<string,string | undefined>
 export function createGateway(env: ServerEnvironment = process.env) {
@@ -23,6 +24,7 @@ export function createGateway(env: ServerEnvironment = process.env) {
   let store: PostgresStore | undefined
   let privateApp: ReturnType<typeof createPrivateApi> | undefined
   let collectorApp: ReturnType<typeof createCollectorApi> | undefined
+  let stopKevRefresh: (() => void) | undefined
   if (env.SENTINEL_COLLECTOR_ENABLED !== undefined && !['true','false'].includes(env.SENTINEL_COLLECTOR_ENABLED)) throw new Error('Collector configuration is invalid')
   if (env.SENTINEL_COLLECTOR_ENABLED === 'true' && env.SENTINEL_PRIVATE_ENABLED !== 'true') throw new Error('Collector requires the private workspace')
   if (env.SENTINEL_PRIVATE_ENABLED && !['true','false'].includes(env.SENTINEL_PRIVATE_ENABLED)) throw new Error('Private workspace configuration is invalid')
@@ -33,7 +35,11 @@ export function createGateway(env: ServerEnvironment = process.env) {
     if (!connectionString || !workspaceId || !token || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(workspaceId) || !/^[A-Za-z0-9_-]{43,128}$/.test(token)) throw new Error('Private workspace configuration is incomplete')
     store = new PostgresStore({connectionString,workspaceId,allowLocalInsecure:env.SENTINEL_ALLOW_LOCAL_DATABASE === 'true',identityEnabled:Boolean(identity)})
     if (operatorApiEnabled) privateApp = createPrivateApi({store,token})
-    if (env.SENTINEL_COLLECTOR_ENABLED === 'true') collectorApp = createCollectorApi(store)
+    if (env.SENTINEL_COLLECTOR_ENABLED === 'true') {
+      const kevCatalog = new KevCatalog()
+      stopKevRefresh = kevCatalog.start()
+      collectorApp = createCollectorApi(store, kevCatalog)
+    }
     const dataStore = store
     if (identity) workspaceApp = createPrivateApi({store,token,prefix:'/api/workspace/v1',authenticate:async(c,next)=>{
       try {
@@ -70,6 +76,6 @@ export function createGateway(env: ServerEnvironment = process.env) {
       }
       return publicApp.fetch(request)
     },
-    async close() { await store?.close(); if(identityService) await (await identityService).close() },
+    async close() { stopKevRefresh?.(); await store?.close(); if(identityService) await (await identityService).close() },
   }
 }

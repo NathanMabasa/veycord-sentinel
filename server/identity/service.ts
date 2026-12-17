@@ -9,9 +9,9 @@ import { verifySignupChallenge } from './turnstile.js'
 import { budgetBuckets, clientNetworks, type Budget } from './request-budget.js'
 import { TERMS_VERSION } from './terms.js'
 
-const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/events', '/findings', '/cases', '/members', '/sources'])
+const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/events', '/findings', '/source-health', '/cases', '/members', '/sources'])
 const CASE_ITEM = /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions'])
+const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/request-password-reset','/reset-password','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions'])
 export type WorkspaceRole = 'admin' | 'analyst' | 'viewer'
 const CONFIRMATION_INVALID='This confirmation link is invalid or expired, or it was opened in a different browser from the one used to sign up. Sign up again from this browser to get a new link.'
 const SIGNUP_COOKIE='veycord_signup'
@@ -99,7 +99,8 @@ export async function createIdentityService(config: IdentityConfig) {
       if (url.pathname === '/api/auth/config') {
         if (request.method !== 'GET') return identityError(405,'METHOD_NOT_ALLOWED','Method not allowed')
         const signupEnabled=Boolean(mailer&&config.turnstile)
-        return Response.json({data:{signupEnabled,openSignup:Boolean(signupEnabled&&config.openSignup),termsVersion:TERMS_VERSION,turnstileSiteKey:signupEnabled?config.turnstile!.siteKey:null}},{headers:{'Cache-Control':'no-store'}})
+        const passwordResetEnabled=Boolean(mailer&&config.turnstile)
+        return Response.json({data:{signupEnabled,openSignup:Boolean(signupEnabled&&config.openSignup),passwordResetEnabled,termsVersion:TERMS_VERSION,turnstileSiteKey:passwordResetEnabled?config.turnstile!.siteKey:null}},{headers:{'Cache-Control':'no-store'}})
       }
       if (url.pathname === '/api/session/v1') {
         if (request.method !== 'GET') return identityError(405,'METHOD_NOT_ALLOWED','Method not allowed')
@@ -118,6 +119,22 @@ export async function createIdentityService(config: IdentityConfig) {
       try { const value:unknown=JSON.parse(new TextDecoder().decode(bytes)); if(!value||typeof value!=='object'||Array.isArray(value))throw new Error();body=value as Record<string,unknown> } catch {return identityError(400,'INVALID_REQUEST','Authentication request could not be validated')}
       // Never accept remembered-device bypass or alternate enrollment methods.
       delete body.trustDevice; if(path==='/two-factor/enable')body.method='totp'
+      if(path==='/request-password-reset'||path==='/reset-password'){
+        if(!mailer||!config.turnstile)return identityError(503,'PASSWORD_RESET_UNAVAILABLE','Password recovery is not configured on this installation.')
+        if(path==='/request-password-reset'){
+          const email=typeof body.email==='string'?body.email.trim().toLowerCase():''
+          if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return identityError(400,'INVALID_REQUEST','Enter a valid email address.')
+          const challenge=body.turnstileToken;delete body.turnstileToken
+          if(!await verifySignupChallenge(challenge,config.turnstile.secret,new URL(config.origin).hostname,'password-reset'))return identityError(400,'SECURITY_CHECK_REQUIRED','Complete the security check and try again.')
+          body.email=email
+          const confirmed=(await pool.query<{id:string}>('SELECT id FROM sentinel_identity."user" WHERE email=$1 AND "emailVerified"=true',[email])).rows[0]
+          if(!confirmed){randomBytes(18);await pool.query('SELECT 1 FROM sentinel_identity.verification WHERE identifier=$1 LIMIT 1',['dummy-verification-token']);return Response.json({status:true,message:'If this email exists in our system, check your email for the reset link'},{headers:{'Cache-Control':'no-store'}})}
+        }else{
+          const token=typeof body.token==='string'?body.token:''
+          const newPassword=typeof body.newPassword==='string'?body.newPassword:''
+          if(!/^[A-Za-z0-9]{24}$/.test(token)||newPassword.length<14||newPassword.length>128)return identityError(400,'INVALID_REQUEST','The password reset link or new password is invalid.')
+        }
+      }
       let inviteHash:string|undefined
       let openSignup:{email:string;workspaceName:string;nonce:string}|undefined
       if (path === '/change-password' || path === '/revoke-other-sessions') {
@@ -219,9 +236,9 @@ export async function createIdentityService(config: IdentityConfig) {
         if(!confirmed?.user.twoFactorEnabled) return identityError(503,'MFA_UNAVAILABLE','Sign in again to complete verification')
         await pool.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now(),"lastActiveAt"=now() WHERE id=$1',[confirmed.session.id])
         await audit('mfa.verified',confirmed.user.id,true)
-      } else if(path!=='/sign-up/email'&&path!=='/confirm-email') { await audit(path.replaceAll('/','.').slice(1),actorBefore?.userId??null,result.ok) }
+      } else if(path!=='/sign-up/email'&&path!=='/confirm-email'&&path!=='/request-password-reset'&&path!=='/reset-password') { await audit(path.replaceAll('/','.').slice(1),actorBefore?.userId??null,result.ok) }
       // Better Auth checks the password before email confirmation, so only the password holder sees this.
-      if(path==='/sign-in/email'&&result.status===403)return identityError(403,'EMAIL_NOT_CONFIRMED','Confirm your email address first. A new confirmation link has been sent unless one was sent in the last 5 minutes.')
+      if(path==='/sign-in/email'&&result.status===403)return identityError(403,'EMAIL_NOT_CONFIRMED',mailer?'Confirm your email address first. A new confirmation link has been sent unless one was sent in the last 5 minutes.':'This account needs email confirmation, but email delivery is not configured on this installation. Contact the installation administrator.')
       if(!result.ok)return new Response(JSON.stringify({error:{code:'AUTH_REJECTED',message:result.status===429?'Too many attempts. Wait before trying again.':'The credentials or verification code were not accepted.'}}),{status:result.status>=500?503:result.status,headers:responseHeaders})
       // Opaque cookies handle sessions. Never send the raw library token to the browser JSON client.
       delete data.token; delete data.session; delete data.user

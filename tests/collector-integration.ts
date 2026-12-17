@@ -13,6 +13,8 @@ import { createGateway } from '../server/gateway.js'
 import { collectorTokenHash, newCollectorToken } from '../server/collector-contract.js'
 import { PostgresStore } from '../server/storage/postgres-store.js'
 import { evaluateEvent } from '../server/detections.js'
+import { createCollectorApi, OSV_SCAN_PATH } from '../server/collector-api.js'
+import { parseKevCatalog } from '../server/kev-catalog.js'
 
 const execFile=promisify(execFileCallback)
 export async function exerciseCollectorIntegration(admin:Pool,runtimeUrl:string,cliEnv:NodeJS.ProcessEnv,temp:string) {
@@ -87,6 +89,31 @@ export async function exerciseCollectorIntegration(admin:Pool,runtimeUrl:string,
     try {await assert.rejects(raceStore.ingestFromCollector(collectorTokenHash(credential.token),[event],[evaluateEvent(event)]),/Collector credential/)} finally {await raceStore.close()}
     assert.equal((await send()).status,401)
     assert.equal((await admin.query('SELECT count(*) FROM events WHERE workspace_id=$1',[workspace])).rows[0].count,'3')
+    const osvWorkspace = randomUUID()
+    const osvToken = newCollectorToken()
+    await admin.query('INSERT INTO workspaces (id,name) VALUES ($1,$2)', [osvWorkspace, 'Synthetic OSV workspace'])
+    await admin.query("INSERT INTO collector_credentials (id,workspace_id,source,token_hash,expires_at) VALUES ($1,$2,'osv-scanner',$3,now()+interval '1 hour')",
+      [randomUUID(), osvWorkspace, collectorTokenHash(osvToken)])
+    const osvStore = new PostgresStore({ connectionString: runtimeUrl, workspaceId: workspace, allowLocalInsecure: true })
+    try {
+      const now = new Date()
+      const catalog = parseKevCatalog({ catalogVersion: now.toISOString().slice(0,10).replaceAll('-', '.'),
+        dateReleased: now.toISOString(), count: 1, vulnerabilities: [{ cveID: 'CVE-2025-12345', dateAdded: now.toISOString().slice(0,10) }] }, now.getTime())
+      const osv = createCollectorApi(osvStore, { state: async () => ({ state: 'fresh', snapshot: catalog }) })
+      const report = { application: 'sample-app', scanId: randomUUID(), scannedAt: now.toISOString(), scannerVersion: '2.1.0',
+        report: { results: [{ packages: [{ package: { name: 'sample-package', version: '1.0.0', ecosystem: 'npm' },
+          vulnerabilities: [{ id: 'OSV-FIXTURE-1', aliases: ['CVE-2025-12345', 'CVE-2025-12346'] }] }] }] } }
+      const sendOsv = () => osv.request(OSV_SCAN_PATH, { method: 'POST',
+        headers: { authorization: `Bearer ${osvToken}`, 'content-type': 'application/json' }, body: JSON.stringify(report) })
+      const accepted = await sendOsv()
+      assert.equal(accepted.status, 202)
+      assert.equal((await accepted.json()).data.findings, 1)
+      const retry = await sendOsv()
+      assert.equal(retry.status, 202)
+      assert.equal((await retry.json()).data.duplicates, 2)
+      assert.equal(await osvStore.runInWorkspace(osvWorkspace, async () => (await osvStore.listFindings(10)).length), 1)
+      assert.equal((await osvStore.listFindings(10)).some(finding => finding.ruleId === 'VC-007'), false)
+    } finally { await osvStore.close() }
     if(process.env.SENTINEL_COLLECTOR_BROWSER_AUDIT==='true' || process.env.SENTINEL_BROWSER_AUDIT==='true') {
       const browser=await execFile(process.env.SENTINEL_TEST_PYTHON??'python3',['scripts/collector_browser_audit.py'],{env:{PATH:process.env.PATH,VEYCORD_AUDIT_URL:`http://127.0.0.1:${address.port}`,SENTINEL_AUDIT_TOKEN:'a'.repeat(48)},timeout:30000})
       assert.match(browser.stdout,/"passed": true/)

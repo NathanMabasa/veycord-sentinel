@@ -31,6 +31,7 @@ export type CaseActivity = { id: string; kind: 'created' | 'note' | 'status' | '
 export type CaseReport = { generatedAt: string; case: StoredCase; activity: CaseActivity[]; linkedFinding: StoredFinding | null; linkedEvent: StoredEvent | null }
 export type WorkspaceMember = { id: string; name: string; role: 'admin' | 'analyst' | 'viewer' }
 export type CollectorSource = { id: string; source: string; createdAt: string; expiresAt: string; revokedAt: string | null }
+export type SourceHealth = { source: string; eventsLast24Hours: number; lastReceivedAt: string | null; credentialStatus: 'active' | 'expired' | 'revoked' | 'unmanaged' }
 export type EventQuery = { q?: string; source?: string; severity?: SeverityLevel; from: string; to: string; limit: number; cursor?: string }
 export type PageResult<T> = { data: T[]; nextCursor: string | null }
 export type StoreSummary = { eventCount: number; findingCount: number; openCaseCount: number; latestEventAt: string | null }
@@ -43,6 +44,7 @@ export interface DataStore {
   listCases(limit: number): Promise<StoredCase[]>
   listMembers(): Promise<WorkspaceMember[]>
   listCollectorSources(): Promise<CollectorSource[]>
+  listSourceHealth(): Promise<SourceHealth[]>
   issueCollectorSource(input: { source: string; tokenHash: string; ttlHours: number; id: string }): Promise<CollectorSource | null>
   revokeCollectorSource(id: string): Promise<boolean>
   createCase(input: { title: string; note: string; findingId?: string }, actorId?: string): Promise<StoredCase>

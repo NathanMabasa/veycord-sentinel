@@ -9,8 +9,8 @@ COMPOSE=(sudo docker compose -f infra/compose.production.yml)
   echo "Required runtime/operations environment files are missing; no deployment was run." >&2
   exit 1
 }
-[[ -f db/migrations/009_workspace_collector_management.sql ]] || {
-  echo "Collector management migration is missing; no deployment was run." >&2
+[[ -f db/migrations/009_workspace_collector_management.sql && -f db/identity/009_password_reset.sql ]] || {
+  echo "Required application migrations are missing; no deployment was run." >&2
   exit 1
 }
 
@@ -20,7 +20,7 @@ sudo -v
 # Keep a private pre-migration database snapshot on the VPS before changing schema.
 backup_dir=.data/backups
 install -d -m 700 "$backup_dir"
-backup_file="$backup_dir/pre-collector-management-$(date -u +%Y%m%dT%H%M%SZ).dump"
+backup_file="$backup_dir/pre-private-app-update-$(date -u +%Y%m%dT%H%M%SZ).dump"
 backup_partial="$backup_file.partial"
 if ! "${COMPOSE[@]}" exec -T database pg_dump -h /var/run/postgresql -p 54329 -U postgres -d veycord -Fc > "$backup_partial"; then
   python3 - "$backup_partial" <<'PY'
@@ -41,12 +41,23 @@ PY
   echo "Database backup is empty; migration and app deployment were stopped." >&2
   exit 1
 }
+# Verify that PostgreSQL can read the archive before migrations begin.
+if ! "${COMPOSE[@]}" exec -T database pg_restore --list < "$backup_partial" >/dev/null; then
+  python3 - "$backup_partial" <<'PY'
+from pathlib import Path
+import sys
+Path(sys.argv[1]).unlink(missing_ok=True)
+PY
+  echo "Database backup could not be read; migration and app deployment were stopped." >&2
+  exit 1
+fi
 mv "$backup_partial" "$backup_file"
 chmod 600 "$backup_file"
 
-# Apply only the additive, reviewed collector-management migration.
+# Apply additive telemetry and identity migrations before rebuilding the app.
 "${COMPOSE[@]}" --profile operations build operations
 "${COMPOSE[@]}" --profile operations run --rm operations run db:migrate
+"${COMPOSE[@]}" --profile operations run --rm operations run identity:setup
 
 # Enable collector intake only after the migration succeeds. Preserve all other
 # runtime settings and the existing file's owner and permissions.
@@ -106,13 +117,24 @@ if [[ "$state" != healthy ]]; then
 fi
 
 login_status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://app.veycordsentinel.com/account)
+auth_config=$(curl -sS --max-time 20 https://app.veycordsentinel.com/api/auth/config)
 favicon_headers=$(curl -sS -D - -o /dev/null --max-time 20 "https://app.veycordsentinel.com/favicon.svg?deploy_check=$(date +%s)")
 favicon_type=$(printf '%s\n' "$favicon_headers" | awk 'tolower($1) == "content-type:" { print tolower($2); exit }')
-if [[ "$login_status" != 200 || "$favicon_type" != image/svg+xml* ]]; then
-  echo "App is healthy but public login/favicon verification did not pass. Review Cloudflare routing and app headers." >&2
+if [[ "$login_status" != 200 || "$favicon_type" != image/svg+xml* ]] || ! AUTH_CONFIG="$auth_config" python3 - <<'PY'
+import json
+import os
+try:
+    config = json.loads(os.environ['AUTH_CONFIG'])['data']
+    assert isinstance(config, dict)
+    assert config.get('openSignup') is False
+except (KeyError, TypeError, ValueError, AssertionError):
+    raise SystemExit(1)
+PY
+then
+  echo "App is healthy but private auth/login or favicon verification did not pass. Review Tunnel routing and app configuration." >&2
   exit 1
 fi
 
-printf 'App deployment healthy. Login HTTP %s; favicon type %s. Private database backup: %s\n' \
+printf 'Private app deployment healthy. Login HTTP %s; favicon type %s. Private pre-migration backup: %s\n' \
   "$login_status" "$favicon_type" "$backup_file"
 echo "Collector intake is enabled with the existing per-credential limits. Keep access invitation-only and use synthetic data for the trial."

@@ -26,6 +26,7 @@ Veycord should win on clarity, local-first trust, and a useful fix-and-verify lo
 - **Practice:** learn with the clearly synthetic sample shop and authored source examples.
 - **Check a project (prototype):** select a bounded set of supported text source files for in-browser pattern checks. No directory traversal, server upload, crawling, or persistence.
 - **Review activity:** optionally use the separate private Sentinel workspace or WordPress connector for supported runtime events. This is not connected to the sample shop.
+- **Review a URL:** the private workspace can inspect a pasted HTTP(S) address locally for a short list of structural signals. It never requests, crawls, or resolves the destination; it does not assess the deployed website.
 
 ## First prototype: local source pattern review
 
@@ -51,7 +52,7 @@ Results contain rule ID, basename, line number, finding title, reason to review,
 - Unsupported or oversized selections fail with a useful message and no partial misleading “clean” result.
 - Result evidence never includes arbitrary source lines or matched secret values.
 - Keyboard, screen-reader status, narrow-screen layout, and file-input behavior are usable.
-- No network request, backend storage, browser persistence, AI call, automatic patch, URL scan, or telemetry collection is added.
+- No network request, backend storage, browser persistence, AI call, automatic patch, or telemetry collection is added by the project source checker. The separate workspace URL review is limited to parsing address structure and does not scan a website.
 
 ### Milestone 1 — rule quality and catalog (2026-11-30)
 

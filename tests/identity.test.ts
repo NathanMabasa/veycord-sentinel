@@ -43,12 +43,12 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
   async function signIn(role:string){await resetBudgets();const user=users[role];const client=new Client();const login=await client.request('/api/auth/sign-in/email',{email:user.email,password:user.password,trustDevice:true});assert.equal(login.status,200);assert.equal((await login.json()).twoFactorRedirect,true);assert.equal((await client.request('/api/workspace/v1/summary')).status,401);assert.equal((await client.request('/api/auth/two-factor/verify-totp',{code:totp(user.secret),trustDevice:true})).status,200);return client}
   try {
     await t.test('identity schema upgrades from version one, is idempotent and rejects unknown versions',async()=>{
-      await admin.query('DROP FUNCTION IF EXISTS sentinel_identity.signup_invite_valid(text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.issue_signup_invite(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.reserve_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_reserved_signup_invite(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_open_signup_slot(integer);DROP FUNCTION IF EXISTS sentinel_identity.release_open_signup_slot();DROP FUNCTION IF EXISTS sentinel_identity.release_unconfirmed_open_signup(text);DROP FUNCTION IF EXISTS sentinel_identity.open_signup_confirmation_allowed(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_verification_send(text);DROP FUNCTION IF EXISTS sentinel_identity.record_open_signup(text,text,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.provision_open_signup_workspace(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_expired_open_signups();DROP FUNCTION IF EXISTS sentinel_identity.claim_existing_account_notice(text);DROP TABLE IF EXISTS sentinel_identity.open_signups,sentinel_identity.open_signup_daily,sentinel_identity.existing_account_notices,sentinel_identity.verification_sends;DROP TABLE IF EXISTS sentinel_identity.signup_invites CASCADE;DROP TABLE IF EXISTS sentinel_identity.workspace_directory CASCADE;DROP TABLE sentinel_identity.workspace_budget');await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version>1')
+      await admin.query('DROP FUNCTION IF EXISTS sentinel_identity.signup_invite_valid(text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.issue_signup_invite(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.reserve_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_reserved_signup_invite(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_open_signup_slot(integer);DROP FUNCTION IF EXISTS sentinel_identity.release_open_signup_slot();DROP FUNCTION IF EXISTS sentinel_identity.release_unconfirmed_open_signup(text);DROP FUNCTION IF EXISTS sentinel_identity.open_signup_confirmation_allowed(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_verification_send(text);DROP FUNCTION IF EXISTS sentinel_identity.claim_password_reset_send(text);DROP FUNCTION IF EXISTS sentinel_identity.record_open_signup(text,text,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.provision_open_signup_workspace(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_expired_open_signups();DROP FUNCTION IF EXISTS sentinel_identity.claim_existing_account_notice(text);DROP TABLE IF EXISTS sentinel_identity.open_signups,sentinel_identity.open_signup_daily,sentinel_identity.existing_account_notices,sentinel_identity.verification_sends,sentinel_identity.password_reset_sends;DROP TABLE IF EXISTS sentinel_identity.signup_invites CASCADE;DROP TABLE IF EXISTS sentinel_identity.workspace_directory CASCADE;DROP TABLE sentinel_identity.workspace_budget');await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version>1')
       await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)
       await fixture.setup();await fixture.setup()
-      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8])
-      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (9)')
-      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=9')}
+      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8,9])
+      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (10)')
+      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=10')}
     })
     await t.test('anonymous, alternative routes, origin, content type and body bounds fail closed',async()=>{
       const client=new Client();assert.equal((await client.request('/api/workspace/v1/summary')).status,401)
@@ -82,6 +82,38 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       assert.equal((await client.request('/api/workspace/v1/summary')).status,200)
       const metadata=await (await client.request('/api/session/v1')).json();assert.equal(metadata.data.role,role);assert.equal(metadata.data.mfa,true);assert.ok(!JSON.stringify(metadata).includes('token'))
       users[role]={email,password,id,secret,codes:setup.backupCodes,client}
+    })
+    await t.test('offline operator can verify a specifically approved owner email without opening signup',async()=>{
+      const email='offline-verified-owner@example.test',password=randomBytes(24).toString('base64url')
+      await operator('provision',{email,password,name:'Synthetic verified owner',role:'viewer'})
+      await admin.query('UPDATE sentinel_identity."user" SET "emailVerified"=false WHERE email=$1',[email])
+      await resetBudgets()
+      const blocked=await new Client().request('/api/auth/sign-in/email',{email,password})
+      assert.equal(blocked.status,403)
+      assert.match((await blocked.json()).error.message,/email delivery is not configured/)
+      await operator('verify-email',{email})
+      assert.equal((await admin.query('SELECT "emailVerified" FROM sentinel_identity."user" WHERE email=$1',[email])).rows[0].emailVerified,true)
+      assert.equal((await admin.query('SELECT count(*) FROM sentinel_identity.session s JOIN sentinel_identity."user" u ON u.id=s."userId" WHERE u.email=$1',[email])).rows[0].count,'0','verification revokes any existing session')
+      assert.ok((await admin.query("SELECT 1 FROM sentinel_identity.security_audit a JOIN sentinel_identity.\"user\" u ON u.id=a.user_id WHERE a.action='operator.verify-email' AND a.success=true AND u.email=$1",[email])).rowCount)
+      await resetBudgets()
+      assert.equal((await new Client().request('/api/auth/sign-in/email',{email,password})).status,200)
+    })
+    await t.test('offline owner access requires verified email, grants the configured workspace and revokes sessions',async()=>{
+      const email='offline-owner-access@example.test',password=randomBytes(24).toString('base64url')
+      await operator('provision',{email,password,name:'Synthetic workspace owner',role:'viewer'})
+      const userId=(await admin.query('SELECT id FROM sentinel_identity."user" WHERE email=$1',[email])).rows[0].id as string
+      await admin.query('DELETE FROM sentinel_identity.memberships WHERE user_id=$1',[userId])
+      await admin.query('UPDATE sentinel_identity."user" SET "emailVerified"=false WHERE id=$1',[userId])
+      await assert.rejects(operator('grant-owner-access',{email}),/Identity action failed/)
+      assert.equal((await admin.query('SELECT count(*) FROM sentinel_identity.memberships WHERE user_id=$1',[userId])).rows[0].count,'0','an unverified account cannot be granted workspace access')
+      await operator('verify-email',{email})
+      const client=new Client();assert.equal((await client.request('/api/auth/sign-in/email',{email,password})).status,200)
+      await operator('grant-owner-access',{email})
+      const membership=(await admin.query('SELECT role,active FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2',[userId,fixture.workspaceId])).rows[0]
+      assert.deepEqual(membership,{role:'admin',active:true})
+      assert.equal((await client.request('/api/workspace/v1/summary')).status,401,'owner access changes revoke the old session')
+      assert.ok((await admin.query("SELECT 1 FROM sentinel_identity.security_audit WHERE action='operator.owner_access_granted' AND user_id=$1 AND success=true",[userId])).rowCount)
+      await admin.query('DELETE FROM sentinel_identity."user" WHERE id=$1',[userId])
     })
     await t.test('workspace selection is membership-checked and scopes PostgreSQL RLS per request',async()=>{
       const alternate=randomUUID()
@@ -121,7 +153,7 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       const mail:{to:string;text:string}[]=[];const realFetch=globalThis.fetch
       globalThis.fetch=async(input,init)=>{
         const target=input instanceof Request?input.url:String(input)
-        if(target==='https://challenges.cloudflare.com/turnstile/v0/siteverify'){const response=new URLSearchParams(String(init?.body)).get('response');return Response.json({success:response==='synthetic-pass',hostname:new URL(origin).hostname,action:'signup'})}
+        if(target==='https://challenges.cloudflare.com/turnstile/v0/siteverify'){const response=new URLSearchParams(String(init?.body)).get('response');return Response.json({success:response==='synthetic-pass'||response==='synthetic-reset-pass',hostname:new URL(origin).hostname,action:response==='synthetic-pass'?'signup':'password-reset'})}
         if(/^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[a-f0-9]{32}\/email\/sending\/send$/.test(target)){const message=JSON.parse(String(init?.body)) as {to:string;text:string};mail.push(message);return Response.json({success:true,result:{delivered:[message.to]}})}
         throw new Error('Unexpected outbound request in identity test')
       }
@@ -185,7 +217,7 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       const mail:{to:string;subject:string;text:string}[]=[];const realFetch=globalThis.fetch
       globalThis.fetch=async(input,init)=>{
         const target=input instanceof Request?input.url:String(input)
-        if(target==='https://challenges.cloudflare.com/turnstile/v0/siteverify'){const response=new URLSearchParams(String(init?.body)).get('response');return Response.json({success:response==='synthetic-pass',hostname:new URL(origin).hostname,action:'signup'})}
+        if(target==='https://challenges.cloudflare.com/turnstile/v0/siteverify'){const response=new URLSearchParams(String(init?.body)).get('response');return Response.json({success:response==='synthetic-pass'||response==='synthetic-reset-pass',hostname:new URL(origin).hostname,action:response==='synthetic-reset-pass'?'password-reset':'signup'})}
         if(/^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[a-f0-9]{32}\/email\/sending\/send$/.test(target)){const message=JSON.parse(String(init?.body)) as {to:string;subject:string;text:string};mail.push(message);return Response.json({success:true,result:{delivered:[message.to]}})}
         throw new Error('Unexpected outbound request in identity test')
       }
@@ -199,7 +231,7 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       const terms=(await (await new Client(open).request('/api/auth/config')).json()).data
       const signup=(client:Client,email:string,extra:Record<string,unknown>={})=>client.request('/api/auth/sign-up/email',{email,name:'Synthetic founder',password:'synthetic-open-signup-password',workspaceName:'Synthetic Security Team',acceptedTerms:terms.termsVersion,turnstileToken:'synthetic-pass',...extra})
       try {
-        await admin.query('TRUNCATE sentinel_identity.open_signup_daily,sentinel_identity.verification_sends')
+        await admin.query('TRUNCATE sentinel_identity.open_signup_daily,sentinel_identity.verification_sends,sentinel_identity.password_reset_sends')
         assert.equal(terms.openSignup,true)
         assert.match(terms.termsVersion,/^\d{4}-\d{2}-\d{2}$/)
         assert.equal((await (await new Client(invitationOnly).request('/api/auth/config')).json()).data.openSignup,false)
@@ -300,6 +332,73 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         assert.equal(await count('SELECT count(*) FROM sentinel_identity."user" WHERE email=$1',['cap-over@open.example.test']),0)
       } finally { await settle(); globalThis.fetch=realFetch }
     })
+    await t.test('password reset needs a confirmed address, a bot check and a single-use link, and signs out every session',async()=>{
+      const delivery={SENTINEL_TURNSTILE_SITE_KEY:'synthetic_site_key_000000',SENTINEL_TURNSTILE_SECRET:'synthetic_turnstile_secret_000',SENTINEL_CLOUDFLARE_ACCOUNT_ID:'0123456789abcdef0123456789abcdef',SENTINEL_CLOUDFLARE_EMAIL_TOKEN:'synthetic-email-token-0000000',SENTINEL_EMAIL_FROM:'accounts@veycordsentinel.com'}
+      const open=createGateway({...env,...delivery,SENTINEL_OPEN_SIGNUP:'true'})
+      const mail:{to:string;subject:string;text:string;html:string}[]=[];const realFetch=globalThis.fetch
+      globalThis.fetch=async(input,init)=>{
+        const target=input instanceof Request?input.url:String(input)
+        if(target==='https://challenges.cloudflare.com/turnstile/v0/siteverify'){const response=new URLSearchParams(String(init?.body)).get('response');return Response.json({success:response==='synthetic-pass'||response==='synthetic-reset-pass',hostname:new URL(origin).hostname,action:response==='synthetic-reset-pass'?'password-reset':'signup'})}
+        if(/^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[a-f0-9]{32}\/email\/sending\/send$/.test(target)){const message=JSON.parse(String(init?.body)) as {to:string;subject:string;text:string;html:string};mail.push(message);return Response.json({success:true,result:{delivered:[message.to]}})}
+        throw new Error('Unexpected outbound request in identity test')
+      }
+      const settle=()=>new Promise(resolve=>setTimeout(resolve,150))
+      const mailTo=(address:string,subject:RegExp)=>mail.filter(item=>item.to===address&&subject.test(item.subject))
+      const waitForMail=async(address:string,subject:RegExp)=>{for(let attempt=0;attempt<50;attempt++){const message=mailTo(address,subject).at(-1);if(message)return message;await new Promise(resolve=>setTimeout(resolve,20))}throw new Error('Expected email was not sent')}
+      const linkParam=(message:{text:string},name:string)=>new URLSearchParams(new URL(message.text.match(/https?:\/\/\S+/)![0]).hash.slice(1)).get(name)!
+      const terms=(await (await new Client(open).request('/api/auth/config')).json()).data
+      const requestReset=(email:string,extra:Record<string,unknown>={})=>new Client(open).request('/api/auth/request-password-reset',{email,turnstileToken:'synthetic-reset-pass',...extra})
+      const signIn=(client:Client,email:string,password:string)=>client.request('/api/auth/sign-in/email',{email,password})
+      const address='reset@open.example.test',oldPassword='synthetic-reset-old-password',newPassword='synthetic-reset-new-password'
+      try {
+        await admin.query('TRUNCATE sentinel_identity.open_signup_daily,sentinel_identity.verification_sends,sentinel_identity.password_reset_sends')
+        const founder=new Client(open)
+        assert.equal((await founder.request('/api/auth/sign-up/email',{email:address,name:'Synthetic reset user',password:oldPassword,workspaceName:'Synthetic Reset Team',acceptedTerms:terms.termsVersion,turnstileToken:'synthetic-pass'})).status,200)
+        assert.equal((await founder.request('/api/auth/confirm-email',{token:linkParam(await waitForMail(address,/^Confirm/),'confirm-email')})).status,200)
+        await resetBudgets()
+        const before=new Client(open)
+        assert.equal((await signIn(before,address,oldPassword)).status,200)
+        assert.equal((await (await before.request('/api/session/v1')).json()).data.email,address)
+        // An unconfirmed account gets no reset mail: confirming the address is the only way in for an unproven owner.
+        assert.equal((await new Client(open).request('/api/auth/sign-up/email',{email:'unconfirmed@open.example.test',name:'Synthetic unconfirmed',password:oldPassword,workspaceName:'Synthetic Team',acceptedTerms:terms.termsVersion,turnstileToken:'synthetic-pass'})).status,200)
+        await resetBudgets()
+        assert.equal((await requestReset(address,{turnstileToken:'synthetic-fail'})).status,400,'the bot check applies')
+        for(const email of ['not-an-address',42,'x'.repeat(250)+'@example.test'])assert.equal((await requestReset(email as string)).status,400)
+        const known=await requestReset(address),unknown=await requestReset('nobody@open.example.test'),unconfirmed=await requestReset('unconfirmed@open.example.test')
+        assert.equal(known.status,200);assert.equal(unknown.status,200);assert.equal(unconfirmed.status,200)
+        const knownBody=await known.json()
+        assert.deepEqual(knownBody,await unknown.json(),'known and unknown addresses get the same answer');assert.deepEqual(knownBody,await unconfirmed.json())
+        const resetMail=await waitForMail(address,/reset/i)
+        await settle()
+        assert.equal(mailTo('nobody@open.example.test',/./).length,0)
+        assert.equal(mailTo('unconfirmed@open.example.test',/reset/i).length,0,'unconfirmed accounts get no reset link')
+        assert.doesNotMatch(resetMail.text+resetMail.html,/Synthetic reset user/,'the typed name never appears in reset mail')
+        const token=linkParam(resetMail,'reset-password')
+        assert.match(token,/^[A-Za-z0-9]{24}$/)
+        assert.ok(resetMail.text.includes(`${origin}/account#reset-password=`),'the token travels in the fragment, never in a query string')
+        // More requests within five minutes send nothing more.
+        await resetBudgets()
+        for(let i=0;i<3;i++)assert.equal((await requestReset(address)).status,200)
+        await settle()
+        assert.equal(mailTo(address,/reset/i).length,1,'reset mail is throttled per address')
+        await resetBudgets()
+        assert.equal((await new Client(open).request('/api/auth/reset-password',{token,newPassword:'too-short'})).status,400,'the password policy applies')
+        assert.equal((await new Client(open).request('/api/auth/reset-password',{token:'A'.repeat(24),newPassword})).status,400,'an unknown token is refused')
+        assert.equal((await new Client(open).request('/api/auth/reset-password',{token:'../'+token,newPassword})).status,400,'a malformed token is refused')
+        assert.equal((await new Client(open).request('/api/auth/reset-password',{token,newPassword})).status,200)
+        assert.equal((await new Client(open).request('/api/auth/reset-password',{token,newPassword:'synthetic-reset-third-password'})).status,400,'a reset link works once')
+        assert.equal((await (await before.request('/api/session/v1')).json()).data,null,'a reset signs out every existing session')
+        await resetBudgets()
+        assert.equal((await signIn(new Client(open),address,oldPassword)).status,401,'the old password stops working')
+        assert.equal((await signIn(new Client(open),address,newPassword)).status,200,'the new password works')
+        await waitForMail(address,/password was changed/i)
+        assert.equal(await (async()=>Number((await admin.query(`SELECT count(*) FROM sentinel_identity.security_audit WHERE action='password.reset' AND success=true`)).rows[0].count))(),1)
+      } finally { await settle(); globalThis.fetch=realFetch }
+    })
+    await t.test('password reset is unavailable without email delivery',async()=>{
+      await resetBudgets()
+      for(const path of ['/api/auth/request-password-reset','/api/auth/reset-password'])assert.equal((await new Client().request(path,{email:'admin@example.test',token:'A'.repeat(24),newPassword:'synthetic-password-value'})).status,503)
+    })
     await t.test('workspace source keys require an administrator, fresh MFA, one-time secret display and can be revoked',async()=>{
       const adminClient=await signIn('admin')
       const sourceName='synthetic-wordpress-trial'
@@ -327,6 +426,12 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         const eventResponse=await enabledGateway.fetch(new Request(origin+'/api/collector/v1/events',{method:'POST',headers:{authorization:`Bearer ${issuedBody.data.token}`,'content-type':'application/json'},body:JSON.stringify({events:[{eventId:'synthetic-managed-source',timestamp:new Date().toISOString(),event:'Synthetic web connection check',source:sourceName,host:'trial.example.test',severity:'low'}]})}))
         assert.equal(eventResponse.status,202)
         assert.equal((await admin.query('SELECT count(*) FROM public.events WHERE workspace_id=$1 AND source=$2',[fixture.workspaceId,sourceName])).rows[0].count,'1')
+        const health=await enabledAdmin.request('/api/workspace/v1/source-health')
+        assert.equal(health.status,200)
+        const healthBody=await health.json() as {data:{enabled:boolean;windowHours:number;sources:{source:string;eventsLast24Hours:number;credentialStatus:string}[]}}
+        assert.equal(healthBody.data.enabled,true);assert.equal(healthBody.data.windowHours,24)
+        assert.ok(healthBody.data.sources.some(row=>row.source===sourceName&&row.eventsLast24Hours===1&&row.credentialStatus==='active'))
+        for(const role of ['analyst','viewer'])assert.equal((await users[role].client.request('/api/workspace/v1/source-health')).status,200)
         await admin.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now()-interval \'6 minutes\' WHERE "userId"=$1',[adminUser.id])
         const stale=await enabledAdmin.request('/api/workspace/v1/sources',{source:'stale-mfa-test',ttlHours:24})
         assert.equal(stale.status,403)

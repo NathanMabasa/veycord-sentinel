@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, BookOpen, Check, Copy, Download, ExternalLink, Github, Terminal } from 'lucide-react'
+import { ArrowRight, BookOpen, Check, Copy, Download, ExternalLink, Github, ShieldCheck, Terminal } from 'lucide-react'
 import { PageFrame } from './SitePages'
 import { appConfig } from '../../config'
 import { connectionCheckBatch, connectionCommand, connectionOrigin } from './connection-setup'
@@ -21,25 +21,32 @@ function CommandBlock({ title, value }: { title: string; value: string }) {
 
 export function GetStartedPage() {
   const localCommands = `git clone ${appConfig.githubUrl}.git veycord-sentinel\ncd veycord-sentinel\nnpm ci\nnpm run dev`
-  return <PageFrame eyebrow="GET STARTED" title="Start with a private workspace." lead="Veycord is an invitation-only application. Run it on infrastructure you control, then let your workspace administrator configure application connections.">
+  return <PageFrame eyebrow="GET STARTED" title="Learn first. Connect when you’re ready." lead="Try the sample shop and check supported project files in your browser. Monitoring site activity is a separate path that needs a private Veycord workspace and an explicit connection.">
     <div className="onboarding-paths">
       <section className="onboarding-path" aria-labelledby="workspace-path-title">
-        <span className="onboarding-status">Invite-only</span><h2 id="workspace-path-title">Sign in to the application</h2>
-        <p>Your administrator creates your account and sends a private one-time invitation. After sign-in, set up an authenticator before accessing workspace data.</p>
-        <ul><li><Check size={17} />Password sign-in with MFA</li><li><Check size={17} />Workspace role checked on requests</li><li><Check size={17} />No public self-service signup</li></ul>
-        <a className="button button-primary" href="https://app.veycordsentinel.com/account">Open Veycord Sentinel <ArrowRight size={17} /></a>
-        <p className="onboarding-note">Ask your workspace administrator for an invitation.</p>
+        <span className="onboarding-status">Start here</span><h2 id="workspace-path-title">Learn and check a sample web app</h2>
+        <p>Explore TinyCart, then review a small set of supported project files in your browser. Selected source files stay in the current browser session; these focused checks are not a full security scan.</p>
+        <ul><li><Check size={17} />No account needed for the sample</li><li><Check size={17} />Plain-English review prompts</li><li><Check size={17} />No code upload or automatic changes</li></ul>
+        <Link className="button button-primary" to="/demo">Open the sample workspace <ArrowRight size={17} /></Link>
+        <p className="onboarding-note">Sample computer activity is separate from the TinyCart learning checks.</p>
       </section>
       <section className="onboarding-path" id="self-host" aria-labelledby="self-host-title">
-        <span className="onboarding-status">Open-source</span><h2 id="self-host-title">Run it yourself</h2>
-        <p>Use the same application with the private Node API and PostgreSQL. Your configuration and records stay on your infrastructure.</p>
-        <ul><li><Check size={17} />Apache-2.0 application source</li><li><Check size={17} />PostgreSQL storage and migrations</li><li><Check size={17} />Invitation-based accounts and MFA</li></ul>
+        <span className="onboarding-status">Account required</span><h2 id="self-host-title">Monitor connected activity</h2>
+        <p>Send selected server-side events from a supported source to a private Sentinel workspace. Monitoring does not scan or repair your site code.</p>
+        <ul><li><Check size={17} />Email confirmation before account access</li><li><Check size={17} />Authenticator setup before workspace access</li><li><Check size={17} />Signup availability is controlled by the installation</li></ul>
+        <a className="button button-primary" href="https://app.veycordsentinel.com/account?mode=signup">Sign up or sign in <ArrowRight size={17} /></a>
+        <p className="onboarding-note">If sign-up is closed, the account page explains how to request access. New accounts need email confirmation and MFA before workspace data is available.</p>
+      </section>
+      <section className="onboarding-path onboarding-path--self-host" aria-labelledby="self-host-run-title">
+        <span className="onboarding-status">Open-source</span><h2 id="self-host-run-title">Run Veycord yourself</h2>
+        <p>Host the application and PostgreSQL on infrastructure you control. Review the deployment guide and security limits before using real data.</p>
+        <ul><li><Check size={17} />Apache-2.0 application source</li><li><Check size={17} />PostgreSQL storage and migrations</li><li><Check size={17} />No managed hosting implied</li></ul>
         <div className="onboarding-actions"><a className="button button-primary" href={appConfig.sourceZipUrl}><Download size={17} />Download source ZIP</a><a className="button button-dark-outline" href={appConfig.githubUrl} target="_blank" rel="noreferrer"><Github size={17} />View on GitHub</a></div>
         <p className="onboarding-note">Source code, not a managed SaaS account. Review the deployment and security gates before using real data.</p>
       </section>
     </div>
     <section className="onboarding-install" aria-labelledby="install-title">
-      <div><h2 id="install-title">Connect a web application</h2><p>Keep the collector key on your application server. Send only selected events, using stable event IDs and a bounded retry queue.</p><ol><li>Ask an administrator to issue a source-bound credential.</li><li>Store it in the hosting platform’s server-side secrets.</li><li>Send a synthetic check, then verify it in the workspace.</li><li>Choose event fields and retention with your team.</li></ol>
+      <div><h2 id="install-title">Connect runtime activity</h2><p>When you’re ready to monitor activity, keep the collector key on your application server. Send only selected events, using stable event IDs and a bounded retry queue.</p><ol><li>Ask an administrator to issue a source-bound credential.</li><li>Store it in the hosting platform’s server-side secrets.</li><li>Send a synthetic check, then verify it in the workspace.</li><li>Choose event fields and retention with your team.</li></ol>
         <div className="onboarding-actions"><a href={`${appConfig.githubUrl}/blob/main/docs/PRIVATE-WORKSPACE.md`} target="_blank" rel="noreferrer"><BookOpen size={17} />Private setup guide <ExternalLink size={14} /></a><Link to="/integrations">Browse integrations <ArrowRight size={16} /></Link></div>
       </div><CommandBlock title="Run locally" value={localCommands} />
     </section>
@@ -49,6 +56,7 @@ export function GetStartedPage() {
 
 const plannedSources = [
   ['WordPress activity', 'Alpha plugin', 'Send a small, privacy-minimized set of sign-in and site administration events to your private collector. This reports activity; it does not scan or repair WordPress.'],
+  ['VPN connection activity', 'Candidate', 'A future connector could bring selected sign-in and connection records from a VPN you already use into Sentinel. This would monitor VPN activity; it would not provide a VPN service or route your internet traffic.'],
   ['Linux authentication logs', 'Parser planned', 'Normalize authentication fields into the HTTP event contract. No automatic file collector is included.'],
   ['Windows event logs', 'Collector planned', 'An established collector and reviewed event mappings are needed before automatic collection.'],
   ['Firewall and network logs', 'Parser planned', 'Vendor-specific formats and network-flow mappings need representative fixtures and validation.'],
@@ -60,6 +68,10 @@ export function ConnectionsPage() {
     <section className="connection-primary" aria-labelledby="http-connection-title">
       <div className="connection-primary__icon"><Terminal size={25} /></div><div><span className="onboarding-status">Available for self-hosted labs</span><h2 id="http-connection-title">Web app collector API</h2><p>Send selected, server-side event batches to your private Node/PostgreSQL installation. The source-bound credential can ingest only for its configured source; it cannot read events, findings, or cases.</p><p className="connection-contract">Up to 100 events and 256 KiB per batch · 10 requests per minute per credential · keep the key on your server.</p></div>
       <a className="button button-primary" href={`${appConfig.githubUrl}/blob/main/docs/WEB-APP-INTEGRATION.md`} target="_blank" rel="noreferrer">Connect a web app <ExternalLink size={15} /></a>
+    </section>
+    <section className="connection-primary" aria-labelledby="osv-connection-title">
+      <div className="connection-primary__icon"><ShieldCheck size={25} /></div><div><span className="onboarding-status">Available for self-hosted labs</span><h2 id="osv-connection-title">Dependency vulnerability report</h2><p>Run OSV-Scanner on your build runner, then send its bounded JSON report to your workspace. Veycord checks reported CVE IDs against the CISA KEV catalog and keeps the scanner and catalog evidence together.</p><p className="connection-contract">CVE-to-KEV match · 100 vulnerability observations per scan · keep the source key in build-runner secrets.</p></div>
+      <a className="button button-primary" href={`${appConfig.githubUrl}/blob/main/docs/OSV-SCANNER-INTEGRATION.md`} target="_blank" rel="noreferrer">Connect OSV-Scanner <ExternalLink size={15} /></a>
     </section>
     <section className="connection-roadmap" aria-labelledby="source-roadmap-title"><h2 id="source-roadmap-title">Application and infrastructure connections</h2><p>Start with the web app API or the lightweight WordPress plugin. Other connectors are planned and are not available yet.</p>
       <ul>{plannedSources.map(([name, status, description]) => <li key={name}><div><h3>{name}</h3><p>{description}</p></div><span className="onboarding-status">{status}</span></li>)}</ul>

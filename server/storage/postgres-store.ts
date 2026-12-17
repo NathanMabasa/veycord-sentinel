@@ -18,6 +18,7 @@ import type {
   StoredCase,
   StoredEvent,
   StoredFinding,
+  SourceHealth,
   CaseActivity,
   CaseDisposition,
   CaseReport,
@@ -758,6 +759,48 @@ export class PostgresStore implements DataStore {
         [this.workspaceId],
       )
       return result.rows.map(row => ({ id: row.id, source: row.source, createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), revokedAt: row.revoked_at?.toISOString() ?? null }))
+    })
+  }
+
+  async listSourceHealth(): Promise<SourceHealth[]> {
+    return this.withWorkspace(async client => {
+      const result = await client.query<{ source: string; events_last_24_hours: number; last_received_at: Date | null; credential_status: SourceHealth['credentialStatus'] }>(`
+        WITH recent_events AS (
+          SELECT source, count(*)::integer AS events_last_24_hours, max(received_at) AS last_received_at
+            FROM events
+           WHERE workspace_id = $1 AND received_at >= statement_timestamp() - interval '24 hours'
+           GROUP BY source
+        ), credentials AS (
+          SELECT source,
+                 CASE
+                   WHEN bool_or(revoked_at IS NULL AND expires_at > statement_timestamp()) THEN 'active'
+                   WHEN bool_or(revoked_at IS NULL AND expires_at <= statement_timestamp()) THEN 'expired'
+                   ELSE 'revoked'
+                 END AS credential_status
+            FROM collector_credentials
+           WHERE workspace_id = $1
+           GROUP BY source
+        ), source_names AS (
+          SELECT source FROM recent_events
+          UNION
+          SELECT source FROM credentials
+        )
+        SELECT names.source,
+               COALESCE(events.events_last_24_hours, 0)::integer AS events_last_24_hours,
+               events.last_received_at,
+               COALESCE(credentials.credential_status, 'unmanaged') AS credential_status
+          FROM source_names names
+          LEFT JOIN recent_events events USING (source)
+          LEFT JOIN credentials USING (source)
+         ORDER BY events.events_last_24_hours DESC, events.last_received_at DESC NULLS LAST, names.source
+         LIMIT 100
+      `, [this.workspaceId])
+      return result.rows.map(row => ({
+        source: row.source,
+        eventsLast24Hours: row.events_last_24_hours,
+        lastReceivedAt: row.last_received_at?.toISOString() ?? null,
+        credentialStatus: row.credential_status,
+      }))
     })
   }
 

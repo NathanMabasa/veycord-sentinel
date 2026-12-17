@@ -17,6 +17,7 @@ import type {
   StoredCase,
   StoredEvent,
   StoredFinding,
+  SourceHealth,
   StoreSummary,
   WorkspaceAnalytics,
 } from "../server/data-model.ts";
@@ -128,6 +129,11 @@ class FakeStore implements DataStore {
     this.calls += 1;
     if (this.fail) throw new Error("database secret");
     return [];
+  }
+  async listSourceHealth(): Promise<SourceHealth[]> {
+    this.calls += 1;
+    if (this.fail) throw new Error("database secret");
+    return [{ source: "synthetic-auth", eventsLast24Hours: 2, lastReceivedAt: "2026-12-12T10:00:00.000Z", credentialStatus: "active" }];
   }
   async listCases(_limit: number): Promise<StoredCase[]> {
     this.calls += 1;
@@ -244,7 +250,7 @@ test("maps storage quota failures to a safe conflict response", async () => {
   assert.equal(JSON.stringify(body).includes("Workspace quota exceeded"), false);
 });
 
-test("serves protected health, summary, analytics, operations, audit, events, findings, and cases in data envelopes", async () => {
+test("serves protected health, summary, analytics, operations, audit, events, findings, source health, and cases in data envelopes", async () => {
   const { api, store } = apiFor();
   for (const path of [
     "/health",
@@ -254,6 +260,7 @@ test("serves protected health, summary, analytics, operations, audit, events, fi
     "/audit",
     "/events",
     "/findings",
+    "/source-health",
     "/cases",
   ]) {
     const response = await api.fetch(
@@ -262,7 +269,7 @@ test("serves protected health, summary, analytics, operations, audit, events, fi
     assert.equal(response.status, 200, path);
     assert.ok("data" in (await response.json()), path);
   }
-  assert.equal(store.calls, 8);
+  assert.equal(store.calls, 9);
   assert.equal(
     store.query?.from && Date.parse(store.query.from) <= Date.now(),
     true,
@@ -283,6 +290,17 @@ test("operations and audit reject query strings and return safe store failures",
     assert.equal(response.status, 503);
     assert.equal(JSON.stringify(await response.json()).includes("database secret"), false);
   }
+});
+
+test("source health rejects caller-selected filters and keeps store failures safe", async () => {
+  const { api, store } = apiFor();
+  const filtered = await api.fetch(request('/api/private/v1/source-health?workspaceId=elsewhere', { headers: auth }));
+  assert.equal(filtered.status, 400);
+  assert.equal(store.calls, 0);
+  store.fail = true;
+  const failed = await api.fetch(request('/api/private/v1/source-health', { headers: auth }));
+  assert.equal(failed.status, 503);
+  assert.doesNotMatch(await failed.text(), /database secret/);
 });
 
 test("analytics rejects all client filters and returns a safe bounded failure", async () => {

@@ -1,30 +1,32 @@
 import { useEffect } from "react";
 import React from "react";
-import { ArrowRight, Database, BookOpen, Check, Download, ExternalLink, FileSearch, Github, HardDrive, LayoutDashboard, LockKeyhole, Menu, Search, Shield, ShieldAlert } from "lucide-react";
-import { Link, NavLink } from "react-router-dom";
+import { ArrowRight, Database, BookOpen, Check, Download, ExternalLink, FileSearch, Github, Globe2, HardDrive, LayoutDashboard, LockKeyhole, Menu, Search, Shield, ShieldAlert, RadioTower } from "lucide-react";
+import { Link, NavLink, useLocation, useParams } from "react-router-dom";
 import { appConfig } from "../../config";
 import Brand from "../../components/Brand";
 import "./site-redesign.css";
 function SiteHeader() {
   const publicSite = appConfig.publicDemo;
   return (
+    <>
+    {publicSite && <div className="site-bulletin"><span>South African threat briefings</span><Link to="/threat-briefings">Read the latest reports <ArrowRight size={13}/></Link></div>}
     <header className="site-header">
       <Brand />
       <nav aria-label="Main navigation">
         {publicSite ? <>
-          <NavLink to="/product">Product</NavLink>
-          <NavLink to="/integrations">Integrations</NavLink>
-          <NavLink to="/demo">Demo</NavLink>
-          <NavLink to="/docs">Docs</NavLink>
-          <NavLink to="/security">Security</NavLink>
+          <details className="site-nav-group"><summary>Platform</summary><div className="site-nav-panel"><section><span>Veycord Sentinel</span><b>Security activity, made clearer.</b><p>Connect an app, review a finding, and keep case context together.</p><NavLink to="/product">Explore the platform <ArrowRight size={14}/></NavLink></section><ul><li><NavLink to="/platform/data-pipelines">Data pipelines</NavLink></li><li><NavLink to="/platform/investigations">Investigations</NavLink></li><li><NavLink to="/platform/url-review">URL review</NavLink></li><li><NavLink to="/integrations">Integrations</NavLink></li></ul></div></details>
+          <NavLink to="/solutions">Solutions</NavLink>
+          <details className="site-nav-group"><summary>Resources</summary><div className="site-nav-panel site-nav-panel--resources"><section><span>Read and learn</span><b>Security, with the source attached.</b><p>Briefings and practical notes for people building web apps.</p><NavLink to="/threat-briefings">Open threat briefings <ArrowRight size={14}/></NavLink></section><ul><li><NavLink to="/blog">Field notes</NavLink></li><li><NavLink to="/docs">Documentation</NavLink></li><li><NavLink to="/roadmap">Roadmap</NavLink></li><li><NavLink to="/security">Security status</NavLink></li></ul></div></details>
+          <NavLink to="/company">Company</NavLink>
         </> : <>
-          <NavLink to="/account">Workspace</NavLink>
+          <NavLink to="/workspace">Workspace</NavLink>
+          <NavLink to="/account">Account</NavLink>
           <NavLink to="/integrations">Integrations</NavLink>
         </>}
       </nav>
       <div className="site-actions">
         {publicSite ? <>
-          <GithubLink />
+          <a href="https://app.veycordsentinel.com/account?mode=signup" className="button button-dark-outline">Sign up</a>
           <a href="https://app.veycordsentinel.com/account" className="button button-primary">Sign in <ArrowRight size={16} /></a>
         </> : <a href="https://veycordsentinel.com" className="button button-dark-outline">Veycord website <ExternalLink size={14} /></a>}
       </div>
@@ -34,20 +36,31 @@ function SiteHeader() {
         </summary>
         <nav aria-label="Mobile navigation">
           {publicSite ? <>
-            <NavLink to="/product">Product</NavLink>
+            <NavLink to="/product">Platform</NavLink>
+            <NavLink to="/platform/data-pipelines">Data pipelines</NavLink>
+            <NavLink to="/platform/investigations">Investigations</NavLink>
+            <NavLink to="/platform/url-review">URL review</NavLink>
+            <NavLink to="/solutions">Solutions</NavLink>
             <NavLink to="/integrations">Integrations</NavLink>
-            <NavLink to="/demo">Demo</NavLink>
-            <NavLink to="/docs">Docs</NavLink>
+            <NavLink to="/demo">Try the demo</NavLink>
+            <NavLink to="/docs">Documentation</NavLink>
+            <NavLink to="/threat-briefings">Threat briefings</NavLink>
+            <NavLink to="/blog">Blog</NavLink>
+            <NavLink to="/roadmap">Roadmap</NavLink>
             <NavLink to="/security">Security</NavLink>
+            <NavLink to="/company">Company</NavLink>
+            <a href="https://app.veycordsentinel.com/account?mode=signup" className="button button-dark-outline">Sign up</a>
             <a href="https://app.veycordsentinel.com/account" className="button button-primary">Sign in <ArrowRight size={16} /></a>
           </> : <>
-            <NavLink to="/account">Workspace</NavLink>
+            <NavLink to="/workspace">Workspace</NavLink>
+            <NavLink to="/account">Account</NavLink>
             <NavLink to="/integrations">Integrations</NavLink>
             <a href="https://veycordsentinel.com" className="button button-dark-outline">Veycord website <ExternalLink size={14} /></a>
           </>}
         </nav>
       </details>
     </header>
+    </>
   );
 }
 function GithubLink({ large = false }: { large?: boolean }) {
@@ -78,16 +91,26 @@ function SiteFooter() {
           <p>Open-source security for web app builders.</p>
         </div>
         <div className="footer-links">
-          <span>Explore</span>
+          <span>Platform</span>
           <Link to="/product">Product</Link>
-          <Link to="/get-started">Getting started</Link>
+          <Link to="/platform/data-pipelines">Data pipelines</Link>
+          <Link to="/platform/investigations">Investigations</Link>
+          <Link to="/platform/url-review">URL review</Link>
           <Link to="/integrations">Integrations</Link>
-          <Link to="/roadmap">Roadmap</Link>
         </div>
         <div className="footer-links">
-          <span>Project</span>
+          <span>Resources</span>
+          <Link to="/docs">Documentation</Link>
+          <Link to="/blog">Field notes</Link>
+          <Link to="/threat-briefings">Threat briefings</Link>
+          <Link to="/roadmap">Roadmap</Link>
           <Link to="/security">Security</Link>
+        </div>
+        <div className="footer-links">
+          <span>Veycord</span>
+          <Link to="/company">About Veycord</Link>
           <Link to="/community">Community</Link>
+          <Link to="/demo">Try the demo</Link>
           <GithubLink />
         </div>
       </div>
@@ -100,10 +123,9 @@ function SiteFooter() {
 }
 function ProductPreview() {
   const checks = [
-    ["Sign-in", "Can bots keep guessing passwords?"],
-    ["Customer data", "Can one user open someone else’s records?"],
-    ["Private keys", "Could a secret appear in your browser?"],
-    ["Error messages", "Do errors reveal how your app works?"],
+    ["Sign-in activity", "Repeated login failures"],
+    ["Account changes", "Administrator role changed"],
+    ["Investigation", "Evidence linked to a case"],
   ];
   return (
     <div className="product-preview" aria-label="Synthetic Veycord Sentinel preview">
@@ -114,54 +136,54 @@ function ProductPreview() {
         </div>
         <div className="preview-layout">
           <div className="preview-nav">
-            <b>Sample app</b>
+              <b>Synthetic workspace</b>
             <span className="selected">
               <LayoutDashboard size={15} />
               Overview
             </span>
             <span>
               <Shield size={15} />
-              Sign-in
+              Sources
             </span>
             <span>
-              <LockKeyhole size={15} />
-              Customer data
+              <Database size={15} />
+              Events
             </span>
             <span>
               <FileSearch size={15} />
-              Private keys
+              Findings
             </span>
             <span>
               <BookOpen size={15} />
-              Error messages
+              Cases
             </span>
           </div>
           <div className="preview-content">
             <div className="preview-title">
               <div>
-                <small>WEB APP SECURITY BASICS</small>
-                <h2>What should I check?</h2>
+                <small>RECENT ACTIVITY</small>
+                <h2>Signals, with context.</h2>
               </div>
-              <span>Workspace preview · not a live scan</span>
+              <span>Synthetic workspace preview · not live data</span>
             </div>
             <div className="preview-counts">
               <div>
-                <small>Practice topics</small>
-                <b>04</b>
+                <small>Events received</small>
+                <b>48</b>
               </div>
               <div>
-                <small>Site scans</small>
-                <b>0</b>
+                <small>Open findings</small>
+                <b>03</b>
               </div>
               <div>
-                <small>Connection</small>
-                <b>None</b>
+                <small>Cases</small>
+                <b>02</b>
               </div>
             </div>
             <div className="preview-events preview-checklist">
               <div className="preview-section-title">
-                <b>Start with these questions</b>
-                <span>Plain English</span>
+                <b>Findings to review</b>
+                <span>Synthetic data</span>
               </div>
               {checks.map(([topic, question], index) => (
                 <div className="preview-event" key={topic}>
@@ -170,12 +192,12 @@ function ProductPreview() {
                     <b>{question}</b>
                     <small>{String(index + 1).padStart(2, "0")} · {topic}</small>
                   </span>
-                  <em>Read guide</em>
+                    <em>Experimental</em>
                 </div>
               ))}
             </div>
             <div className="preview-caption">
-              Example layout only · connect your own server-side events
+              Illustrative synthetic data · not a live customer workspace
             </div>
           </div>
         </div>
@@ -183,45 +205,112 @@ function ProductPreview() {
     </div>
   );
 }
+
+function HeroProductPlaceholder() {
+  return (
+    <div className="hero-product-stage" aria-label="Workspace dashboard preview is in progress">
+      <div className="hero-product-window">
+        <div className="hero-product-topbar">
+          <span className="hero-product-brand"><Brand placement="preview" /></span>
+          <span className="hero-product-status">Workspace preview · in progress</span>
+        </div>
+        <div className="hero-product-surface">
+          <div className="hero-product-placeholder-copy">
+            <span className="hero-product-placeholder-mark" aria-hidden="true"><LayoutDashboard size={24} /></span>
+            <p className="eyebrow">The Veycord workspace</p>
+            <h2>Built around the real work.</h2>
+            <p>We’re finishing the live workspace view. This preview will show the actual product when it’s ready.</p>
+          </div>
+        </div>
+      </div>
+      <span className="hero-product-caption">Dashboard preview in progress · no sample data shown</span>
+    </div>
+  );
+}
 export function Landing() {
   React.useEffect(() => {
     document.title = "Veycord Sentinel | Web app security in plain English";
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let cancelled = false;
+    let context: { revert: () => void } | undefined;
+    let hero: HTMLElement | null = null;
+    let consolePanel: HTMLElement | null = null;
+    let movePanel: ((event: PointerEvent) => void) | undefined;
+    let resetPanel: (() => void) | undefined;
+    void import("gsap").then(({ gsap }) => {
+      if (cancelled) return;
+      hero = document.querySelector<HTMLElement>(".hero-panther");
+      consolePanel = hero?.querySelector<HTMLElement>(".hero-console") ?? null;
+      context = gsap.context(() => {
+        const entrance = gsap.timeline({ defaults: { ease: "power3.out" } });
+        entrance.fromTo(".hero-panther .hero-copy > *", { autoAlpha: 0, y: 22 }, { autoAlpha: 1, y: 0, duration: .72, stagger: .075 });
+        entrance.fromTo(".hero-panther .hero-console", { autoAlpha: 0, y: 58, scale: .96 }, { autoAlpha: 1, y: 0, scale: 1, duration: 1.15 }, "-=.4");
+        gsap.to(".hero-panther__landscape", { backgroundPosition: "center,center,58% 68%", scale: 1.13, duration: 22, repeat: -1, yoyo: true, ease: "sine.inOut" });
+        gsap.to(".hero-light", { xPercent: 22, yPercent: -16, scale: 1.32, opacity: .92, duration: 7.4, repeat: -1, yoyo: true, ease: "sine.inOut" });
+        gsap.to(".hero-wave__ridge", { xPercent: -9, y: -20, duration: 8.2, repeat: -1, yoyo: true, ease: "sine.inOut" });
+        gsap.to(".hero-wave__ridge--far", { xPercent: 6, y: 9, duration: 11, repeat: -1, yoyo: true, ease: "sine.inOut" });
+        gsap.to(".hero-wave__ridge--near", { xPercent: -4, y: -8, duration: 9.5, repeat: -1, yoyo: true, ease: "sine.inOut" });
+        gsap.to(".hero-wave__points", { xPercent: 8, y: 10, strokeDashoffset: -64, duration: 5.2, repeat: -1, yoyo: true, ease: "sine.inOut" });
+        gsap.to(".hero-console", { y: -8, duration: 4.6, repeat: -1, yoyo: true, ease: "sine.inOut", delay: 1.6 });
+      });
+      if (hero && consolePanel && window.matchMedia("(pointer: fine)").matches) {
+        const tiltX = gsap.quickTo(consolePanel, "rotationX", { duration: .55, ease: "power2.out" });
+        const tiltY = gsap.quickTo(consolePanel, "rotationY", { duration: .55, ease: "power2.out" });
+        movePanel = (event) => {
+          const bounds = hero!.getBoundingClientRect();
+          const x = (event.clientX - bounds.left) / bounds.width - .5;
+          const y = (event.clientY - bounds.top) / bounds.height - .5;
+          tiltY(x * 2.4);
+          tiltX(y * -1.6);
+        };
+        resetPanel = () => { tiltX(0); tiltY(0); };
+        hero.addEventListener("pointermove", movePanel, { passive: true });
+        hero.addEventListener("pointerleave", resetPanel, { passive: true });
+      }
+    });
+    return () => {
+      cancelled = true;
+      if (hero && movePanel) hero.removeEventListener("pointermove", movePanel);
+      if (hero && resetPanel) hero.removeEventListener("pointerleave", resetPanel);
+      context?.revert();
+    };
   }, []);
   return (
     <>
       <main className="site-page site-page--home">
         <SiteHeader />
         <section className="hero hero-editorial hero-panther">
+          <div className="hero-panther__landscape" aria-hidden="true" />
+          <div className="hero-light" aria-hidden="true" />
+          <div className="hero-light hero-light--secondary" aria-hidden="true" />
+          <div className="hero-wave" aria-hidden="true"><svg viewBox="0 0 1600 260" preserveAspectRatio="none"><defs><pattern id="wave-dots" width="13" height="13" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.3" fill="#ff6a00" opacity=".72"/></pattern><linearGradient id="wave-glow" x1="0" y1="0" x2="0" y2="1"><stop stopColor="#ff6a00" stopOpacity=".32"/><stop offset="1" stopColor="#ff6a00" stopOpacity="0"/></linearGradient></defs><path className="hero-wave__glow" d="M0 205 C210 178 280 224 470 194 S730 112 930 165 S1160 225 1330 163 S1490 135 1600 150 V260 H0Z" fill="url(#wave-glow)"/><path className="hero-wave__ridge hero-wave__ridge--far" d="M-20 220 C180 177 286 238 470 207 S736 128 932 179 S1160 236 1335 176 S1518 146 1640 164" fill="none" stroke="#ff8a47" strokeWidth="1.3"/><path className="hero-wave__ridge" d="M-20 202 C180 164 286 232 470 193 S736 111 932 165 S1160 225 1335 162 S1518 132 1640 150" fill="none" stroke="#ff6a00" strokeWidth="2"/><path className="hero-wave__ridge hero-wave__ridge--near" d="M-20 231 C180 192 286 249 470 221 S736 148 932 196 S1160 246 1335 191 S1518 162 1640 180" fill="none" stroke="#ff6a00" strokeWidth="1"/><path className="hero-wave__points" d="M-20 211 C180 173 286 241 470 202 S736 120 932 174 S1160 234 1335 171 S1518 141 1640 159" fill="none" stroke="url(#wave-dots)" strokeWidth="18" strokeDasharray="2 4"/></svg></div>
           <div className="hero-copy">
           <div className="eyebrow">
               Open-source security for web app builders
             </div>
-            <h1><span className="hero-headline-line">Know what to check</span>{" "}<span className="hero-headline-line">before you <em>ship.</em></span></h1>
+            <h1><span className="hero-headline-line">Understand your</span>{" "}<span className="hero-headline-line">web app’s security.</span></h1>
             <p className="hero-lede">
-              Connect selected server-side events from your web application or WordPress site. Review activity, findings, and cases in one workspace, with plain-English guidance for what to check next.
+              Start with a sample, learn what to check, then connect selected app activity when you’re ready.
             </p>
             <div className="hero-buttons">
-              <Link to="/integrations" className="button button-primary button-large">
-                Connect an application <ArrowRight size={17} />
+              <Link to="/demo" className="button button-primary button-large">
+                Try the sample <ArrowRight size={17} />
               </Link>
               <Link
-                to="/product"
+                to="/integrations"
                 className="button button-outline button-large"
               >
-                See how it works <ArrowRight size={16} />
+                Connect an app <ArrowRight size={16} />
               </Link>
             </div>
-            <p className="hero-disclosure">
-              Invitation-only workspace. An administrator issues a private collector key for each source.
-            </p>
-            <Link className="hero-connection-link" to="/integrations">View integrations and WordPress plugin <ArrowRight size={15} /></Link>
+            <p className="hero-disclosure">The sample is practice data. Project checks are focused and local; connected monitoring is separate.</p>
           </div>
-          <div className="hero-panther-art" aria-hidden="true">
-            <img src="/brand/veycord-sentinel-panther-hero.png" alt="" />
+          <div className="hero-console" aria-label="Illustrative synthetic workspace preview">
+            <HeroProductPlaceholder />
           </div>
         </section>
         <div className="proof-strip">
-          <span>OPEN BY DESIGN</span>
+          <span>Open source, by design</span>
           <div>
             <Shield />
             <span><b>Apache-2.0</b><small>Open-source core</small></span>
@@ -237,49 +326,54 @@ export function Landing() {
         </div>
         <section className="site-section platform-section" id="product">
           <div className="platform-copy">
-            <span className="eyebrow">THE SENTINEL WORKSPACE</span>
-            <h2>Security guidance for your web app.</h2>
-            <p>Send a small, selected set of security events from your server. Veycord helps your team search activity and investigate findings in one place.</p>
+            <span className="eyebrow">Two ways to use Veycord</span>
+            <h2>Learn first. Monitor when you’re ready.</h2>
+            <p>Practice with a sample and review selected files locally. When you want runtime visibility, connect a supported source to a private Sentinel workspace.</p>
             <ul className="platform-points">
-              <li><Search size={18} />Ask better questions about sign-in and user access</li>
-              <li><ShieldAlert size={18} />Keep private keys out of browser code</li>
-              <li><FileSearch size={18} />Review events, findings, and investigation cases</li>
+              <li><Search size={18} />See what happened</li>
+              <li><ShieldAlert size={18} />Understand why it matters</li>
+              <li><FileSearch size={18} />Know what to check next</li>
             </ul>
-            <Link to="/integrations" className="button button-primary button-large">Connect your application <ArrowRight size={17} /></Link>
+            <div className="platform-actions">
+              <Link to="/demo" className="button button-primary button-large">Explore the sample <ArrowRight size={17} /></Link>
+              <Link to="/integrations" className="button button-dark-outline button-large">View integrations <ArrowRight size={17} /></Link>
+            </div>
           </div>
-          <div className="platform-device">
-            <ProductPreview />
+          <div className="platform-device" aria-label="How application events reach an investigation">
+            <div className="data-map" aria-hidden="true">
+              <div className="data-map-core"><Shield size={34}/><b>Veycord Sentinel</b><small>Private workspace</small></div>
+              <div className="data-map-node data-map-node--left"><Database/><b>Server events</b><small>Selected by you</small></div>
+              <div className="data-map-node data-map-node--right"><FileSearch/><b>Findings</b><small>Rule-based signals</small></div>
+              <div className="data-map-node data-map-node--bottom"><BookOpen/><b>Cases</b><small>Team review</small></div>
+              <span className="data-map-line data-map-line--left"/><span className="data-map-line data-map-line--right"/><span className="data-map-line data-map-line--bottom"/>
+            </div>
+            <p className="data-map-caption">A bounded event path. No browser credential, code execution, or automatic remediation.</p>
           </div>
         </section>
+        <section className="home-story-band"><div><span className="eyebrow">Made in South Africa</span><h2>Security that speaks plainly.</h2><p>Open-source by design. Built for the people running web apps.</p><Link to="/company" className="text-button">Meet Veycord <ArrowRight size={15}/></Link></div><figure className="home-story-band__photo"><img src="/brand/veycord-company-story.jpg" alt="Two colleagues review a laptop together in a warmly lit studio."/><figcaption>Illustrative image · created for Veycord Sentinel</figcaption></figure></section>
         <section className="site-section intro-section workflow-section" id="workflow">
           <div className="section-heading">
-            <span className="eyebrow">FROM YOUR APP TO AN INVESTIGATION</span>
+          <span className="eyebrow">A clear first journey</span>
             <h2>
-              Connect an event,
-              <br />
-              understand what happened.
+              Learn. Connect. Review.
             </h2>
           </div>
-          <p className="section-copy">Keep the collector on your server. Send only the events your team chooses, then investigate them from the private Veycord workspace.</p>
+          <p className="section-copy">Start with practice data. Connect your own source only when you’re ready.</p>
           <div className="workflow-grid">
             <article>
               <span className="step-index">01</span>
               <Search />
-              <h3>Connect your server</h3>
-              <p>
-                Add a source-bound collector credential to your server-side environment. Never put it in browser code or a page builder.
-              </p>
-              <Link to="/integrations">
-                Set up a web app <ArrowRight />
+              <h3>Learn with a sample</h3>
+              <p>Use TinyCart and focused project checks to learn what to look for. This does not scan your live site.</p>
+              <Link to="/demo">
+                Try the sample <ArrowRight />
               </Link>
             </article>
             <article>
               <span className="step-index">02</span>
               <ShieldAlert />
-              <h3>Choose what to send</h3>
-              <p>
-                Send selected sign-in and security events in small batches. The collector cannot read your workspace or change your application.
-              </p>
+              <h3>Connect selected activity</h3>
+              <p>Send chosen server-side events through a supported integration. Keep the source key on your server.</p>
               <Link to="/integrations">
                 View connection options <ArrowRight />
               </Link>
@@ -287,102 +381,31 @@ export function Landing() {
             <article>
               <span className="step-index">03</span>
               <FileSearch />
-              <h3>Investigate in Veycord</h3>
-              <p>
-                Search stored events, review rule-based findings, and keep investigation cases in your workspace.
-              </p>
+              <h3>Review what arrived</h3>
+              <p>Inspect received events and rule-based findings, then keep follow-up in a case.</p>
               <a href="https://app.veycordsentinel.com/account">
-                Sign in to your workspace <ArrowRight />
+                Open private workspace <ArrowRight />
               </a>
             </article>
           </div>
         </section>
-        <section className="site-section principles-section">
-          <div className="section-heading">
-            <span className="eyebrow">OPEN BY DEFAULT</span>
-            <h2>
-              Built around control,
-              <br />
-              clarity, and learning.
-            </h2>
+        <section className="home-briefings" aria-labelledby="home-briefings-title">
+          <div className="home-briefings__heading">
+            <div><span className="eyebrow">Threat briefings</span><h2 id="home-briefings-title">Security news, in context.</h2><p>Short summaries. Original sources.</p></div>
+            <Link to="/threat-briefings">All briefings <ArrowRight size={16}/></Link>
           </div>
-          <div className="principle-list">
-            <article>
-              <b>Free to run</b>
-              <p>
-                The planned core has no event cap or feature expiry. Run it
-                yourself without a required hosted account.
-              </p>
-            </article>
-            <article>
-              <b>Local-first path</b>
-              <p>
-                Begin with synthetic data. Self-hosted operation is a
-                first-class goal for teams that need to keep data on their own
-                infrastructure.
-              </p>
-            </article>
-            <article>
-              <b>Plain-English first</b>
-              <p>
-                Explain what a check means, why it matters, and what a builder can do next.
-              </p>
-            </article>
-            <article>
-              <b>Evidence over claims</b>
-              <p>
-                Security controls, known gaps, and operational limits should be
-                documented and reviewable as the project grows.
-              </p>
-            </article>
+          <div className="home-briefings__grid">
+            <article className="home-briefing-feature"><span>South Africa · 7 Dec 2026</span><h3>Transnet terminal operations resume after cyberattack</h3><p>Associated Press reports the operational impact and quotes Transnet’s early statement that the threat was contained.</p><a href="https://apnews.com/article/south-africa-transnet-port-terminal-cyberattack-8644ef394b3d377544347d763edb3111" target="_blank" rel="noreferrer">Read Associated Press <ExternalLink size={14}/></a></article>
+            <div className="home-briefings__list">
+              <article><span>South Africa · 9 Dec 2026</span><h3>Information Regulator calls for breach accountability</h3><p>The regulator’s media statement highlights data breach concerns and safeguards for personal information.</p><a href="https://inforegulator.org.za/wp-content/uploads/2026/12/FINAL-MEDIA-STATEMENT-SPIKE-IN-DATA-BREACHES-09-DEC-2026.pdf" target="_blank" rel="noreferrer">Read the regulator statement <ExternalLink size={14}/></a></article>
+              <article><span>Global · 9 Dec 2026</span><h3>CERT-EU publishes critical IIS and HTTP.sys advisory</h3><p>Technical guidance for teams that operate affected Microsoft web server infrastructure.</p><a href="https://www.cert.europa.eu/publications/security-advisories/2026-024/" target="_blank" rel="noreferrer">Read CERT-EU advisory <ExternalLink size={14}/></a></article>
+            </div>
           </div>
-          <Link className="text-button" to="/product">
-            See product scope and current status <ArrowRight size={16} />
-          </Link>
-        </section>
-        <section className="architecture-band">
-          <div>
-            <span className="eyebrow">PRODUCT DIRECTION · EARLY DEVELOPMENT</span>
-            <h2>
-              One workflow for
-              <br />
-              code and activity.
-            </h2>
-            <p>
-              Code and configuration scanning are not included yet. The current application stores events you choose to send, evaluates its detection rules, and helps your team review findings and cases.
-            </p>
-            <Link to="/product" className="button button-outline">
-              Read the current product scope <ArrowRight size={15} />
-            </Link>
-          </div>
-          <div className="architecture-flow">
-            <div>
-              <b>Code and settings</b>
-              <span>Checks planned</span>
-            </div>
-            <i />
-            <div>
-              <b>App activity</b>
-              <span>Server-side event API</span>
-            </div>
-            <i />
-            <div>
-              <b>Plain-English guidance</b>
-              <span>Explain the signal and next check</span>
-            </div>
-            <i />
-            <div>
-              <b>Investigate findings</b>
-              <span>Cases stored in your workspace</span>
-            </div>
-            <small>
-              Live connection requires an administrator-issued collector credential
-            </small>
-          </div>
+          <small>Curated links, not a live threat feed.</small>
         </section>
         <section className="github-callout" id="project-source">
           <div>
-            <span className="eyebrow">FOLLOW THE BUILD</span>
+            <span className="eyebrow">Follow the build</span>
             <h2>
               Make security tooling
               <br />
@@ -410,31 +433,56 @@ export function Landing() {
   );
 }
 
+export function ThreatBriefingsPage() {
+  const reports = [
+    { category:"South Africa · data protection", date:"9 Dec 2026", title:"Information Regulator calls for accountability after a spike in data breaches", summary:"The regulator’s statement highlights reported breaches affecting sensitive information and reiterates the need for appropriate safeguards. It is a regulator statement, not a Veycord incident count or a finding about any named organisation.", publisher:"Information Regulator of South Africa", href:"https://inforegulator.org.za/wp-content/uploads/2026/12/FINAL-MEDIA-STATEMENT-SPIKE-IN-DATA-BREACHES-09-DEC-2026.pdf" },
+    { category:"South Africa · critical services", date:"7 Dec 2026", title:"Transnet restores terminal operations after cyberattack", summary:"Associated Press reports that Transnet said it contained the threat and had no initial evidence of compromised data; the operational effect at Durban terminals was still being addressed. Early incident statements can change as investigations continue.", publisher:"Associated Press", href:"https://apnews.com/article/south-africa-transnet-port-terminal-cyberattack-8644ef394b3d377544347d763edb3111" },
+    { category:"Global · web server vulnerabilities", date:"9 Dec 2026", title:"CERT-EU advisory: critical IIS, .NET Framework and HTTP.sys vulnerabilities", summary:"CERT-EU describes two vulnerabilities and urges prompt updates, prioritising internet-facing IIS servers. Check the original advisory for affected versions, vendor packages, and its compromise-hunting guidance.", publisher:"CERT-EU", href:"https://www.cert.europa.eu/publications/security-advisories/2026-024/" },
+  ];
+  const sources = [
+    { region:"South Africa", name:"National CSIRT advisories", description:"Security alerts and guidance published for South African organisations.", href:"https://csirt.org.za/", label:"Visit CSIRT" },
+    { region:"South Africa", name:"Cybersecurity Hub", description:"Public cybersecurity awareness and information from South Africa’s Department of Communications and Digital Technologies.", href:"https://www.cybersecurityhub.gov.za/", label:"Visit Cybersecurity Hub" },
+    { region:"Global", name:"CISA Known Exploited Vulnerabilities", description:"A maintained catalogue of vulnerabilities known to be exploited in the wild.", href:"https://www.cisa.gov/known-exploited-vulnerabilities-catalog", label:"Open KEV catalogue" },
+    { region:"Global", name:"NIST National Vulnerability Database", description:"Search vulnerability records, references, and affected product details.", href:"https://nvd.nist.gov/vuln/search", label:"Search NVD" },
+    { region:"Global", name:"CERT-EU advisories", description:"Technical advisories and threat information from the EU institutions’ computer emergency response team.", href:"https://cert.europa.eu/publications/security-advisories/", label:"Browse advisories" },
+    { region:"Global", name:"SentinelOne threat research", description:"Research and analysis from a commercial security vendor, presented as an external source for comparison and learning.", href:"https://www.sentinelone.com/labs/", label:"Read SentinelLabs" },
+  ];
+  return <PageFrame eyebrow="Threat briefings · Pilot" title="Security reporting, with the source attached." lead="A South African starting point for following published cyber advisories. Veycord links to the original publisher and adds plain-language context as the pilot develops.">
+    <section className="latest-report-section" aria-labelledby="latest-reports-title"><div className="latest-report-heading"><div><span className="eyebrow">Latest reports · Updated 12 Dec 2026</span><h2 id="latest-reports-title">What’s happening in the threat landscape.</h2><p>Short summaries link directly to the reporting organisation. Check the source for corrections and follow-up updates.</p></div></div><div className="latest-report-list">{reports.map((report)=><article key={report.title}><div><span>{report.category}</span><time>{report.date}</time></div><h3>{report.title}</h3><p>{report.summary}</p><a href={report.href} target="_blank" rel="noreferrer">{report.publisher} <ExternalLink size={14}/></a></article>)}</div><small>Summaries are editorial aids, not Veycord threat intelligence, incident confirmation, or advice that a specific customer is affected.</small></section>
+    <div className="briefing-disclosure"><RadioTower size={20}/><p><b>Curated source directory</b><br/>These are links to publishers, not a live feed. Always check the source page for its publish date, scope, and latest update. Veycord does not independently verify or endorse external advisories.</p></div>
+    <div className="briefing-grid">{sources.map((source)=><article key={source.name}><span>{source.region}</span><h2>{source.name}</h2><p>{source.description}</p><a href={source.href} target="_blank" rel="noreferrer">{source.label}<ExternalLink size={15}/></a></article>)}</div>
+    <section className="briefing-method"><span className="eyebrow">Veycord methodology</span><h2>From report to a useful next step.</h2><ol><li><b>Start with provenance.</b> Who published the report, when was it updated, and what evidence does it cite?</li><li><b>Translate carefully.</b> Explain the affected system and practical checks in plain English without turning a possibility into a confirmed incident.</li><li><b>Connect to evidence.</b> Where supported, help teams compare the advisory with their own sources and findings. No automatic remediation in this pilot.</li></ol><Link to="/roadmap">See the pilot roadmap <ArrowRight size={15}/></Link></section>
+  </PageFrame>;
+}
+
 export function PageFrame({
   eyebrow,
   title,
   lead,
   children,
   compact = false,
+  visual,
 }: {
   compact?: boolean;
   eyebrow: string;
   title: string;
   lead: string;
   children: React.ReactNode;
+  visual?: React.ReactNode;
 }) {
+  const { pathname } = useLocation();
+  const routeClass = pathname.split("/").filter(Boolean).join("-") || "home";
   useEffect(() => {
     document.title = `${eyebrow[0] + eyebrow.slice(1).toLowerCase()} | Veycord Sentinel`;
   }, [eyebrow]);
   return (
     <main className={`site-page${compact ? " site-page--workspace" : ""}`}>
       <SiteHeader />
-      <section className="inner-hero">
-        <span className="eyebrow">{eyebrow}</span>
-        <h1>{title}</h1>
-        <p>{lead}</p>
+      <section className={`inner-hero inner-hero--${routeClass}${visual ? " inner-hero--visual" : ""}`}>
+        <div className="inner-hero__copy"><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{lead}</p></div>
+        {visual && <div className="inner-hero__visual" aria-hidden="true">{visual}</div>}
       </section>
-      <div className="inner-content">{children}</div>
+      <div className={`inner-content inner-content--${routeClass}`}>{children}</div>
       <SiteFooter />
     </main>
   );
@@ -442,41 +490,27 @@ export function PageFrame({
 export function ProductPage() {
   return (
     <PageFrame
-      eyebrow="PRODUCT"
-      title="Understand the security activity from your web app."
-      lead="Veycord Sentinel receives selected server-side events, applies its current detection rules, and gives your team a workspace to search activity and manage investigations."
+      eyebrow="Platform · Overview"
+      title="Security activity, made clearer."
+      lead="Connect selected app events. See why they matter. Know what to check next."
+      visual={<ProductPreview />}
     >
       <div className="page-feature-grid">
         {[
           [
-            "Connect your web app",
-            "Send selected authentication and application security events from your server using a source-bound, ingest-only credential.",
+            "Connect a source",
+            "Send selected events securely from your server.",
             "/integrations",
           ],
           [
-            "Review activity",
-            "Search the events your application sends and read matching rule-based findings in one workspace.",
+            "Review a signal",
+            "See the event and rule behind each finding.",
             "https://app.veycordsentinel.com/account",
           ],
           [
-            "Investigate cases",
-            "Keep findings, notes, status, and evidence together while your team reviews what happened.",
+            "Keep case context",
+            "Track evidence, status, and notes together.",
             "https://app.veycordsentinel.com/account",
-          ],
-          [
-            "Connect WordPress",
-            "Install the lightweight plugin to keep a small local activity history or send selected events to your private workspace.",
-            "/integrations#wordpress",
-          ],
-          [
-            "Manage your data",
-            "Run the Node and PostgreSQL application on infrastructure you control. Customer telemetry is not sent to Veycord’s public website.",
-            "/get-started",
-          ],
-          [
-            "Plain-English guidance",
-            "Understand what an event or finding means and what to review next. Sentinel does not scan or automatically fix application code.",
-            "/docs",
           ],
         ].map(([title, body, href]) => (
           <article key={title}>
@@ -489,15 +523,11 @@ export function ProductPage() {
       <div className="notice-block">
         <LockKeyhole />
         <p>
-          <b>Current product boundary</b>
+          <b>Pilot scope</b>
           <br />
-          This release monitors events you deliberately send. It does not inspect a repository, crawl a live website, find every vulnerability, or apply code fixes. Workspace access is invitation-only and connection credentials are set up by an administrator.
+          Selected events, experimental rules, findings, and basic cases. No code scan or automatic response.
         </p>
       </div>
-      <h2 className="subheading">Architecture direction</h2>
-      <p className="wide-copy">
-        The public website is deployed separately from the private application. Cloudflare serves the website; a Cloudflare Tunnel publishes the Node and PostgreSQL workspace at app.veycordsentinel.com without exposing the database port. The WordPress adapter and HTTP collector send bounded events to that private service.
-      </p>
       <div className="inline-links">
         <Link to="/roadmap">See the roadmap</Link>
         <Link to="/security">See security requirements</Link>
@@ -506,10 +536,101 @@ export function ProductPage() {
     </PageFrame>
   );
 }
+
+const platformTopics = {
+  data: {
+    eyebrow:"Platform · Data pipelines",
+    title:"Bring app activity into focus.",
+    lead:"Connect one server-side source. Choose the events you share. Review them in your workspace.",
+    sections:[["Connect","Use the HTTP API or alpha WordPress adapter."],["Select","Send only the events your team needs."],["Review","See received activity and its source context."]],
+    action:"View integration setup",href:"/integrations",
+    visual:"pipeline",
+  },
+  investigations: {
+    eyebrow:"Platform · Investigations",
+    title:"Make the signal easier to follow.",
+    lead:"See the event behind a finding, check the available context, and keep case notes together.",
+    sections:[["See why","Open the matching event and rule context."],["Check context","Compare the source and surrounding activity."],["Record the outcome","Keep case status and notes in one place."]],
+    action:"See the pilot scope",href:"/product",
+    visual:"investigation",
+  },
+  url: {
+    eyebrow:"Platform · URL review",
+    title:"A clearer look at a link.",
+    lead:"Check the address structure and understand what may deserve a closer look.",
+    sections:[["Paste","Review the URL text in your browser."],["Understand","See which parts may be confusing."],["Verify","Use a known, trusted route before signing in."]],
+    action:"Open URL review in workspace",href:"https://app.veycordsentinel.com/workspace",
+    visual:"url",
+  },
+} as const;
+
+function PlatformVisual({ type }: { type: keyof typeof platformTopics }) {
+  if (type === "data") return <div className="platform-visual platform-visual--data">
+    <div className="pipeline-board"><div><Database/><b>App source</b><small>Events you select</small></div><i/><div><RadioTower/><b>Collector</b><small>Bounded intake</small></div><i/><div><LayoutDashboard/><b>Workspace</b><small>Review activity</small></div></div>
+    <span className="platform-visual__caption">One source at a time. Your key stays on the server.</span>
+  </div>;
+  if (type === "investigations") return <div className="platform-visual platform-visual--investigations">
+    <div className="evidence-map"><div className="evidence-map__event"><Database/><span>Event evidence</span></div><i/><div className="evidence-map__finding"><ShieldAlert/><span>Finding to review</span></div><i/><div className="evidence-map__case"><BookOpen/><span>Case notes</span></div></div>
+    <span className="platform-visual__caption">Follow the evidence. A finding is a prompt for review.</span>
+  </div>;
+  return <div className="platform-visual platform-visual--url">
+    <div className="url-review-visual"><div className="url-review-visual__bar"><Globe2/><span>https://accounts.example/...</span></div><div className="url-review-visual__body"><div><span>Address structure</span><b>Visible hostname and path</b></div><div><span>Review note</span><b>Check the destination through a trusted route</b></div></div></div>
+    <span className="platform-visual__caption">The address is inspected locally. The site is not opened.</span>
+  </div>;
+}
+
+export function PlatformTopicPage({topic}:{topic:keyof typeof platformTopics}) {
+  const page=platformTopics[topic];
+  return <PageFrame eyebrow={page.eyebrow} title={page.title} lead={page.lead} visual={<PlatformVisual type={topic}/> }>
+    <div className="platform-topic-grid">{page.sections.map(([title,body],i)=><article key={title}><span>0{i+1}</span><h2>{title}</h2><p>{body}</p></article>)}</div>
+    <div className="platform-topic-note"><ShieldAlert size={17}/><p>{topic === "url" ? "URL review inspects the address text only. It does not visit or verify the destination." : "Pilot capability depends on your workspace setup. A finding is a signal to review, not proof of an attack."}</p></div>
+    <Link className="button button-primary button-large" to={page.href}>{page.action}<ArrowRight size={16}/></Link><div className="inline-links"><Link to="/threat-briefings">Threat briefings</Link><Link to="/roadmap">Product roadmap</Link></div>
+  </PageFrame>;
+}
+
+export function SolutionsPage() {
+  return <PageFrame eyebrow="Who it’s for" title="Security work for the people behind the app." lead="Start with the activity you choose to share. Review the signal with enough context to decide what to check next." visual={<figure className="site-editorial-photo"><img src="/brand/veycord-company-story.jpg" alt="Two colleagues review a laptop together in a warmly lit studio."/><figcaption>Illustrative image created for Veycord Sentinel</figcaption></figure>}>
+    <section className="solution-paths" aria-label="Ways to use Veycord Sentinel">
+      <article><span>Web app teams</span><h2>Review sign-in and security activity.</h2><Link to="/connections/http">Connect with HTTP <ArrowRight size={15}/></Link></article>
+      <article><span>WordPress operators</span><h2>Keep a local history or send selected events.</h2><Link to="/integrations#wordpress">Explore the connector <ArrowRight size={15}/></Link></article>
+      <article><span>Security learners</span><h2>Explore a synthetic investigation safely.</h2><Link to="/demo">Try the demo <ArrowRight size={15}/></Link></article>
+    </section>
+    <div className="solution-boundary"><Shield size={19}/><p><b>Current pilot</b> · Selected events, experimental rules, findings, and basic cases.</p><Link to="/product">Product scope <ArrowRight size={14}/></Link></div>
+  </PageFrame>;
+}
+
+const articles = [
+  { slug: "security-events-without-the-jargon", category: "Getting started", title: "Security events without the jargon", summary: "A practical way to think about sign-in activity, failed checks, and the evidence an investigation needs.", body: ["A security event is a record of something that happened: a sign-in attempt, a change to an administrator account, or a rejected request. The record is a clue, not a verdict.", "Start by asking what system created the event, which identity or object it concerns, and when it happened. Keep only fields needed for investigation, and avoid sending passwords, session tokens, or unnecessary personal information.", "Veycord’s current rules are experimental and evaluate individual events. A finding should prompt a human review of its evidence and context."] },
+  { slug: "sending-events-safely", category: "Practical security", title: "Sending application events safely", summary: "Keep collection deliberate: choose events, protect the collector key, and test with synthetic data first.", body: ["Begin with a source you control and a synthetic test event. Confirm the event arrives before enabling delivery of real activity.", "Store collector credentials on the server in a secret manager or protected environment setting. Never place them in browser JavaScript, a public repository, or a support screenshot.", "Choose a small event set and define a retention period. Avoid collecting full request bodies or credentials. A successful receipt confirms intake only; it does not prove parsing or delivery health end to end."] },
+  { slug: "what-an-experimental-detection-means", category: "Product notes", title: "What an experimental detection means", summary: "Why an alert is a signal to investigate, not proof that an attack happened.", body: ["A detection rule looks for a defined pattern in the fields available to it. If the source omits context, the rule cannot infer it reliably.", "Experimental rules need positive, negative, and edge-case evidence before their scope can be trusted. Benign activity can match a pattern, and suspicious behavior can be missed.", "Review the event, check whether the source is trustworthy, compare related activity, and record what you learned. Veycord does not yet correlate multi-event sequences or automatically respond."] },
+];
+
+export function BlogPage() {
+  return <PageFrame eyebrow="Field notes" title="Practical security, without the jargon." lead="Short guides to app events, safe connections, and what a finding can tell you.">
+    <section className="field-notes-list" aria-label="Veycord field notes">{articles.map((article)=><article key={article.slug}><div><span>{article.category}</span><h2>{article.title}</h2></div><p>{article.summary}</p><Link to={`/blog/${article.slug}`}>Read note <ArrowRight size={15}/></Link></article>)}</section>
+    <p className="field-notes-caption">Educational project notes. Review your own evidence and source guidance for operational decisions.</p>
+  </PageFrame>;
+}
+
+export function BlogArticlePage() {
+  const { slug } = useParams();
+  const article = articles.find((item) => item.slug === slug);
+  if (!article) return <PageFrame eyebrow="Field notes" title="That article isn’t here." lead="Browse the current Veycord Sentinel field notes."><Link to="/blog">View all articles <ArrowRight size={15}/></Link></PageFrame>;
+  return <PageFrame eyebrow={`Field notes · ${article.category}`} title={article.title} lead={article.summary}>
+    <article className="blog-article">{article.body.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}<div className="inline-links"><Link to="/blog">All field notes</Link><Link to="/docs">Documentation</Link></div></article>
+  </PageFrame>;
+}
+
+export function CompanyPage() {
+  return <PageFrame eyebrow="Company" title="Built in South Africa. Open to the world." lead="Veycord Sentinel is an open-source project making security activity easier for web app teams to understand." visual={<figure className="site-editorial-photo"><img src="/brand/veycord-company-story.jpg" alt="Two colleagues review a laptop together in a warmly lit studio."/><figcaption>Illustrative image created for Veycord Sentinel</figcaption></figure>}>
+    <div className="company-story company-story--editorial"><div><h2>Clarity belongs in the product.</h2><p>Choose what to send. See the evidence. Know what to check next.</p><p>We’re building a self-hostable security workspace from South Africa, with a plain-English path from an event to a useful review.</p><Link className="button button-primary" to="/product">Explore the product <ArrowRight size={15}/></Link></div><aside><span>How we work</span><b>Explain the evidence.</b><b>Keep data in your control.</b><b>Be clear about limits.</b></aside></div>
+    <div className="company-links"><Link to="/security">Security status <ArrowRight size={14}/></Link><Link to="/roadmap">What we’re building <ArrowRight size={14}/></Link><Link to="/community">Join the project <ArrowRight size={14}/></Link></div>
+  </PageFrame>;
+}
 export function DocsPage() {
   return (
     <PageFrame
-      eyebrow="DOCUMENTATION"
+      eyebrow="Documentation"
       title="Set up your private Sentinel workspace."
       lead="Start with the open-source application, connect one server-side source, and send a synthetic event before enabling real event delivery."
     >
@@ -575,7 +696,7 @@ export function RoadmapPage() {
   ];
   return (
     <PageFrame
-      eyebrow="ROADMAP"
+      eyebrow="Roadmap"
       title="A practical path, with gates."
       lead="The roadmap prioritizes an end-to-end local workflow first. Hosted real telemetry stays behind security, privacy, and cost evidence."
     >
@@ -608,7 +729,7 @@ export function RoadmapPage() {
 export function SecurityPage() {
   return (
     <PageFrame
-      eyebrow="SECURITY"
+      eyebrow="Security"
       title="Security work should be inspectable."
       lead="Veycord Sentinel is a prototype, not a production security service. This page distinguishes current behavior from the controls still required."
     >
@@ -620,13 +741,13 @@ export function SecurityPage() {
         </div>
         <div>
           <b>Account access</b>
-          <span>Invitation-only sign-in, MFA, roles, and workspace membership checks are implemented.</span>
+          <span>Verified email, MFA, and server-side workspace membership and role checks protect account access.</span>
           <em className="status-ready">Available</em>
         </div>
         <div>
-          <b>Self-service signup</b>
-          <span>Open registration and automated college/workspace provisioning are not enabled.</span>
-          <em className="status-planned">Not available</em>
+          <b>Creating an account</b>
+          <span>Installations may enable self-service signup after email confirmation and Turnstile are configured. Otherwise, an administrator must invite new users.</span>
+          <em className="status-planned">Configuration-dependent</em>
         </div>
         <div>
           <b>Code scanning and fixes</b>
@@ -738,7 +859,7 @@ export function SecurityPage() {
 export function CommunityPage() {
   return (
     <PageFrame
-      eyebrow="COMMUNITY"
+      eyebrow="Community"
       title="Help shape the first release."
       lead="Veycord Sentinel is early-stage. Contributions are most useful when they improve a real user workflow, strengthen a documented control, or make the project easier to run."
     >

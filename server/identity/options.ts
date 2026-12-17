@@ -33,7 +33,20 @@ export function makeIdentity(config: IdentityConfig, pool: Pool, options: Identi
   return betterAuth({
     appName: 'Veycord Sentinel', baseURL: config.origin, basePath: '/api/auth', secret: config.secret,
     database: pool, trustedOrigins: [config.origin], telemetry: { enabled: false }, logger: { disabled: true },
-    emailAndPassword: { enabled: true, disableSignUp: !options.allowSignup, requireEmailVerification: verify, autoSignIn: !verify, minPasswordLength: 14, maxPasswordLength: 128, revokeSessionsOnPasswordReset: true, ...(options.onExistingUser ? { onExistingUserSignUp: async ({ user }: { user: { id: string; email: string; name: string } }) => options.onExistingUser!(user) } : {}) },
+    emailAndPassword: { enabled: true, disableSignUp: !options.allowSignup, requireEmailVerification: verify, autoSignIn: !verify, minPasswordLength: 14, maxPasswordLength: 128, resetPasswordTokenExpiresIn: 3600, revokeSessionsOnPasswordReset: true,
+      ...(options.mailer ? {
+        sendResetPassword: async ({ user, token }: { user: { id: string; email: string; emailVerified: boolean }; token: string }) => {
+          if (!user.emailVerified) return
+          const allowed = (await pool.query<{ ok: boolean }>('SELECT sentinel_identity.claim_password_reset_send($1) AS ok', [user.email])).rows[0]?.ok
+          if (allowed) await options.mailer!.sendPasswordReset(user.email, token)
+        },
+        onPasswordReset: async ({ user }: { user: { id: string; email: string } }) => {
+          await pool.query('DELETE FROM sentinel_identity.session WHERE "userId"=$1', [user.id])
+          await pool.query('INSERT INTO sentinel_identity.security_audit(action,user_id,success) VALUES($1,$2,true)', ['password.reset', user.id])
+          try { await options.mailer!.sendPasswordChanged(user.email) } catch { /* password changes must not be reverted if notification delivery fails */ }
+        },
+      } : {}),
+      ...(options.onExistingUser ? { onExistingUserSignUp: async ({ user }: { user: { id: string; email: string; name: string } }) => options.onExistingUser!(user) } : {}) },
     emailVerification,
     session: { expiresIn: 8 * 3600, disableSessionRefresh: true, freshAge: 300, cookieCache: { enabled: false }, additionalFields: {
       mfaVerifiedAt: { type: 'date', required: false, input: false },

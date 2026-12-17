@@ -6,7 +6,7 @@ export type TrustedIpHeader = typeof TRUSTED_IP_HEADERS[number]
 
 /** Requests per database-clock minute. */
 export const BUDGET_LIMITS = { network: 20, wideNetwork: 60, accountFromNetwork: 10, account: 60, globalUntrusted: 30 } as const
-const ACCOUNT_PATHS = new Set(['/sign-in/email', '/sign-up/email', '/send-verification-email'])
+const ACCOUNT_PATHS = new Set(['/sign-in/email', '/sign-up/email', '/send-verification-email', '/request-password-reset'])
 
 /** Client budgets are charged first; account budgets only when the client is within its allowance. */
 export type Budget = { key: string; limit: number; phase: 'client' | 'account' }

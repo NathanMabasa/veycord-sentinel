@@ -33,6 +33,45 @@ export function createVerificationMailer(config: IdentityConfig, fetcher: typeof
         throw new Error('Confirmation email delivery failed')
       }
     },
+    async sendPasswordReset(email: string, token: string) {
+      if (!/^[A-Za-z0-9]{24}$/.test(token)) throw new Error('Password reset link rejected')
+      const resetUrl = new URL('/account', config.origin)
+      resetUrl.hash = new URLSearchParams({ 'reset-password': token }).toString()
+      const safeUrl = escapeHtml(resetUrl.toString())
+      const response = await fetcher(`https://api.cloudflare.com/client/v4/accounts/${emailConfig.accountId}/email/sending/send`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${emailConfig.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          from: emailConfig.from,
+          to: email,
+          subject: 'Reset your Veycord Sentinel password',
+          text: `A password reset was requested for your Veycord Sentinel account. Set a new password using this one-time link within one hour:\n${resetUrl}\n\nIf you did not request this, ignore this email. Your password has not changed.`,
+          html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#17212d"><h1 style="font-size:22px">Reset your password</h1><p>A password reset was requested for your Veycord Sentinel account.</p><p><a href="${safeUrl}" style="display:inline-block;padding:12px 18px;background:#f56613;color:#111;text-decoration:none;border-radius:6px;font-weight:bold">Choose a new password</a></p><p>This one-time link expires in one hour. If you did not request this, ignore this email. Your password has not changed.</p></div>`,
+        }),
+        signal: AbortSignal.timeout(10000),
+      })
+      if (!response.ok) throw new Error('Password reset email delivery failed')
+      const result = await response.json() as { success?: boolean; result?: { delivered?: string[]; queued?: string[] } }
+      if (result.success !== true || ![...(result.result?.delivered ?? []), ...(result.result?.queued ?? [])].some(address => address.toLowerCase() === email.toLowerCase())) throw new Error('Password reset email delivery failed')
+    },
+    async sendPasswordChanged(email: string) {
+      const signInUrl = new URL('/account', config.origin).toString()
+      const response = await fetcher(`https://api.cloudflare.com/client/v4/accounts/${emailConfig.accountId}/email/sending/send`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${emailConfig.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          from: emailConfig.from,
+          to: email,
+          subject: 'Your Veycord Sentinel password was changed',
+          text: `Your Veycord Sentinel password was changed. If you made this change, no action is needed. If you did not, contact your installation administrator immediately.\n${signInUrl}`,
+          html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#17212d"><h1 style="font-size:22px">Your password was changed</h1><p>Your Veycord Sentinel password was changed. If you made this change, no action is needed. If you did not, contact your installation administrator immediately.</p><p><a href="${escapeHtml(signInUrl)}">Open Veycord Sentinel</a></p></div>`,
+        }),
+        signal: AbortSignal.timeout(10000),
+      })
+      if (!response.ok) throw new Error('Password change notice delivery failed')
+      const result = await response.json() as { success?: boolean; result?: { delivered?: string[]; queued?: string[] } }
+      if (result.success !== true || ![...(result.result?.delivered ?? []), ...(result.result?.queued ?? [])].some(address => address.toLowerCase() === email.toLowerCase())) throw new Error('Password change notice delivery failed')
+    },
     // Sent instead of revealing to the person signing up that the address already has an account.
     async sendExistingAccount(email: string, name: string) {
       const signInUrl = new URL('/account', config.origin).toString()
