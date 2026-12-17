@@ -111,6 +111,13 @@ export async function createIdentityService(config: IdentityConfig) {
       }
       const path = url.pathname.slice('/api/auth'.length)
       if (request.method !== 'POST' || !AUTH_POST.has(path)) return identityError(404,'NOT_FOUND','Authentication route not available')
+      const budgetExceeded=async(email:unknown)=>{
+        const networks=config.trustedIpHeader?clientNetworks(request.headers.get(config.trustedIpHeader))??['unidentified']:null
+        const budgets=budgetBuckets(path,networks,email)
+        await sweepExpiredBudgets()
+        return await overBudget(budgets.filter(budget=>budget.phase==='client'))||await overBudget(budgets.filter(budget=>budget.phase==='account'))
+      }
+      const resetRequestAccepted=()=>Response.json({status:true,message:'If this email exists in our system, check your email for the reset link'},{headers:{'Cache-Control':'no-store'}})
       if (request.headers.get('origin') !== config.origin || !/^application\/json(?:;.*)?$/i.test(request.headers.get('content-type') ?? '')) return identityError(403,'ORIGIN_FORBIDDEN','Use the configured private application origin')
       const reader=request.body?.getReader(); const chunks:Uint8Array[]=[]; let size=0
       if (reader) { try { while(true){ const part=await reader.read(); if(part.done)break; size+=part.value.byteLength; if(size>8192){await reader.cancel();return identityError(413,'BODY_TOO_LARGE','Authentication request is too large')} chunks.push(part.value) } } finally {reader.releaseLock()} }
@@ -124,11 +131,14 @@ export async function createIdentityService(config: IdentityConfig) {
         if(path==='/request-password-reset'){
           const email=typeof body.email==='string'?body.email.trim().toLowerCase():''
           if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return identityError(400,'INVALID_REQUEST','Enter a valid email address.')
+          // Budgets are charged before the bot check and the account lookup, and an exhausted budget gets the same
+          // answer as any other address: a 429 reached only by confirmed accounts would reveal which addresses exist.
+          if(await budgetExceeded(email))return resetRequestAccepted()
           const challenge=body.turnstileToken;delete body.turnstileToken
           if(!await verifySignupChallenge(challenge,config.turnstile.secret,new URL(config.origin).hostname,'password-reset'))return identityError(400,'SECURITY_CHECK_REQUIRED','Complete the security check and try again.')
           body.email=email
           const confirmed=(await pool.query<{id:string}>('SELECT id FROM sentinel_identity."user" WHERE email=$1 AND "emailVerified"=true',[email])).rows[0]
-          if(!confirmed){randomBytes(18);await pool.query('SELECT 1 FROM sentinel_identity.verification WHERE identifier=$1 LIMIT 1',['dummy-verification-token']);return Response.json({status:true,message:'If this email exists in our system, check your email for the reset link'},{headers:{'Cache-Control':'no-store'}})}
+          if(!confirmed){randomBytes(18);await pool.query('SELECT 1 FROM sentinel_identity.verification WHERE identifier=$1 LIMIT 1',['dummy-verification-token']);return resetRequestAccepted()}
         }else{
           const token=typeof body.token==='string'?body.token:''
           const newPassword=typeof body.newPassword==='string'?body.newPassword:''
@@ -142,10 +152,7 @@ export async function createIdentityService(config: IdentityConfig) {
         if(!current?.mfa || !current.verifiedAt || Date.now()-current.verifiedAt.getTime()>300000) return identityError(403,'FRESH_MFA_REQUIRED','Verify an authenticator code before changing account security')
         if(path==='/change-password')body.revokeOtherSessions=true
       }
-      const networks=config.trustedIpHeader?clientNetworks(request.headers.get(config.trustedIpHeader))??['unidentified']:null
-      const budgets=budgetBuckets(path,networks,body.email)
-      await sweepExpiredBudgets()
-      if(await overBudget(budgets.filter(budget=>budget.phase==='client'))||await overBudget(budgets.filter(budget=>budget.phase==='account')))return identityError(429,'RATE_LIMITED','Too many authentication requests. Wait a minute and try again.')
+      if(path!=='/request-password-reset'&&await budgetExceeded(body.email))return identityError(429,'RATE_LIMITED','Too many authentication requests. Wait a minute and try again.')
       if(path==='/confirm-email') {
         const token=body.token
         if(typeof token!=='string'||token.length>2048||!/^[A-Za-z0-9._-]+$/.test(token))return identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)
@@ -159,7 +166,7 @@ export async function createIdentityService(config: IdentityConfig) {
         const verifyURL=new URL('/api/auth/verify-email',config.origin);verifyURL.searchParams.set('token',token)
         const verified=await auth.handler(new Request(verifyURL,{method:'GET',headers:{origin:config.origin,accept:'application/json'}}))
         const outcome=verified.status===200?await verified.json().catch(()=>null) as {status?:unknown}|null:null
-        if(outcome?.status!==true)return identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)
+        if(outcome?.status!==true){await audit('email.confirmed',null,false);return identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)}
         await audit('email.confirmed',null,true)
         return Response.json({data:{verified:true}},{headers:{'Cache-Control':'no-store'}})
       }
@@ -236,7 +243,10 @@ export async function createIdentityService(config: IdentityConfig) {
         if(!confirmed?.user.twoFactorEnabled) return identityError(503,'MFA_UNAVAILABLE','Sign in again to complete verification')
         await pool.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now(),"lastActiveAt"=now() WHERE id=$1',[confirmed.session.id])
         await audit('mfa.verified',confirmed.user.id,true)
-      } else if(path!=='/sign-up/email'&&path!=='/confirm-email'&&path!=='/request-password-reset'&&path!=='/reset-password') { await audit(path.replaceAll('/','.').slice(1),actorBefore?.userId??null,result.ok) }
+      } else if(path==='/reset-password') {
+        // Successful resets are audited with the account in onPasswordReset; a refused token has no trustworthy owner.
+        if(!result.ok)await audit('password.reset',null,false)
+      } else if(path!=='/sign-up/email'&&path!=='/confirm-email'&&path!=='/request-password-reset') { await audit(path.replaceAll('/','.').slice(1),actorBefore?.userId??null,result.ok) }
       // Better Auth checks the password before email confirmation, so only the password holder sees this.
       if(path==='/sign-in/email'&&result.status===403)return identityError(403,'EMAIL_NOT_CONFIRMED',mailer?'Confirm your email address first. A new confirmation link has been sent unless one was sent in the last 5 minutes.':'This account needs email confirmation, but email delivery is not configured on this installation. Contact the installation administrator.')
       if(!result.ok)return new Response(JSON.stringify({error:{code:'AUTH_REJECTED',message:result.status===429?'Too many attempts. Wait before trying again.':'The credentials or verification code were not accepted.'}}),{status:result.status>=500?503:result.status,headers:responseHeaders})

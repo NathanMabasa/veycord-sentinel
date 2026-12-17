@@ -335,10 +335,10 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
     await t.test('password reset needs a confirmed address, a bot check and a single-use link, and signs out every session',async()=>{
       const delivery={SENTINEL_TURNSTILE_SITE_KEY:'synthetic_site_key_000000',SENTINEL_TURNSTILE_SECRET:'synthetic_turnstile_secret_000',SENTINEL_CLOUDFLARE_ACCOUNT_ID:'0123456789abcdef0123456789abcdef',SENTINEL_CLOUDFLARE_EMAIL_TOKEN:'synthetic-email-token-0000000',SENTINEL_EMAIL_FROM:'accounts@veycordsentinel.com'}
       const open=createGateway({...env,...delivery,SENTINEL_OPEN_SIGNUP:'true'})
-      const mail:{to:string;subject:string;text:string;html:string}[]=[];const realFetch=globalThis.fetch
+      const mail:{to:string;subject:string;text:string;html:string}[]=[];const realFetch=globalThis.fetch;let challenges=0
       globalThis.fetch=async(input,init)=>{
         const target=input instanceof Request?input.url:String(input)
-        if(target==='https://challenges.cloudflare.com/turnstile/v0/siteverify'){const response=new URLSearchParams(String(init?.body)).get('response');return Response.json({success:response==='synthetic-pass'||response==='synthetic-reset-pass',hostname:new URL(origin).hostname,action:response==='synthetic-reset-pass'?'password-reset':'signup'})}
+        if(target==='https://challenges.cloudflare.com/turnstile/v0/siteverify'){challenges++;const response=new URLSearchParams(String(init?.body)).get('response');return Response.json({success:response==='synthetic-pass'||response==='synthetic-reset-pass',hostname:new URL(origin).hostname,action:response==='synthetic-reset-pass'?'password-reset':'signup'})}
         if(/^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[a-f0-9]{32}\/email\/sending\/send$/.test(target)){const message=JSON.parse(String(init?.body)) as {to:string;subject:string;text:string;html:string};mail.push(message);return Response.json({success:true,result:{delivered:[message.to]}})}
         throw new Error('Unexpected outbound request in identity test')
       }
@@ -376,11 +376,21 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         const token=linkParam(resetMail,'reset-password')
         assert.match(token,/^[A-Za-z0-9]{24}$/)
         assert.ok(resetMail.text.includes(`${origin}/account#reset-password=`),'the token travels in the fragment, never in a query string')
+        const stored=(await admin.query<{identifier:string}>('SELECT v.identifier FROM sentinel_identity.verification v JOIN sentinel_identity."user" u ON u.id=v.value WHERE u.email=$1',[address])).rows.map(row=>row.identifier)
+        assert.ok(stored.length>0,'the pending reset is recorded')
+        assert.ok(!stored.some(identifier=>identifier.includes(token)),'a database read never yields a usable reset token')
         // More requests within five minutes send nothing more.
         await resetBudgets()
         for(let i=0;i<3;i++)assert.equal((await requestReset(address)).status,200)
         await settle()
         assert.equal(mailTo(address,/reset/i).length,1,'reset mail is throttled per address')
+        // A confirmed address over its budget must look like any other address, and must not spend a bot check.
+        await resetBudgets()
+        const checksBefore=challenges;let overBudget:Response|undefined
+        for(let i=0;i<15;i++)overBudget=await requestReset(address)
+        assert.equal(overBudget!.status,200,'an exhausted budget does not reveal that the address has an account')
+        assert.deepEqual(await overBudget!.json(),knownBody)
+        assert.ok(challenges-checksBefore>0&&challenges-checksBefore<15,'requests over budget skip the bot check')
         await resetBudgets()
         assert.equal((await new Client(open).request('/api/auth/reset-password',{token,newPassword:'too-short'})).status,400,'the password policy applies')
         assert.equal((await new Client(open).request('/api/auth/reset-password',{token:'A'.repeat(24),newPassword})).status,400,'an unknown token is refused')
@@ -393,6 +403,7 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         assert.equal((await signIn(new Client(open),address,newPassword)).status,200,'the new password works')
         await waitForMail(address,/password was changed/i)
         assert.equal(await (async()=>Number((await admin.query(`SELECT count(*) FROM sentinel_identity.security_audit WHERE action='password.reset' AND success=true`)).rows[0].count))(),1)
+        assert.equal(await (async()=>Number((await admin.query(`SELECT count(*) FROM sentinel_identity.security_audit WHERE action='password.reset' AND success=false`)).rows[0].count))(),2,'refused reset links are audited')
       } finally { await settle(); globalThis.fetch=realFetch }
     })
     await t.test('password reset is unavailable without email delivery',async()=>{
@@ -626,8 +637,10 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       assert.equal((await b.request('/api/workspace/v1/summary')).status,401)
       await resetBudgets();assert.equal((await new Client().request('/api/auth/sign-in/email',{email:user.email,password:user.password})).ok,false)
       user.password=next;const recovered=await signIn('viewer')
+      await admin.query(`INSERT INTO sentinel_identity.verification(id,identifier,value,"expiresAt") VALUES($1,'synthetic-pending-reset',$2,now()+interval '1 hour')`,[randomUUID(),user.id])
       await operator('reset-password',{email:user.email,password:next,resetMfa:true})
       assert.equal((await recovered.request('/api/workspace/v1/summary')).status,401)
+      assert.equal((await admin.query('SELECT 1 FROM sentinel_identity.verification WHERE value=$1',[user.id])).rowCount,0,'an operator reset voids reset links already sent')
       assert.equal((await admin.query('SELECT "twoFactorEnabled" FROM sentinel_identity."user" WHERE id=$1',[user.id])).rows[0].twoFactorEnabled,false)
       await resetBudgets();const fresh=new Client();assert.equal((await fresh.request('/api/auth/sign-in/email',{email:user.email,password:next})).status,200)
       assert.equal((await fresh.request('/api/workspace/v1/summary')).status,403)

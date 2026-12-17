@@ -33,6 +33,8 @@ export function makeIdentity(config: IdentityConfig, pool: Pool, options: Identi
   return betterAuth({
     appName: 'Veycord Sentinel', baseURL: config.origin, basePath: '/api/auth', secret: config.secret,
     database: pool, trustedOrigins: [config.origin], telemetry: { enabled: false }, logger: { disabled: true },
+    // Reset links and other verification identifiers are bearer secrets; a database read must not yield usable ones.
+    verification: { storeIdentifier: 'hashed' },
     emailAndPassword: { enabled: true, disableSignUp: !options.allowSignup, requireEmailVerification: verify, autoSignIn: !verify, minPasswordLength: 14, maxPasswordLength: 128, resetPasswordTokenExpiresIn: 3600, revokeSessionsOnPasswordReset: true,
       ...(options.mailer ? {
         sendResetPassword: async ({ user, token }: { user: { id: string; email: string; emailVerified: boolean }; token: string }) => {

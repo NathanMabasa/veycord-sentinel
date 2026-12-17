@@ -62,6 +62,9 @@ async function main(){
             await client.query('UPDATE sentinel_identity.memberships SET role=$1,active=$2 WHERE user_id=$3 AND workspace_id=$4',[data.role,data.active!==false,id,config.workspaceId])
           }
           await client.query('DELETE FROM sentinel_identity.session WHERE "userId"=$1',[id])
+          // Pending reset links and two-factor challenges carry the user id as their value. An operator change is
+          // often incident response, so a link already sent to a compromised mailbox must not outlive it.
+          await client.query('DELETE FROM sentinel_identity.verification WHERE value=$1',[id])
           const auditAction=action==='grant-owner-access'?'operator.owner_access_granted':`operator.${action}`
           await client.query('INSERT INTO sentinel_identity.security_audit(action,user_id,success) VALUES ($1,$2,true)',[auditAction,id]);await client.query('COMMIT')
         } catch {await client.query('ROLLBACK');throw new Error('Operator change failed')}
