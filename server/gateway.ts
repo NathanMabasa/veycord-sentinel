@@ -2,6 +2,7 @@ import type { BudgetConsumer } from './workspace-budget.js'
 import publicApp from './app.js'
 import { createPrivateApi } from './private-api.js'
 import { identityConfig } from './identity/config.js'
+import { clientNetworks } from './identity/request-budget.js'
 import { identityError, createIdentityService } from './identity/service.js'
 import { PostgresStore } from './storage/postgres-store.js'
 import { createCollectorApi } from './collector-api.js'
@@ -38,7 +39,8 @@ export function createGateway(env: ServerEnvironment = process.env) {
     if (env.SENTINEL_COLLECTOR_ENABLED === 'true') {
       const kevCatalog = new KevCatalog()
       stopKevRefresh = kevCatalog.start()
-      collectorApp = createCollectorApi(store, kevCatalog)
+      const trustedIpHeader = identity?.trustedIpHeader
+      collectorApp = createCollectorApi(store, kevCatalog, trustedIpHeader ? { clientNetwork: request => clientNetworks(request.headers.get(trustedIpHeader))?.[0] ?? null } : {})
     }
     const dataStore = store
     if (identity) workspaceApp = createPrivateApi({store,token,prefix:'/api/workspace/v1',authenticate:async(c,next)=>{

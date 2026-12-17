@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createCollectorApi, type CollectorStore } from '../server/collector-api.js'
+import { COLLECTOR_CONCURRENCY, FAILED_TOKENS_PER_NETWORK, createCollectorApi, type CollectorOptions, type CollectorStore } from '../server/collector-api.js'
 import { newCollectorToken, collectorTokenHash, CollectorDeniedError } from '../server/collector-contract.js'
 
 const event = { eventId:'test-1',timestamp:'2026-11-02T10:00:00Z',source:'linux-auth',host:'lab-01',event:'Synthetic login',severity:'low' }
-function fixture(overrides: Partial<CollectorStore> = {}) {
+function fixture(overrides: Partial<CollectorStore> = {}, options: CollectorOptions = {}) {
   let ingested = 0
   const app = createCollectorApi({
     resolveCollectorWorkspace:async()=> '00000000-0000-4000-8000-000000000001',
@@ -12,7 +12,7 @@ function fixture(overrides: Partial<CollectorStore> = {}) {
     authorizeCollector:async()=>({allowed:true,source:'linux-auth',id:'synthetic-id'}),
     ingestFromCollector:async()=>{ingested++;return {accepted:1,duplicates:0,findings:0}},
     ...overrides,
-  })
+  }, undefined, options)
   const token = newCollectorToken()
   const send = (path='/events', init: RequestInit = {}) => app.request(`http://localhost/api/collector/v1${path}`, {
     method:'POST',body:JSON.stringify({events:[event]}),...init,
@@ -62,7 +62,7 @@ test('collector concurrency is bounded and capacity is released when requests fa
   let release!:()=>void
   const pending=new Promise<void>(r=>{release=r})
   const f=fixture({authorizeCollector:async()=>{await pending;return null}})
-  const requests=Array.from({length:8},()=>f.send())
+  const requests=Array.from({length:COLLECTOR_CONCURRENCY},()=>f.send())
   const busy=await f.send();assert.equal(busy.status,503);assert.equal(busy.headers.get('retry-after'),'1')
   release();assert.ok((await Promise.all(requests)).every(r=>r.status===401))
   assert.equal((await f.send()).status,401)
@@ -74,4 +74,28 @@ test('collector tenant is derived from the presented credential and only then en
   assert.equal((await f.send()).status,202)
   assert.equal(scoped,workspaceId)
   assert.equal((await fixture({resolveCollectorWorkspace:async()=>null}).send()).status,401)
+})
+
+test('rejected collector credentials are remembered and bounded per client network before the database',async()=>{
+  let lookups=0
+  const networkOf=(request:Request)=>request.headers.get('x-test-network')
+  const f=fixture({resolveCollectorWorkspace:async()=>{lookups++;return null}},{clientNetwork:networkOf})
+  const guess=(network:string,token=newCollectorToken())=>f.app.request('http://localhost/api/collector/v1/events',{method:'POST',body:JSON.stringify({events:[event]}),headers:{authorization:`Bearer ${token}`,'content-type':'application/json','x-test-network':network}})
+  const repeated=newCollectorToken()
+  assert.equal((await guess('198.51.100.1',repeated)).status,401)
+  assert.equal((await guess('198.51.100.1',repeated)).status,401)
+  assert.equal(lookups,1,'a recently rejected credential does not reach the database again')
+  for(let i=1;i<FAILED_TOKENS_PER_NETWORK;i++)assert.equal((await guess('198.51.100.1')).status,401)
+  const before=lookups
+  const blocked=await guess('198.51.100.1')
+  assert.equal(blocked.status,429);assert.equal(blocked.headers.get('retry-after'),'60')
+  assert.equal(lookups,before,'a network over its budget never reaches the database')
+  assert.equal((await guess('203.0.113.9')).status,401,'other networks are unaffected')
+  assert.equal(lookups,before+1)
+})
+
+test('without a trusted client network no shared failure bucket can lock out collectors',async()=>{
+  const f=fixture({resolveCollectorWorkspace:async()=>null})
+  const guess=()=>f.app.request('http://localhost/api/collector/v1/events',{method:'POST',body:JSON.stringify({events:[event]}),headers:{authorization:`Bearer ${newCollectorToken()}`,'content-type':'application/json'}})
+  for(let i=0;i<FAILED_TOKENS_PER_NETWORK+5;i++)assert.equal((await guess()).status,401)
 })

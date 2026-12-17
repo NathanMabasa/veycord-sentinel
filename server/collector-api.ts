@@ -17,6 +17,56 @@ export interface CollectorStore {
 }
 
 export const OSV_SCAN_PATH = `${COLLECTOR_PREFIX}/osv-scans`
+/** Below the shared store pool (5 connections) so the workspace API always keeps a connection. */
+export const COLLECTOR_CONCURRENCY = 4
+export const FAILED_TOKENS_PER_NETWORK = 20
+const FAILURE_WINDOW_MS = 60_000
+const MAX_TRACKED = 10_000
+
+export interface CollectorOptions {
+  /** The caller's network from a trusted proxy header, or null when no trusted address is available. */
+  clientNetwork?: (request: Request) => string | null
+}
+
+/**
+ * Unknown tokens cost a database lookup before any per-credential limit applies. This bounds that cost per client
+ * network and remembers rejected hashes briefly, so a flood of guesses never reaches the database pool. Without a
+ * trusted network there is no per-client key, and a shared failure bucket would let one caller lock out every
+ * collector, so only the rejected-hash memory applies.
+ */
+function createFailedTokenGuard() {
+  const now = Date.now
+  const failures = new Map<string, { started: number; count: number }>()
+  const rejected = new Map<string, number>()
+  const prune = <T>(map: Map<string, T>, expired: (value: T) => boolean) => {
+    if (map.size < MAX_TRACKED) return
+    for (const [key, value] of map) if (expired(value)) map.delete(key)
+    while (map.size >= MAX_TRACKED) map.delete(map.keys().next().value!)
+  }
+  return {
+    blocked(network: string | null) {
+      if (!network) return false
+      const entry = failures.get(network)
+      return Boolean(entry && now() - entry.started < FAILURE_WINDOW_MS && entry.count >= FAILED_TOKENS_PER_NETWORK)
+    },
+    knownRejected(hash: string) {
+      const until = rejected.get(hash)
+      if (until === undefined) return false
+      if (until > now()) return true
+      rejected.delete(hash)
+      return false
+    },
+    recordFailure(network: string | null, hash: string) {
+      prune(rejected, until => until <= now())
+      rejected.delete(hash); rejected.set(hash, now() + FAILURE_WINDOW_MS)
+      if (!network) return
+      const entry = failures.get(network)
+      if (entry && now() - entry.started < FAILURE_WINDOW_MS) { entry.count++; return }
+      prune(failures, value => now() - value.started >= FAILURE_WINDOW_MS)
+      failures.delete(network); failures.set(network, { started: now(), count: 1 })
+    },
+  }
+}
 
 class CollectorBodyLimitError extends Error {}
 class CollectorBodyTimeoutError extends Error {}
@@ -48,9 +98,17 @@ async function readCollectorJson(request: Request): Promise<unknown> {
 }
 
 /** Machine-only ingestion. No cookie/operator-key fallback and no read routes. */
-export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCatalog, 'state'> = new KevCatalog()) {
+export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCatalog, 'state'> = new KevCatalog(), options: CollectorOptions = {}) {
   const app = new Hono()
   let inFlight = 0
+  const guard = createFailedTokenGuard()
+  const network = (request: Request) => options.clientNetwork?.(request) ?? null
+  const resolveWorkspace = async (request: Request, hash: string) => {
+    if (guard.knownRejected(hash)) throw new CollectorDeniedError()
+    const workspaceId = await store.resolveCollectorWorkspace(hash)
+    if (!workspaceId) { guard.recordFailure(network(request), hash); throw new CollectorDeniedError() }
+    return workspaceId
+  }
   app.use('*', async (c, next) => {
     await next()
     c.header('Cache-Control', 'no-store')
@@ -67,7 +125,11 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
     if (url.search || c.req.header('origin') !== undefined || c.req.header('cookie') !== undefined) {
       return c.json({ error: { code: 'INVALID_ARGUMENT', message: 'Collector requests must use the machine contract' } }, 400)
     }
-    if (inFlight >= 8) {
+    if (guard.blocked(network(c.req.raw))) {
+      c.header('Retry-After', String(FAILURE_WINDOW_MS / 1000))
+      return c.json({ error: { code: 'RATE_LIMITED', message: 'Too many rejected collector credentials' } }, 429)
+    }
+    if (inFlight >= COLLECTOR_CONCURRENCY) {
       c.header('Retry-After', '1')
       return c.json({ error: { code: 'BUSY', message: 'Collector receiver is busy' } }, 503)
     }
@@ -79,8 +141,7 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
     const token = header.startsWith('Bearer ') ? header.slice(7) : ''
     if (!COLLECTOR_TOKEN_PATTERN.test(token)) throw new CollectorDeniedError()
     const hash=collectorTokenHash(token)
-    const workspaceId=await store.resolveCollectorWorkspace(hash)
-    if(!workspaceId)throw new CollectorDeniedError()
+    const workspaceId=await resolveWorkspace(c.req.raw,hash)
     const declared = c.req.header('content-length')
     if (declared !== undefined && !/^\d+$/.test(declared)) throw new ValidationError()
     if ((declared !== undefined && Number(declared) > MAX_BODY_BYTES) || c.req.header('content-encoding') !== undefined) {
@@ -110,8 +171,7 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
     const token = header.startsWith('Bearer ') ? header.slice(7) : ''
     if (!COLLECTOR_TOKEN_PATTERN.test(token)) throw new CollectorDeniedError()
     const hash = collectorTokenHash(token)
-    const workspaceId = await store.resolveCollectorWorkspace(hash)
-    if (!workspaceId) throw new CollectorDeniedError()
+    const workspaceId = await resolveWorkspace(c.req.raw, hash)
     const declared = c.req.header('content-length')
     if (declared !== undefined && !/^\d+$/.test(declared)) throw new ValidationError()
     if ((declared !== undefined && Number(declared) > MAX_BODY_BYTES) || c.req.header('content-encoding') !== undefined) {
