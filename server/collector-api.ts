@@ -22,6 +22,7 @@ export const COLLECTOR_CONCURRENCY = 4
 export const FAILED_TOKENS_PER_NETWORK = 20
 const FAILURE_WINDOW_MS = 60_000
 const MAX_TRACKED = 10_000
+const ACCEPTED_MEMORY_MS = 10 * 60_000
 
 export interface CollectorOptions {
   /** The caller's network from a trusted proxy header, or null when no trusted address is available. */
@@ -30,14 +31,16 @@ export interface CollectorOptions {
 
 /**
  * Unknown tokens cost a database lookup before any per-credential limit applies. This bounds that cost per client
- * network and remembers rejected hashes briefly, so a flood of guesses never reaches the database pool. Without a
- * trusted network there is no per-client key, and a shared failure bucket would let one caller lock out every
- * collector, so only the rejected-hash memory applies.
+ * network and remembers rejected hashes briefly, so a flood of guesses never reaches the database pool. A blocked
+ * network still admits credentials that resolved recently, so a guesser sharing a NAT address or IPv6 /64 with a
+ * real collector cannot lock it out. Without a trusted network there is no per-client key, and a shared failure
+ * bucket would let one caller lock out every collector, so only the rejected-hash memory applies.
  */
 function createFailedTokenGuard() {
   const now = Date.now
   const failures = new Map<string, { started: number; count: number }>()
   const rejected = new Map<string, number>()
+  const accepted = new Map<string, number>()
   const prune = <T>(map: Map<string, T>, expired: (value: T) => boolean) => {
     if (map.size < MAX_TRACKED) return
     for (const [key, value] of map) if (expired(value)) map.delete(key)
@@ -48,6 +51,14 @@ function createFailedTokenGuard() {
       if (!network) return false
       const entry = failures.get(network)
       return Boolean(entry && now() - entry.started < FAILURE_WINDOW_MS && entry.count >= FAILED_TOKENS_PER_NETWORK)
+    },
+    knownAccepted(hash: string) {
+      const until = accepted.get(hash)
+      return until !== undefined && until > now()
+    },
+    recordSuccess(hash: string) {
+      prune(accepted, until => until <= now())
+      accepted.delete(hash); accepted.set(hash, now() + ACCEPTED_MEMORY_MS)
     },
     knownRejected(hash: string) {
       const until = rejected.get(hash)
@@ -69,6 +80,7 @@ function createFailedTokenGuard() {
 }
 
 class CollectorBodyLimitError extends Error {}
+class CollectorNetworkBlockedError extends Error {}
 class CollectorBodyTimeoutError extends Error {}
 async function readCollectorJson(request: Request): Promise<unknown> {
   if (!request.body) throw new ValidationError()
@@ -105,8 +117,11 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
   const network = (request: Request) => options.clientNetwork?.(request) ?? null
   const resolveWorkspace = async (request: Request, hash: string) => {
     if (guard.knownRejected(hash)) throw new CollectorDeniedError()
+    const caller = network(request)
+    if (!guard.knownAccepted(hash) && guard.blocked(caller)) throw new CollectorNetworkBlockedError()
     const workspaceId = await store.resolveCollectorWorkspace(hash)
-    if (!workspaceId) { guard.recordFailure(network(request), hash); throw new CollectorDeniedError() }
+    if (!workspaceId) { guard.recordFailure(caller, hash); throw new CollectorDeniedError() }
+    guard.recordSuccess(hash)
     return workspaceId
   }
   app.use('*', async (c, next) => {
@@ -124,10 +139,6 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
     }
     if (url.search || c.req.header('origin') !== undefined || c.req.header('cookie') !== undefined) {
       return c.json({ error: { code: 'INVALID_ARGUMENT', message: 'Collector requests must use the machine contract' } }, 400)
-    }
-    if (guard.blocked(network(c.req.raw))) {
-      c.header('Retry-After', String(FAILURE_WINDOW_MS / 1000))
-      return c.json({ error: { code: 'RATE_LIMITED', message: 'Too many rejected collector credentials' } }, 429)
     }
     if (inFlight >= COLLECTOR_CONCURRENCY) {
       c.header('Retry-After', '1')
@@ -199,6 +210,10 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
   })
   app.onError((error, c) => {
     if (error instanceof CollectorBodyLimitError) return c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body exceeds the allowed size' } }, 413)
+    if (error instanceof CollectorNetworkBlockedError) {
+      c.header('Retry-After', String(FAILURE_WINDOW_MS / 1000))
+      return c.json({ error: { code: 'RATE_LIMITED', message: 'Too many rejected collector credentials' } }, 429)
+    }
     if (error instanceof CollectorBodyTimeoutError) return c.json({ error: { code: 'REQUEST_TIMEOUT', message: 'Collector request body timed out' } }, 408)
     if (error instanceof CollectorDeniedError) {
       c.header('WWW-Authenticate', 'Bearer realm="veycord-collector"')

@@ -113,3 +113,15 @@ test('NUL characters and nested attribute values are client errors, never a retr
   assert.equal((await post(nested)).status,400,'deep nesting is refused before serialisation')
   assert.equal(f.ingested(),0)
 })
+
+test('a blocked network still admits a collector credential that resolved recently',async()=>{
+  const good=newCollectorToken();const goodHash=collectorTokenHash(good);let lookups=0
+  const f=fixture({resolveCollectorWorkspace:async hash=>{lookups++;return hash===goodHash?'00000000-0000-4000-8000-000000000001':null}},{clientNetwork:()=> '198.51.100.0'})
+  const send=(token:string)=>f.app.request('http://localhost/api/collector/v1/events',{method:'POST',body:JSON.stringify({events:[event]}),headers:{authorization:`Bearer ${token}`,'content-type':'application/json'}})
+  assert.equal((await send(good)).status,202)
+  for(let i=0;i<FAILED_TOKENS_PER_NETWORK;i++)assert.equal((await send(newCollectorToken())).status,401)
+  const before=lookups
+  assert.equal((await send(newCollectorToken())).status,429,'unknown credentials from the noisy network are refused')
+  assert.equal(lookups,before,'and never reach the database')
+  assert.equal((await send(good)).status,202,'the real collector sharing that address keeps working')
+})
