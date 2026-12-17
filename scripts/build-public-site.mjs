@@ -21,6 +21,19 @@ const wordpressDownloadPath = path.join(clientDirectory, 'downloads', 'veycord-s
 await mkdir(path.dirname(wordpressDownloadPath), { recursive: true })
 await writeFile(wordpressDownloadPath, await zipDirectory('integrations/wordpress/veycord-sentinel', 'veycord-sentinel'))
 types['.md'] = 'text/markdown; charset=utf-8'
+types['.txt'] = 'text/plain; charset=utf-8'
+await writeFile(path.join(clientDirectory, 'robots.txt'), 'User-agent: *\nDisallow: /api/\n')
+// RFC 9116 asks for an expiry under a year; each deploy renews it, so a stale build is visible as expired.
+const securityExpires = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')
+await mkdir(path.join(clientDirectory, '.well-known'), { recursive: true })
+await writeFile(path.join(clientDirectory, '.well-known', 'security.txt'), [
+  'Contact: https://github.com/NathanMabasa/veycord-sentinel/security/advisories/new',
+  `Expires: ${securityExpires}`,
+  'Policy: https://github.com/NathanMabasa/veycord-sentinel/blob/main/SECURITY.md',
+  'Canonical: https://veycordsentinel.com/.well-known/security.txt',
+  'Preferred-Languages: en',
+  '',
+].join('\n'))
 const assets = Object.create(null)
 async function collect(directory, prefix = '') {
   for (const entry of await readdir(directory, { withFileTypes: true })) {

@@ -63,3 +63,18 @@ test('HEAD, unsupported page methods and oversized URLs are bounded', async () =
   assert.equal((await request('/demo', { method: 'POST' })).status, 405)
   assert.equal((await request('/api/v1/events?q=' + 'a'.repeat(4100))).status, 414)
 })
+
+test('crawler policy, RFC 9116 security contact and isolation headers are published', async () => {
+  const robots = await request('/robots.txt')
+  assert.equal(robots.status, 200)
+  assert.match(robots.headers.get('content-type'), /^text\/plain/)
+  assert.match(await robots.text(), /Disallow: \/api\//)
+  const security = await request('/.well-known/security.txt')
+  assert.equal(security.status, 200)
+  const body = await security.text()
+  assert.match(body, /^Contact: https:\/\//m)
+  const expires = Date.parse(body.match(/^Expires: (\S+)$/m)[1])
+  assert.ok(expires > Date.now() && expires - Date.now() < 366 * 24 * 60 * 60 * 1000, 'expiry is in the future and under a year away')
+  assert.equal(security.headers.get('cross-origin-opener-policy'), 'same-origin')
+  assert.equal(security.headers.get('cross-origin-resource-policy'), 'same-origin')
+})
