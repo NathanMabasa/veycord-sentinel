@@ -20,13 +20,15 @@ export const OSV_SCAN_PATH = `${COLLECTOR_PREFIX}/osv-scans`
 /** Below the shared store pool (5 connections) so the workspace API always keeps a connection. */
 export const COLLECTOR_CONCURRENCY = 4
 export const FAILED_TOKENS_PER_NETWORK = 20
+/** IPv6 callers usually hold a /64 and can often rotate across a /48, so the wider network gets its own budget. */
+export const FAILED_TOKENS_PER_WIDE_NETWORK = 60
 const FAILURE_WINDOW_MS = 60_000
 const MAX_TRACKED = 10_000
 const ACCEPTED_MEMORY_MS = 10 * 60_000
 
 export interface CollectorOptions {
-  /** The caller's network from a trusted proxy header, or null when no trusted address is available. */
-  clientNetwork?: (request: Request) => string | null
+  /** The caller's networks, narrowest first, from a trusted proxy header; null when no trusted address is available. */
+  clientNetworks?: (request: Request) => readonly string[] | null
 }
 
 /**
@@ -47,10 +49,11 @@ function createFailedTokenGuard() {
     while (map.size >= MAX_TRACKED) map.delete(map.keys().next().value!)
   }
   return {
-    blocked(network: string | null) {
-      if (!network) return false
-      const entry = failures.get(network)
-      return Boolean(entry && now() - entry.started < FAILURE_WINDOW_MS && entry.count >= FAILED_TOKENS_PER_NETWORK)
+    blocked(networks: readonly string[] | null) {
+      return (networks ?? []).some((network, index) => {
+        const entry = failures.get(network)
+        return Boolean(entry && now() - entry.started < FAILURE_WINDOW_MS && entry.count >= (index === 0 ? FAILED_TOKENS_PER_NETWORK : FAILED_TOKENS_PER_WIDE_NETWORK))
+      })
     },
     knownAccepted(hash: string) {
       const until = accepted.get(hash)
@@ -67,14 +70,15 @@ function createFailedTokenGuard() {
       rejected.delete(hash)
       return false
     },
-    recordFailure(network: string | null, hash: string) {
+    recordFailure(networks: readonly string[] | null, hash: string) {
       prune(rejected, until => until <= now())
       rejected.delete(hash); rejected.set(hash, now() + FAILURE_WINDOW_MS)
-      if (!network) return
-      const entry = failures.get(network)
-      if (entry && now() - entry.started < FAILURE_WINDOW_MS) { entry.count++; return }
-      prune(failures, value => now() - value.started >= FAILURE_WINDOW_MS)
-      failures.delete(network); failures.set(network, { started: now(), count: 1 })
+      for (const network of networks ?? []) {
+        const entry = failures.get(network)
+        if (entry && now() - entry.started < FAILURE_WINDOW_MS) { entry.count++; continue }
+        prune(failures, value => now() - value.started >= FAILURE_WINDOW_MS)
+        failures.delete(network); failures.set(network, { started: now(), count: 1 })
+      }
     },
   }
 }
@@ -114,10 +118,10 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
   const app = new Hono()
   let inFlight = 0
   const guard = createFailedTokenGuard()
-  const network = (request: Request) => options.clientNetwork?.(request) ?? null
+  const networks = (request: Request) => options.clientNetworks?.(request) ?? null
   const resolveWorkspace = async (request: Request, hash: string) => {
     if (guard.knownRejected(hash)) throw new CollectorDeniedError()
-    const caller = network(request)
+    const caller = networks(request)
     if (!guard.knownAccepted(hash) && guard.blocked(caller)) throw new CollectorNetworkBlockedError()
     const workspaceId = await store.resolveCollectorWorkspace(hash)
     if (!workspaceId) { guard.recordFailure(caller, hash); throw new CollectorDeniedError() }

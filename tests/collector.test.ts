@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { COLLECTOR_CONCURRENCY, FAILED_TOKENS_PER_NETWORK, createCollectorApi, type CollectorOptions, type CollectorStore } from '../server/collector-api.js'
+import { COLLECTOR_CONCURRENCY, FAILED_TOKENS_PER_NETWORK, FAILED_TOKENS_PER_WIDE_NETWORK, createCollectorApi, type CollectorOptions, type CollectorStore } from '../server/collector-api.js'
 import { newCollectorToken, collectorTokenHash, CollectorDeniedError } from '../server/collector-contract.js'
 
 const event = { eventId:'test-1',timestamp:'2026-11-02T10:00:00Z',source:'linux-auth',host:'lab-01',event:'Synthetic login',severity:'low' }
@@ -79,7 +79,7 @@ test('collector tenant is derived from the presented credential and only then en
 test('rejected collector credentials are remembered and bounded per client network before the database',async()=>{
   let lookups=0
   const networkOf=(request:Request)=>request.headers.get('x-test-network')
-  const f=fixture({resolveCollectorWorkspace:async()=>{lookups++;return null}},{clientNetwork:networkOf})
+  const f=fixture({resolveCollectorWorkspace:async()=>{lookups++;return null}},{clientNetworks:request=>{const value=networkOf(request);return value?[value]:null}})
   const guess=(network:string,token=newCollectorToken())=>f.app.request('http://localhost/api/collector/v1/events',{method:'POST',body:JSON.stringify({events:[event]}),headers:{authorization:`Bearer ${token}`,'content-type':'application/json','x-test-network':network}})
   const repeated=newCollectorToken()
   assert.equal((await guess('198.51.100.1',repeated)).status,401)
@@ -116,7 +116,7 @@ test('NUL characters and nested attribute values are client errors, never a retr
 
 test('a blocked network still admits a collector credential that resolved recently',async()=>{
   const good=newCollectorToken();const goodHash=collectorTokenHash(good);let lookups=0
-  const f=fixture({resolveCollectorWorkspace:async hash=>{lookups++;return hash===goodHash?'00000000-0000-4000-8000-000000000001':null}},{clientNetwork:()=> '198.51.100.0'})
+  const f=fixture({resolveCollectorWorkspace:async hash=>{lookups++;return hash===goodHash?'00000000-0000-4000-8000-000000000001':null}},{clientNetworks:()=>['198.51.100.0']})
   const send=(token:string)=>f.app.request('http://localhost/api/collector/v1/events',{method:'POST',body:JSON.stringify({events:[event]}),headers:{authorization:`Bearer ${token}`,'content-type':'application/json'}})
   assert.equal((await send(good)).status,202)
   for(let i=0;i<FAILED_TOKENS_PER_NETWORK;i++)assert.equal((await send(newCollectorToken())).status,401)
@@ -124,4 +124,14 @@ test('a blocked network still admits a collector credential that resolved recent
   assert.equal((await send(newCollectorToken())).status,429,'unknown credentials from the noisy network are refused')
   assert.equal(lookups,before,'and never reach the database')
   assert.equal((await send(good)).status,202,'the real collector sharing that address keeps working')
+})
+
+test('rotating IPv6 /64s inside one /48 does not escape the failed-credential budget',async()=>{
+  let lookups=0
+  const f=fixture({resolveCollectorWorkspace:async()=>{lookups++;return null}},{clientNetworks:request=>[request.headers.get('x-test-64')!,'2001:db8:1::/48']})
+  const guess=(prefix:number)=>f.app.request('http://localhost/api/collector/v1/events',{method:'POST',body:JSON.stringify({events:[event]}),headers:{authorization:`Bearer ${newCollectorToken()}`,'content-type':'application/json','x-test-64':`2001:db8:1:${prefix.toString(16)}::/64`}})
+  for(let i=0;i<FAILED_TOKENS_PER_WIDE_NETWORK;i++)assert.equal((await guess(i)).status,401)
+  const before=lookups
+  assert.equal((await guess(FAILED_TOKENS_PER_WIDE_NETWORK)).status,429,'a fresh /64 in the same /48 is refused')
+  assert.equal(lookups,before)
 })

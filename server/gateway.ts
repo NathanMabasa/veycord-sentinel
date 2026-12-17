@@ -42,7 +42,7 @@ export function createGateway(env: ServerEnvironment = process.env) {
       const kevCatalog = new KevCatalog()
       stopKevRefresh = kevCatalog.start()
       const trustedIpHeader = identity?.trustedIpHeader
-      collectorApp = createCollectorApi(store, kevCatalog, trustedIpHeader ? { clientNetwork: request => clientNetworks(request.headers.get(trustedIpHeader))?.[0] ?? null } : {})
+      collectorApp = createCollectorApi(store, kevCatalog, trustedIpHeader ? { clientNetworks: request => clientNetworks(request.headers.get(trustedIpHeader)) } : {})
     }
     const dataStore = store
     if (identity) workspaceApp = createPrivateApi({store,token,prefix:'/api/workspace/v1',authenticate:async(c,next)=>{
