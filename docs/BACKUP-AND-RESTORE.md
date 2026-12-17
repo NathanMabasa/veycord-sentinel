@@ -40,7 +40,7 @@ After the restore, the tool verifies the restricted role and expected forced-RLS
 
 ## Verify application recovery
 
-An authenticated restore message confirms the archive was applied and the reviewed grants were issued. It does not by itself prove that the service is ready. Point the application’s `DATABASE_URL` at the restored database and verify, using its configured workspace and service credential:
+An authenticated restore message confirms the archive was applied and the reviewed grants were issued. It does not by itself prove that the service is ready. Point the application’s `DATABASE_URL` at the restored database and verify, using its configured workspace and service credential. These checks use the operator service-key API, which is off unless `SENTINEL_OPERATOR_API_ENABLED=true`; enable it on the verifying instance only, and turn it off again afterwards:
 
 1. `GET /api/private/v1/health` succeeds through the `sentinel_app` connection.
 2. `GET /api/private/v1/summary` matches expected event, finding, and open-case counts and the latest event timestamp.

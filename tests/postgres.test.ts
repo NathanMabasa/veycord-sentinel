@@ -304,7 +304,7 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
         const base = `http://127.0.0.1:${httpPort}`
         const child = spawn(process.execPath,['build/server/node.js'],{
           cwd:process.cwd(), stdio:'ignore',
-          env:{PATH:process.env.PATH,DATABASE_URL:runtimeUrl,SENTINEL_ALLOW_LOCAL_DATABASE:'true',SENTINEL_PRIVATE_ENABLED:'true',SENTINEL_WORKSPACE_ID:browserWorkspaceId,SENTINEL_API_TOKEN:serviceToken,SENTINEL_PORT:String(httpPort)},
+          env:{PATH:process.env.PATH,DATABASE_URL:runtimeUrl,SENTINEL_ALLOW_LOCAL_DATABASE:'true',SENTINEL_PRIVATE_ENABLED:'true',SENTINEL_OPERATOR_API_ENABLED:'true',SENTINEL_WORKSPACE_ID:browserWorkspaceId,SENTINEL_API_TOKEN:serviceToken,SENTINEL_PORT:String(httpPort)},
         })
         try {
           let ready = false
