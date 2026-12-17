@@ -12,3 +12,14 @@ build
 *.tsbuildinfo
 __pycache__
 *.pyc
+
+# Nested copies: root-only patterns above do not match inside subfolders.
+**/.env
+**/.env.*
+!**/.env.example
+**/node_modules
+.worktrees
+.claude
+.openai
+.wrangler
+output

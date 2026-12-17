@@ -53,6 +53,11 @@ PY
 fi
 mv "$backup_partial" "$backup_file"
 chmod 600 "$backup_file"
+# These plaintext dumps hold identity data; keep only the newest three on the VPS. Off-server copies are the
+# encrypted daily backups in docs/SERVER-HARDENING.md.
+ls -1t "$backup_dir"/pre-private-app-update-*.dump 2>/dev/null | tail -n +4 | while IFS= read -r old_backup; do
+  rm -f -- "$old_backup"
+done
 
 # Apply additive telemetry and identity migrations before rebuilding the app.
 "${COMPOSE[@]}" --profile operations build operations
@@ -60,7 +65,24 @@ chmod 600 "$backup_file"
 "${COMPOSE[@]}" --profile operations run --rm operations run identity:setup
 
 # Enable collector intake only after the migration succeeds. Preserve all other
-# runtime settings and the existing file's owner and permissions.
+# runtime settings and the existing file's owner and permissions. If any later
+# step fails, put the previous file back so the next restart keeps intake closed.
+runtime_previous=.env.runtime.predeploy
+cp -p .env.runtime "$runtime_previous"
+deploy_ok=0
+app_started=0
+restore_runtime() {
+  if (( deploy_ok == 0 )) && [[ -f "$runtime_previous" ]]; then
+    mv -f "$runtime_previous" .env.runtime
+    echo "Deployment did not complete; the previous runtime settings were restored." >&2
+    if (( app_started == 1 )); then
+      "${COMPOSE[@]}" up -d app || echo "Restarting the app with the restored settings failed; run: sudo docker compose -f infra/compose.production.yml up -d app" >&2
+    fi
+  else
+    rm -f "$runtime_previous"
+  fi
+}
+trap restore_runtime EXIT
 python3 - <<'PY'
 import os
 import stat
@@ -103,6 +125,7 @@ except BaseException:
 PY
 
 "${COMPOSE[@]}" build app
+app_started=1
 "${COMPOSE[@]}" up -d app
 
 state=""
@@ -112,7 +135,7 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 if [[ "$state" != healthy ]]; then
-  echo "App health check did not become healthy. Leave collector access closed and inspect the app service." >&2
+  echo "App health check did not become healthy. Inspect the app service before retrying." >&2
   exit 1
 fi
 
@@ -135,6 +158,7 @@ then
   exit 1
 fi
 
+deploy_ok=1
 printf 'Private app deployment healthy. Login HTTP %s; favicon type %s. Private pre-migration backup: %s\n' \
   "$login_status" "$favicon_type" "$backup_file"
 echo "Collector intake is enabled with the existing per-credential limits. Keep access invitation-only and use synthetic data for the trial."
