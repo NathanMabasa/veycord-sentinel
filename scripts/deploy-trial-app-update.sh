@@ -65,7 +65,7 @@ done
 "${COMPOSE[@]}" --profile operations run --rm operations run identity:setup
 
 # Enable collector intake only after the migration succeeds. Preserve all other
-# runtime settings and the existing file's owner and permissions. If any later
+# runtime settings and the existing file's permissions. If any later
 # step fails, put the previous file back so the next restart keeps intake closed.
 runtime_previous=.env.runtime.predeploy
 cp -p .env.runtime "$runtime_previous"
