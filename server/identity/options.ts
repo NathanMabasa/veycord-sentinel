@@ -40,7 +40,9 @@ export function makeIdentity(config: IdentityConfig, pool: Pool, options: Identi
         sendResetPassword: async ({ user, token }: { user: { id: string; email: string; emailVerified: boolean }; token: string }) => {
           if (!user.emailVerified) return
           const allowed = (await pool.query<{ ok: boolean }>('SELECT sentinel_identity.claim_password_reset_send($1) AS ok', [user.email])).rows[0]?.ok
-          if (allowed) await options.mailer!.sendPasswordReset(user.email, token)
+          if (!allowed) return
+          // Runs in the background, where failures are otherwise silent: record a delivery outage for operators.
+          try { await options.mailer!.sendPasswordReset(user.email, token) } catch { await pool.query('INSERT INTO sentinel_identity.security_audit(action,user_id,success) VALUES($1,$2,false)', ['password.reset_email', user.id]).catch(() => undefined) }
         },
         onPasswordReset: async ({ user }: { user: { id: string; email: string } }) => {
           await pool.query('DELETE FROM sentinel_identity.session WHERE "userId"=$1', [user.id])

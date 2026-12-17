@@ -381,6 +381,7 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         const stored=(await admin.query<{identifier:string}>('SELECT v.identifier FROM sentinel_identity.verification v JOIN sentinel_identity."user" u ON u.id=v.value WHERE u.email=$1',[address])).rows.map(row=>row.identifier)
         assert.ok(stored.length>0,'the pending reset is recorded')
         assert.ok(!stored.some(identifier=>identifier.includes(token)),'a database read never yields a usable reset token')
+        assert.ok((await admin.query(`SELECT 1 FROM sentinel_identity.security_audit a JOIN sentinel_identity."user" u ON u.id=a.user_id WHERE a.action='password.reset_requested' AND a.success=true AND u.email=$1`,[address])).rowCount,'reset requests for real accounts are recorded for operators')
         // More requests within five minutes send nothing more.
         await resetBudgets()
         for(let i=0;i<3;i++)assert.equal((await requestReset(address)).status,200)

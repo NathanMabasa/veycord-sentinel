@@ -127,6 +127,7 @@ export async function createIdentityService(config: IdentityConfig) {
       try { const value:unknown=JSON.parse(new TextDecoder().decode(bytes)); if(!value||typeof value!=='object'||Array.isArray(value))throw new Error();body=value as Record<string,unknown> } catch {return identityError(400,'INVALID_REQUEST','Authentication request could not be validated')}
       // Never accept remembered-device bypass or alternate enrollment methods.
       delete body.trustDevice; if(path==='/two-factor/enable')body.method='totp'
+      let resetAccount:string|undefined
       if(path==='/request-password-reset'||path==='/reset-password'){
         if(!mailer||!config.turnstile)return identityError(503,'PASSWORD_RESET_UNAVAILABLE','Password recovery is not configured on this installation.')
         if(path==='/request-password-reset'){
@@ -143,6 +144,7 @@ export async function createIdentityService(config: IdentityConfig) {
           body.email=email
           const confirmed=(await pool.query<{id:string}>('SELECT id FROM sentinel_identity."user" WHERE email=$1 AND "emailVerified"=true',[email])).rows[0]
           if(!confirmed){randomBytes(18);await pool.query('SELECT 1 FROM sentinel_identity.verification WHERE identifier=$1 LIMIT 1',['dummy-verification-token']);return resetRequestAccepted()}
+          resetAccount=confirmed.id
         }else{
           const token=typeof body.token==='string'?body.token:''
           const newPassword=typeof body.newPassword==='string'?body.newPassword:''
@@ -215,7 +217,9 @@ export async function createIdentityService(config: IdentityConfig) {
       if(path==='/request-password-reset'){
         // Only confirmed addresses reach Better Auth here, so its outcome (including a full verification table)
         // must not show: every reset request ends with the answer unknown addresses get.
-        await signupAuth.handler(new Request(request.url,{method:'POST',headers,body:JSON.stringify(body)})).catch(()=>undefined)
+        const accepted=await signupAuth.handler(new Request(request.url,{method:'POST',headers,body:JSON.stringify(body)})).then(result=>result.ok,()=>false)
+        // Recorded for operators only; a failed audit write must not change the answer either.
+        await audit('password.reset_requested',resetAccount??null,accepted).catch(()=>undefined)
         return resetRequestAccepted()
       }
       const result=await signupAuth.handler(new Request(request.url,{method:'POST',headers,body:JSON.stringify(body)}))
