@@ -52,7 +52,7 @@ try:
         page.on('pageerror', lambda error: errors.append(str(error)))
         visit(page)
         page.screenshot(path=str(ROOT/'docs/audit/screenshots/navigation-expanded-light.png'))
-        check('three workflow groups expose eight native page links', page.locator('.nav-group h2').all_text_contents()==['Sample app','Review','Learn & settings'] and page.locator('.side-nav a').count()==8)
+        check('three workflow groups expose eight native page links', page.locator('.nav-group h2').all_text_contents()==['Learn & check','Example activity','Reference & settings'] and page.locator('.side-nav a').count()==8)
         check('fictional user profile removed and guide named by its content', page.get_by_text('Jordan Demo',exact=True).count()==0 and page.get_by_role('link',name='Website security basics',exact=True).is_visible())
         go(page,'Alerts')
         expect(page.get_by_role('heading',name='Things to review',exact=True)).to_be_focused()

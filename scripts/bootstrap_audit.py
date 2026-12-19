@@ -33,9 +33,9 @@ async def main():
         check('startup visible during real module loading',await loading.is_visible())
         await page.screenshot(path=str(ROOT/'docs/audit/screenshots/startup-loading.png'))
         await page.locator('.startup-screen').wait_for(state='hidden')
-        await page.get_by_role('heading',name='Know what to check before you ship.',exact=True).wait_for()
+        await page.get_by_role('heading',name='Understand your web app’s security.',exact=True).wait_for()
         check('startup releases application interaction',await page.locator('.application-root').evaluate('(el)=>!el.inert && !el.hasAttribute("aria-hidden")'))
-        await page.get_by_role('navigation',name='Main navigation',exact=True).get_by_role('link',name='Docs',exact=True).click()
+        await page.get_by_role('navigation',name='Main navigation',exact=True).get_by_role('link',name='Company',exact=True).click()
         check('normal navigation does not replay loader',await page.locator('.startup-screen').count()==0)
         await context.close()
 
@@ -65,7 +65,7 @@ async def main():
         await stalledpage.add_init_script('window.requestAnimationFrame = () => 1; window.cancelAnimationFrame = () => {}')
         await stalledpage.goto(APP_BASE+'/workspace',wait_until='networkidle')
         await stalledpage.locator('.startup-screen').wait_for(state='hidden')
-        check('stalled animation frames cannot block a loaded workspace',await stalledpage.get_by_role('heading',name='Investigation workspace',exact=True).is_visible() and await stalledpage.locator('.application-root').evaluate('(el)=>!el.inert'))
+        check('stalled animation frames cannot block a loaded workspace',await stalledpage.get_by_role('heading',level=1,name='Overview',exact=True).is_visible() and await stalledpage.locator('.application-root').evaluate('(el)=>!el.inert'))
         await stalled.close()
 
         nojs=await browser.new_context(java_script_enabled=False)

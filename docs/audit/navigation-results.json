@@ -14,7 +14,7 @@
       "passed": true
     },
     {
-      "name": "case count derives from open cases",
+      "name": "review note count derives from notes in progress",
       "passed": true
     },
     {
@@ -58,11 +58,7 @@
       "passed": true
     },
     {
-      "name": "workspace picker exposes private mode and restores focus",
-      "passed": true
-    },
-    {
-      "name": "private workspace destination works without copying demo data",
+      "name": "workspace picker links to the separate private application and restores focus",
       "passed": true
     },
     {
@@ -160,14 +156,32 @@
       "width": 1440,
       "state": "collapsed-rail",
       "violations": [],
-      "incomplete": []
+      "incomplete": [
+        {
+          "id": "color-contrast",
+          "targets": [
+            [
+              "th:nth-child(1)"
+            ]
+          ]
+        }
+      ]
     },
     {
       "theme": "light",
       "width": 1440,
       "state": "workspace-picker",
       "violations": [],
-      "incomplete": []
+      "incomplete": [
+        {
+          "id": "color-contrast",
+          "targets": [
+            [
+              "th:nth-child(1)"
+            ]
+          ]
+        }
+      ]
     },
     {
       "theme": "light",
@@ -188,14 +202,86 @@
       "width": 768,
       "state": "collapsed-rail",
       "violations": [],
-      "incomplete": []
+      "incomplete": [
+        {
+          "id": "color-contrast",
+          "targets": [
+            [
+              ".event-bar-column:nth-child(1) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(1) > small"
+            ],
+            [
+              ".event-bar-column:nth-child(2) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(2) > small"
+            ],
+            [
+              ".event-bar-column:nth-child(3) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(3) > small"
+            ],
+            [
+              ".event-bar-column:nth-child(4) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(4) > small"
+            ],
+            [
+              ".event-bar-column:nth-child(5) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(5) > small"
+            ]
+          ]
+        }
+      ]
     },
     {
       "theme": "light",
       "width": 768,
       "state": "workspace-picker",
       "violations": [],
-      "incomplete": []
+      "incomplete": [
+        {
+          "id": "color-contrast",
+          "targets": [
+            [
+              ".event-bar-column:nth-child(1) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(1) > small"
+            ],
+            [
+              ".event-bar-column:nth-child(2) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(2) > small"
+            ],
+            [
+              ".event-bar-column:nth-child(3) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(3) > small"
+            ],
+            [
+              ".event-bar-column:nth-child(4) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(4) > small"
+            ],
+            [
+              ".event-bar-column:nth-child(5) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(5) > small"
+            ]
+          ]
+        }
+      ]
     },
     {
       "theme": "light",
@@ -228,16 +314,22 @@
           "id": "color-contrast",
           "targets": [
             [
+              "a[aria-current=\"true\"] > span > small"
+            ],
+            [
               ".nav-group:nth-child(1) > h2"
             ],
             [
               ".active > .nav-item-label"
             ],
             [
-              "a[href=\"/demo?view=events\"] > .nav-item-label"
+              "a[href=\"/demo?view=guide\"] > .nav-item-label"
             ],
             [
               ".nav-group:nth-child(2) > h2"
+            ],
+            [
+              "a[href=\"/demo?view=events\"] > .nav-item-label"
             ],
             [
               "a[href=\"/demo?view=alerts\"] > .nav-item-label"
@@ -280,16 +372,22 @@
           "id": "color-contrast",
           "targets": [
             [
+              "a[aria-current=\"true\"] > span > small"
+            ],
+            [
               ".nav-group:nth-child(1) > h2"
             ],
             [
               ".active > .nav-item-label"
             ],
             [
-              "a[href=\"/demo?view=events\"] > .nav-item-label"
+              "a[href=\"/demo?view=guide\"] > .nav-item-label"
             ],
             [
               ".nav-group:nth-child(2) > h2"
+            ],
+            [
+              "a[href=\"/demo?view=events\"] > .nav-item-label"
             ],
             [
               "a[href=\"/demo?view=alerts\"] > .nav-item-label"
@@ -320,14 +418,32 @@
       "width": 1440,
       "state": "collapsed-rail",
       "violations": [],
-      "incomplete": []
+      "incomplete": [
+        {
+          "id": "color-contrast",
+          "targets": [
+            [
+              "th:nth-child(1)"
+            ]
+          ]
+        }
+      ]
     },
     {
       "theme": "dark",
       "width": 1440,
       "state": "workspace-picker",
       "violations": [],
-      "incomplete": []
+      "incomplete": [
+        {
+          "id": "color-contrast",
+          "targets": [
+            [
+              "th:nth-child(1)"
+            ]
+          ]
+        }
+      ]
     },
     {
       "theme": "dark",
@@ -348,14 +464,86 @@
       "width": 768,
       "state": "collapsed-rail",
       "violations": [],
-      "incomplete": []
+      "incomplete": [
+        {
+          "id": "color-contrast",
+          "targets": [
+            [
+              ".event-bar-column:nth-child(1) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(1) > small"
+            ],
+            [
+              ".event-bar-column:nth-child(2) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(2) > small"
+            ],
+            [
+              ".event-bar-column:nth-child(3) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(3) > small"
+            ],
+            [
+              ".event-bar-column:nth-child(4) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(4) > small"
+            ],
+            [
+              ".event-bar-column:nth-child(5) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(5) > small"
+            ]
+          ]
+        }
+      ]
     },
     {
       "theme": "dark",
       "width": 768,
       "state": "workspace-picker",
       "violations": [],
-      "incomplete": []
+      "incomplete": [
+        {
+          "id": "color-contrast",
+          "targets": [
+            [
+              ".event-bar-column:nth-child(1) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(1) > small"
+            ],
+            [
+              ".event-bar-column:nth-child(2) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(2) > small"
+            ],
+            [
+              ".event-bar-column:nth-child(3) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(3) > small"
+            ],
+            [
+              ".event-bar-column:nth-child(4) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(4) > small"
+            ],
+            [
+              ".event-bar-column:nth-child(5) > b"
+            ],
+            [
+              ".event-bar-column:nth-child(5) > small"
+            ]
+          ]
+        }
+      ]
     },
     {
       "theme": "dark",
@@ -388,16 +576,22 @@
           "id": "color-contrast",
           "targets": [
             [
+              "a[aria-current=\"true\"] > span > small"
+            ],
+            [
               ".nav-group:nth-child(1) > h2"
             ],
             [
               ".active > .nav-item-label"
             ],
             [
-              "a[href=\"/demo?view=events\"] > .nav-item-label"
+              "a[href=\"/demo?view=guide\"] > .nav-item-label"
             ],
             [
               ".nav-group:nth-child(2) > h2"
+            ],
+            [
+              "a[href=\"/demo?view=events\"] > .nav-item-label"
             ],
             [
               "a[href=\"/demo?view=alerts\"] > .nav-item-label"
@@ -440,16 +634,22 @@
           "id": "color-contrast",
           "targets": [
             [
+              "a[aria-current=\"true\"] > span > small"
+            ],
+            [
               ".nav-group:nth-child(1) > h2"
             ],
             [
               ".active > .nav-item-label"
             ],
             [
-              "a[href=\"/demo?view=events\"] > .nav-item-label"
+              "a[href=\"/demo?view=guide\"] > .nav-item-label"
             ],
             [
               ".nav-group:nth-child(2) > h2"
+            ],
+            [
+              "a[href=\"/demo?view=events\"] > .nav-item-label"
             ],
             [
               "a[href=\"/demo?view=alerts\"] > .nav-item-label"
