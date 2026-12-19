@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { COLLECTOR_CONCURRENCY, WORKSPACE_CONCURRENCY, FAILED_TOKENS_PER_NETWORK, FAILED_TOKENS_PER_WIDE_NETWORK, createCollectorApi, type CollectorOptions, type CollectorStore } from '../server/collector-api.js'
+import { COLLECTOR_BODY_READS, COLLECTOR_CONCURRENCY, WORKSPACE_CONCURRENCY, FAILED_TOKENS_PER_NETWORK, FAILED_TOKENS_PER_WIDE_NETWORK, createCollectorApi, type CollectorOptions, type CollectorStore } from '../server/collector-api.js'
 import { newCollectorToken, collectorTokenHash, CollectorDeniedError } from '../server/collector-contract.js'
 
 const event = { eventId:'test-1',timestamp:'2026-11-02T10:00:00Z',source:'linux-auth',host:'lab-01',event:'Synthetic login',severity:'low' }
@@ -95,9 +95,55 @@ test('a stalled collector body is cut off after three seconds and frees its work
   const f=fixture()
   const stalled=()=>f.send('/events',{body:new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode('{"events":['))}}),duplex:'half'} as RequestInit)
   const started=Date.now()
-  const [first,second]=await Promise.all([stalled(),stalled()])
-  assert.equal(first.status,408);assert.equal(second.status,408)
+  const first=stalled()
+  await new Promise(r=>setImmediate(r))
+  assert.equal((await f.send()).status,503,'the stalled body holds the workspace slot')
+  assert.equal((await first).status,408)
   assert.ok(Date.now()-started<4_500)
+  assert.equal((await f.send()).status,202)
+})
+
+test('slow bodies never hold database slots, so other workspaces keep ingesting until the body-read cap',async()=>{
+  const workspaceOf=new Map<string,string>()
+  const f=fixture({resolveCollectorWorkspace:async hash=>workspaceOf.get(hash)??null})
+  let workspaces=0
+  const newWorkspace=()=>{const token=newCollectorToken();workspaceOf.set(collectorTokenHash(token),`00000000-0000-4000-8000-${String(++workspaces).padStart(12,'0')}`);return token}
+  const normal=()=>f.send('/events',{headers:{authorization:`Bearer ${newWorkspace()}`}})
+  const stalled=()=>f.send('/events',{headers:{authorization:`Bearer ${newWorkspace()}`},body:new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode('{"events":['))}}),duplex:'half'} as RequestInit)
+  const slow:(Response|Promise<Response>)[]=[]
+  // One at a time: each sender briefly needs a database slot for its lookup and allowance before it reaches the body.
+  const stallUntil=async(count:number)=>{while(slow.length<count){slow.push(stalled());await new Promise(r=>setImmediate(r))}}
+  await stallUntil(COLLECTOR_CONCURRENCY+2)
+  assert.equal((await normal()).status,202,'more slow tenants than database slots do not starve a different workspace')
+  await stallUntil(COLLECTOR_BODY_READS)
+  const full=await normal()
+  assert.equal(full.status,503,'the body-read cap bounds buffered bodies per gateway');assert.equal(full.headers.get('retry-after'),'1')
+  assert.ok((await Promise.all(slow)).every(r=>r.status===408))
+  assert.equal((await normal()).status,202,'every body-read slot is released after a 408')
+})
+
+test('no receiver slot leaks when a request fails at any stage',async()=>{
+  type Stage=''|'resolve'|'authorize'|'ingest'
+  let fail=''as Stage
+  let charged=0
+  const f=fixture({
+    resolveCollectorWorkspace:async()=>{if(fail==='resolve')throw new Error('synthetic');return '00000000-0000-4000-8000-000000000001'},
+    authorizeCollector:async()=>{charged++;if(fail==='authorize')throw new Error('synthetic');return {allowed:true,source:'linux-auth',id:'synthetic-id'}},
+    ingestFromCollector:async()=>{if(fail==='ingest')throw new Error('synthetic');return {accepted:1,duplicates:0,findings:0}},
+  })
+  const aborted=()=>f.send('/events',{body:new ReadableStream({start(controller){controller.error(new Error('client went away'))}}),duplex:'half'} as RequestInit)
+  const cases:[Stage,()=>Response|Promise<Response>,number][]=[
+    ['resolve',()=>f.send(),503],['authorize',()=>f.send(),503],['ingest',()=>f.send(),503],
+    ['',()=>f.send('/events',{body:'not json'}),400],['',()=>f.send('/events',{body:'x'.repeat(262145)}),413],['',aborted,503],
+  ]
+  for(const [mode,request,status] of cases){
+    fail=mode
+    for(let i=0;i<=Math.max(COLLECTOR_CONCURRENCY,COLLECTOR_BODY_READS);i++)assert.equal((await request()).status,status,`${mode||'body'} failure ${i}`)
+  }
+  fail=''
+  charged=0
+  assert.equal((await f.send('/events',{body:'not json'})).status,400)
+  assert.equal(charged,1,'a malformed body is still charged to the per-credential allowance')
   assert.equal((await f.send()).status,202)
 })
 

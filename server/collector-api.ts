@@ -14,14 +14,18 @@ export interface CollectorStore {
   resolveCollectorWorkspace(hash: string): Promise<string | null>
   runInWorkspace<T>(workspaceId: string, operation: () => Promise<T>): Promise<T>
   authorizeCollector(hash: string): Promise<CollectorDecision>
-  ingestFromCollector(hash: string, events: EventInput[], matches: DetectionMatch[][]): Promise<{ accepted: number; duplicates: number; findings: number }>
+  /** Storage rechecks the credential under lock before committing any event. */
+  ingestFromCollector(hash: string, events: EventInput[], matches: DetectionMatch[][]): Promise<IngestResult>
 }
+type IngestResult = { accepted: number; duplicates: number; findings: number }
 
 export const OSV_SCAN_PATH = `${COLLECTOR_PREFIX}/osv-scans`
-/** Below the shared store pool (5 connections) so the workspace API always keeps a connection. */
+/** Steps that may hold a pool connection: below the shared store pool (5 connections) so the workspace API always keeps one. */
 export const COLLECTOR_CONCURRENCY = 4
-/** One workspace's slow or abusive collectors may hold at most half the receiver, so other tenants keep ingesting. */
-export const WORKSPACE_CONCURRENCY = 2
+/** One in-flight request per workspace: starving the receiver then takes as many tenants as there are slots. */
+export const WORKSPACE_CONCURRENCY = 1
+/** Body reads wait on clients, not the database, so they get their own cap: at most 64 x 256 KiB of buffers per gateway. */
+export const COLLECTOR_BODY_READS = 64
 export const FAILED_TOKENS_PER_NETWORK = 20
 /** IPv6 callers usually hold a /64 and can often rotate across a /48, so the wider network gets its own budget. */
 export const FAILED_TOKENS_PER_WIDE_NETWORK = 60
@@ -87,6 +91,7 @@ function createFailedTokenGuard() {
   }
 }
 
+const SLOTS_FULL = Symbol('slots full')
 class CollectorBodyLimitError extends Error {}
 class CollectorNetworkBlockedError extends Error {}
 class CollectorBodyTimeoutError extends Error {}
@@ -120,7 +125,6 @@ async function readCollectorJson(request: Request): Promise<unknown> {
 /** Machine-only ingestion. No cookie/operator-key fallback and no read routes. */
 export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCatalog, 'state'> = new KevCatalog(), options: CollectorOptions = {}) {
   const app = new Hono()
-  let inFlight = 0
   const guard = createFailedTokenGuard()
   const networks = (request: Request) => options.clientNetworks?.(request) ?? null
   const resolveWorkspace = async (request: Request, hash: string) => {
@@ -132,18 +136,61 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
     guard.recordSuccess(hash)
     return workspaceId
   }
+  const busy = (c: Context) => {
+    c.header('Retry-After', '1')
+    return c.json({ error: { code: 'BUSY', message: 'Collector receiver is busy' } }, 503)
+  }
+  // Each counter is taken and released synchronously around one awaited step, so no path (error, 408, 413) can leak it.
+  const withSlot = async <T>(counter: { held: number }, limit: number, run: () => Promise<T>): Promise<T | typeof SLOTS_FULL> => {
+    if (counter.held >= limit) return SLOTS_FULL
+    counter.held++
+    try { return await run() } finally { counter.held-- }
+  }
+  const database = { held: 0 }
+  const bodyReads = { held: 0 }
+  /** Only steps that may hold a pool connection take a database slot; waiting on a client's body never does. */
+  const withDatabaseSlot = <T>(run: () => Promise<T>) => withSlot(database, COLLECTOR_CONCURRENCY, run)
   const workspaceInFlight = new Map<string, number>()
-  const withWorkspaceSlot = async (c: Context, workspaceId: string, run: () => Promise<Response | void>) => {
+  const withWorkspaceSlot = async (c: Context, workspaceId: string, run: () => Promise<Response>) => {
     const held = workspaceInFlight.get(workspaceId) ?? 0
-    if (held >= WORKSPACE_CONCURRENCY) {
-      c.header('Retry-After', '1')
-      return c.json({ error: { code: 'BUSY', message: 'Collector receiver is busy' } }, 503)
-    }
+    if (held >= WORKSPACE_CONCURRENCY) return busy(c)
     workspaceInFlight.set(workspaceId, held + 1)
     try { return await run() } finally {
       const remaining = (workspaceInFlight.get(workspaceId) ?? 1) - 1
       if (remaining > 0) workspaceInFlight.set(workspaceId, remaining); else workspaceInFlight.delete(workspaceId)
     }
+  }
+  /**
+   * Order matters: the 401 precedes any body read so unauthenticated callers never hold a body slot, and the
+   * per-credential allowance is charged before the body is read so malformed bodies still count toward it.
+   */
+  const receive = async (c: Context, tooLargeMessage: string, requiredSource: string | null, accept: (body: unknown, ingest: (events: EventInput[], matches: DetectionMatch[][]) => Promise<IngestResult | typeof SLOTS_FULL>) => Promise<Response>) => {
+    const header = c.req.header('authorization') ?? ''
+    const token = header.startsWith('Bearer ') ? header.slice(7) : ''
+    if (!COLLECTOR_TOKEN_PATTERN.test(token)) throw new CollectorDeniedError()
+    const hash = collectorTokenHash(token)
+    const workspaceId = await withDatabaseSlot(() => resolveWorkspace(c.req.raw, hash))
+    if (workspaceId === SLOTS_FULL) return busy(c)
+    const declared = c.req.header('content-length')
+    if (declared !== undefined && !/^\d+$/.test(declared)) throw new ValidationError()
+    if ((declared !== undefined && Number(declared) > MAX_BODY_BYTES) || c.req.header('content-encoding') !== undefined) {
+      return c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: tooLargeMessage } }, 413)
+    }
+    // runInWorkspace only sets request context; pool connections are taken per call inside the database slots below.
+    return withWorkspaceSlot(c, workspaceId, () => store.runInWorkspace(workspaceId, async () => {
+      const decision = await withDatabaseSlot(() => store.authorizeCollector(hash))
+      if (decision === SLOTS_FULL) return busy(c)
+      if (!decision) throw new CollectorDeniedError()
+      if (!decision.allowed) {
+        c.header('Retry-After', String(decision.retryAfterSeconds))
+        return c.json({ error: { code: 'RATE_LIMITED', message: 'Collector request limit exceeded' } }, 429)
+      }
+      if (requiredSource !== null && decision.source !== requiredSource) throw new CollectorDeniedError()
+      if (!/^application\/json(?:\s*;\s*charset\s*=\s*"?utf-8"?)?\s*$/i.test(c.req.header('content-type') ?? '')) throw new ValidationError()
+      const read = await withSlot(bodyReads, COLLECTOR_BODY_READS, async () => ({ body: await readCollectorJson(c.req.raw) }))
+      if (read === SLOTS_FULL) return busy(c)
+      return accept(read.body, (events, matches) => withDatabaseSlot(() => store.ingestFromCollector(hash, events, matches)))
+    }))
   }
   app.use('*', async (c, next) => {
     await next()
@@ -161,74 +208,19 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
     if (url.search || c.req.header('origin') !== undefined || c.req.header('cookie') !== undefined) {
       return c.json({ error: { code: 'INVALID_ARGUMENT', message: 'Collector requests must use the machine contract' } }, 400)
     }
-    if (inFlight >= COLLECTOR_CONCURRENCY) {
-      c.header('Retry-After', '1')
-      return c.json({ error: { code: 'BUSY', message: 'Collector receiver is busy' } }, 503)
-    }
-    inFlight++
-    try { await next() } finally { inFlight-- }
+    await next()
   })
-  app.post(`${COLLECTOR_PREFIX}/events`, async (c, next) => {
-    const header = c.req.header('authorization') ?? ''
-    const token = header.startsWith('Bearer ') ? header.slice(7) : ''
-    if (!COLLECTOR_TOKEN_PATTERN.test(token)) throw new CollectorDeniedError()
-    const hash=collectorTokenHash(token)
-    const workspaceId=await resolveWorkspace(c.req.raw,hash)
-    const declared = c.req.header('content-length')
-    if (declared !== undefined && !/^\d+$/.test(declared)) throw new ValidationError()
-    if ((declared !== undefined && Number(declared) > MAX_BODY_BYTES) || c.req.header('content-encoding') !== undefined) {
-      return c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Send bounded uncompressed JSON' } }, 413)
-    }
-    return withWorkspaceSlot(c, workspaceId, () => store.runInWorkspace(workspaceId,async()=>{
-      const decision = await store.authorizeCollector(hash)
-      if (!decision) throw new CollectorDeniedError()
-      if (!decision.allowed) {
-        c.header('Retry-After', String(decision.retryAfterSeconds))
-        return c.json({ error: { code: 'RATE_LIMITED', message: 'Collector request limit exceeded' } }, 429)
-      }
-      await next()
-    }))
-  }, async c => {
-    if (!/^application\/json(?:\s*;\s*charset\s*=\s*"?utf-8"?)?\s*$/i.test(c.req.header('content-type') ?? '')) throw new ValidationError()
-    const events = parseEventBatch(await readCollectorJson(c.req.raw))
-    const token = c.req.header('authorization')!.slice(7)
-    const hash = collectorTokenHash(token)
-    // Storage rechecks the credential under lock before committing any event.
-    const evaluated = evaluateIngestBatch(events)
-    const data = await store.ingestFromCollector(hash, evaluated.map(item => item.event), evaluated.map(item => item.matches))
-    return c.json({ data }, 202)
-  })
-  app.post(OSV_SCAN_PATH, async (c, next) => {
-    const header = c.req.header('authorization') ?? ''
-    const token = header.startsWith('Bearer ') ? header.slice(7) : ''
-    if (!COLLECTOR_TOKEN_PATTERN.test(token)) throw new CollectorDeniedError()
-    const hash = collectorTokenHash(token)
-    const workspaceId = await resolveWorkspace(c.req.raw, hash)
-    const declared = c.req.header('content-length')
-    if (declared !== undefined && !/^\d+$/.test(declared)) throw new ValidationError()
-    if ((declared !== undefined && Number(declared) > MAX_BODY_BYTES) || c.req.header('content-encoding') !== undefined) {
-      return c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Send a bounded, uncompressed OSV-Scanner JSON report' } }, 413)
-    }
-    return withWorkspaceSlot(c, workspaceId, () => store.runInWorkspace(workspaceId, async () => {
-      const decision = await store.authorizeCollector(hash)
-      if (!decision) throw new CollectorDeniedError()
-      if (!decision.allowed) {
-        c.header('Retry-After', String(decision.retryAfterSeconds))
-        return c.json({ error: { code: 'RATE_LIMITED', message: 'Collector request limit exceeded' } }, 429)
-      }
-      if (decision.source !== 'osv-scanner') throw new CollectorDeniedError()
-      await next()
-    }))
-  }, async c => {
-    if (!/^application\/json(?:\s*;\s*charset\s*=\s*"?utf-8"?)?\s*$/i.test(c.req.header('content-type') ?? '')) throw new ValidationError()
-    const report = await readCollectorJson(c.req.raw)
+  app.post(`${COLLECTOR_PREFIX}/events`, c => receive(c, 'Send bounded uncompressed JSON', null, async (body, ingest) => {
+    const evaluated = evaluateIngestBatch(parseEventBatch(body))
+    const data = await ingest(evaluated.map(item => item.event), evaluated.map(item => item.matches))
+    return data === SLOTS_FULL ? busy(c) : c.json({ data }, 202)
+  }))
+  app.post(OSV_SCAN_PATH, c => receive(c, 'Send a bounded, uncompressed OSV-Scanner JSON report', 'osv-scanner', async (body, ingest) => {
     const catalog = await kevCatalog.state()
-    const normalized = parseOsvScan(report, catalog)
-    const token = c.req.header('authorization')!.slice(7)
-    const hash = collectorTokenHash(token)
-    const data = await store.ingestFromCollector(hash, normalized.events, normalized.matches)
-    return c.json({ data: { ...data, scanId: normalized.scanId, catalog: catalogStatus(catalog) } }, 202)
-  })
+    const normalized = parseOsvScan(body, catalog)
+    const data = await ingest(normalized.events, normalized.matches)
+    return data === SLOTS_FULL ? busy(c) : c.json({ data: { ...data, scanId: normalized.scanId, catalog: catalogStatus(catalog) } }, 202)
+  }))
   app.onError((error, c) => {
     if (error instanceof CollectorBodyLimitError) return c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body exceeds the allowed size' } }, 413)
     if (error instanceof CollectorNetworkBlockedError) {
