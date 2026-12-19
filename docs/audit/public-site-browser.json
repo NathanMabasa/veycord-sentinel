@@ -9,43 +9,67 @@
         "scroll": 320,
         "offenders": [
           {
-            "tag": "B",
-            "cls": "",
-            "right": 233.46875,
-            "client": 179,
-            "scroll": 203,
-            "text": "PowerShell launched with encoded command"
+            "tag": "SECTION",
+            "cls": "hero hero-editorial hero-panther",
+            "right": 320,
+            "client": 320,
+            "scroll": 409,
+            "text": "Open-source security for web app buildersUnderstand your web app\u2019s sec"
           },
           {
-            "tag": "B",
-            "cls": "",
-            "right": 233.46875,
-            "client": 179,
-            "scroll": 187,
-            "text": "Seven failed sign-ins followed by success"
-          },
-          {
-            "tag": "I",
-            "cls": "",
-            "right": 45,
-            "client": 1,
-            "scroll": 5,
+            "tag": "DIV",
+            "cls": "hero-panther__landscape",
+            "right": 408.82191467285156,
+            "client": 461,
+            "scroll": 461,
             "text": ""
           },
           {
-            "tag": "I",
-            "cls": "",
-            "right": 45,
-            "client": 1,
-            "scroll": 5,
+            "tag": "DIV",
+            "cls": "hero-wave",
+            "right": 329.59375,
+            "client": 339,
+            "scroll": 353,
             "text": ""
           },
           {
-            "tag": "I",
-            "cls": "",
-            "right": 45,
-            "client": 1,
-            "scroll": 5,
+            "tag": "svg",
+            "cls": "svg",
+            "right": 343.15625,
+            "client": 353,
+            "scroll": 353,
+            "text": ""
+          },
+          {
+            "tag": "path",
+            "cls": "svg",
+            "right": 343.15625,
+            "client": 0,
+            "scroll": 0,
+            "text": ""
+          },
+          {
+            "tag": "path",
+            "cls": "svg",
+            "right": 351.9749937057495,
+            "client": 0,
+            "scroll": 0,
+            "text": ""
+          },
+          {
+            "tag": "path",
+            "cls": "svg",
+            "right": 351.9749937057495,
+            "client": 0,
+            "scroll": 0,
+            "text": ""
+          },
+          {
+            "tag": "path",
+            "cls": "svg",
+            "right": 351.9749937057495,
+            "client": 0,
+            "scroll": 0,
             "text": ""
           }
         ]
@@ -58,7 +82,48 @@
         "status": 200,
         "width": 320,
         "scroll": 320,
-        "offenders": []
+        "offenders": [
+          {
+            "tag": "DIV",
+            "cls": "preview-window",
+            "right": 294.40625,
+            "client": 272,
+            "scroll": 313,
+            "text": "Illustrative dashboard previewSynthetic workspaceOverviewSourcesEvents"
+          },
+          {
+            "tag": "DIV",
+            "cls": "preview-layout",
+            "right": 293.40625,
+            "client": 272,
+            "scroll": 313,
+            "text": "Synthetic workspaceOverviewSourcesEventsFindingsCasesRECENT ACTIVITYSi"
+          },
+          {
+            "tag": "DIV",
+            "cls": "preview-content",
+            "right": 293.40625,
+            "client": 272,
+            "scroll": 313,
+            "text": "RECENT ACTIVITYSignals, with context.Synthetic workspace preview \u00b7 not"
+          },
+          {
+            "tag": "DIV",
+            "cls": "preview-title",
+            "right": 283.40625,
+            "client": 252,
+            "scroll": 303,
+            "text": "RECENT ACTIVITYSignals, with context.Synthetic workspace preview \u00b7 not"
+          },
+          {
+            "tag": "SPAN",
+            "cls": "",
+            "right": 334.078125,
+            "client": 225,
+            "scroll": 225,
+            "text": "Synthetic workspace preview \u00b7 not live data"
+          }
+        ]
       }
     },
     {
@@ -74,32 +139,16 @@
             "cls": "docs-toc",
             "right": 300,
             "client": 280,
-            "scroll": 552,
-            "text": "On this pageTry the demoInvestigation walkthroughRun locallyAPI contra"
+            "scroll": 344,
+            "text": "On this pageInstallConnect a sourceWordPressProduct limits"
           },
           {
             "tag": "A",
             "cls": "",
-            "right": 362.46875,
-            "client": 70,
-            "scroll": 70,
-            "text": "Run locally"
-          },
-          {
-            "tag": "A",
-            "cls": "",
-            "right": 453.15625,
-            "client": 80,
-            "scroll": 80,
-            "text": "API contract"
-          },
-          {
-            "tag": "A",
-            "cls": "",
-            "right": 572.078125,
-            "client": 108,
-            "scroll": 108,
-            "text": "Demo limitations"
+            "right": 363.5625,
+            "client": 89,
+            "scroll": 89,
+            "text": "Product limits"
           }
         ]
       }
@@ -157,16 +206,48 @@
             "cls": "sr-only",
             "right": -47.39373779296875,
             "client": 1,
-            "scroll": 101,
-            "text": " unresolved alerts"
+            "scroll": 89,
+            "text": " items to review"
+          },
+          {
+            "tag": "MAIN",
+            "cls": "console-main",
+            "right": 320,
+            "client": 320,
+            "scroll": 335,
+            "text": "Workspace/Website overviewSearch workspace \u2318 KSynthetic sample dataYou"
+          },
+          {
+            "tag": "HEADER",
+            "cls": "console-topbar",
+            "right": 320,
+            "client": 320,
+            "scroll": 335,
+            "text": "Workspace/Website overviewSearch workspace \u2318 K"
+          },
+          {
+            "tag": "BUTTON",
+            "cls": "icon-button theme-toggle",
+            "right": 335,
+            "client": 42,
+            "scroll": 42,
+            "text": ""
+          },
+          {
+            "tag": "svg",
+            "cls": "svg",
+            "right": 322,
+            "client": 18,
+            "scroll": 18,
+            "text": ""
           },
           {
             "tag": "DIV",
             "cls": "table-scroll",
             "right": 304,
             "client": 288,
-            "scroll": 891,
-            "text": "Scroll horizontally to review all event fields.Sample event resultsTIM"
+            "scroll": 925,
+            "text": "Scroll horizontally to review all event fields.Sample event resultsWHE"
           },
           {
             "tag": "P",
@@ -179,42 +260,10 @@
           {
             "tag": "TABLE",
             "cls": "",
-            "right": 906.65625,
-            "client": 891,
-            "scroll": 891,
-            "text": "Sample event resultsTIMEEVENTSOURCEHOSTSEVERITYOUTCOME09:42:18PowerShe"
-          },
-          {
-            "tag": "CAPTION",
-            "cls": "sr-only",
-            "right": 16,
-            "client": 1,
-            "scroll": 135,
-            "text": "Sample event results"
-          },
-          {
-            "tag": "THEAD",
-            "cls": "",
-            "right": 906.65625,
-            "client": 891,
-            "scroll": 891,
-            "text": "TIMEEVENTSOURCEHOSTSEVERITYOUTCOME"
-          },
-          {
-            "tag": "TR",
-            "cls": "",
-            "right": 906.65625,
-            "client": 891,
-            "scroll": 891,
-            "text": "TIMEEVENTSOURCEHOSTSEVERITYOUTCOME"
-          },
-          {
-            "tag": "TH",
-            "cls": "",
-            "right": 449.53125,
-            "client": 353,
-            "scroll": 353,
-            "text": "EVENT"
+            "right": 940.890625,
+            "client": 925,
+            "scroll": 925,
+            "text": "Sample event resultsWHENWHAT HAPPENEDWHERE IT CAME FROMDEVICE / SERVER"
           }
         ]
       }
@@ -314,27 +363,67 @@
         "scroll": 768,
         "offenders": [
           {
-            "tag": "I",
-            "cls": "",
-            "right": 415.09375,
-            "client": 1,
-            "scroll": 5,
+            "tag": "SECTION",
+            "cls": "hero hero-editorial hero-panther",
+            "right": 768,
+            "client": 768,
+            "scroll": 899,
+            "text": "Open-source security for web app buildersUnderstand your web app\u2019s sec"
+          },
+          {
+            "tag": "DIV",
+            "cls": "hero-panther__landscape",
+            "right": 856.77001953125,
+            "client": 876,
+            "scroll": 876,
             "text": ""
           },
           {
-            "tag": "I",
-            "cls": "",
-            "right": 415.09375,
-            "client": 1,
-            "scroll": 5,
+            "tag": "DIV",
+            "cls": "hero-wave",
+            "right": 791.03125,
+            "client": 814,
+            "scroll": 847,
             "text": ""
           },
           {
-            "tag": "I",
-            "cls": "",
-            "right": 415.09375,
-            "client": 1,
-            "scroll": 5,
+            "tag": "svg",
+            "cls": "svg",
+            "right": 823.59375,
+            "client": 847,
+            "scroll": 847,
+            "text": ""
+          },
+          {
+            "tag": "path",
+            "cls": "svg",
+            "right": 823.59375,
+            "client": 0,
+            "scroll": 0,
+            "text": ""
+          },
+          {
+            "tag": "path",
+            "cls": "svg",
+            "right": 844.7594108581543,
+            "client": 0,
+            "scroll": 0,
+            "text": ""
+          },
+          {
+            "tag": "path",
+            "cls": "svg",
+            "right": 844.7594108581543,
+            "client": 0,
+            "scroll": 0,
+            "text": ""
+          },
+          {
+            "tag": "path",
+            "cls": "svg",
+            "right": 844.7594108581543,
+            "client": 0,
+            "scroll": 0,
             "text": ""
           }
         ]
@@ -421,40 +510,16 @@
             "cls": "sr-only",
             "right": 213.40625,
             "client": 1,
-            "scroll": 101,
-            "text": " unresolved alerts"
-          },
-          {
-            "tag": "SECTION",
-            "cls": "panel activity-panel",
-            "right": 430.96875,
-            "client": 160,
-            "scroll": 228,
-            "text": "Sample events by sourceCounts grouped from the bundled example records"
-          },
-          {
-            "tag": "DIV",
-            "cls": "chart-wrap",
-            "right": 429.96875,
-            "client": 160,
-            "scroll": 228,
-            "text": "DNS resolver1Firewall audit1Identity audit1Linux auth1Web gateway1Wind"
-          },
-          {
-            "tag": "UL",
-            "cls": "source-count-list",
-            "right": 411.96875,
-            "client": 124,
-            "scroll": 210,
-            "text": "DNS resolver1Firewall audit1Identity audit1Linux auth1Web gateway1Wind"
+            "scroll": 89,
+            "text": " items to review"
           },
           {
             "tag": "DIV",
             "cls": "table-scroll",
             "right": 743.96875,
             "client": 474,
-            "scroll": 891,
-            "text": "Scroll horizontally to review all event fields.Sample event resultsTIM"
+            "scroll": 925,
+            "text": "Scroll horizontally to review all event fields.Sample event resultsWHE"
           },
           {
             "tag": "P",
@@ -467,10 +532,34 @@
           {
             "tag": "TABLE",
             "cls": "",
-            "right": 1160.6875,
-            "client": 891,
-            "scroll": 891,
-            "text": "Sample event resultsTIMEEVENTSOURCEHOSTSEVERITYOUTCOME09:42:18PowerShe"
+            "right": 1194.921875,
+            "client": 925,
+            "scroll": 925,
+            "text": "Sample event resultsWHENWHAT HAPPENEDWHERE IT CAME FROMDEVICE / SERVER"
+          },
+          {
+            "tag": "CAPTION",
+            "cls": "sr-only",
+            "right": 270.03125,
+            "client": 1,
+            "scroll": 135,
+            "text": "Sample event results"
+          },
+          {
+            "tag": "THEAD",
+            "cls": "",
+            "right": 1194.921875,
+            "client": 925,
+            "scroll": 925,
+            "text": "WHENWHAT HAPPENEDWHERE IT CAME FROMDEVICE / SERVERCONCERNRESULT"
+          },
+          {
+            "tag": "TR",
+            "cls": "",
+            "right": 1194.921875,
+            "client": 925,
+            "scroll": 925,
+            "text": "WHENWHAT HAPPENEDWHERE IT CAME FROMDEVICE / SERVERCONCERNRESULT"
           }
         ]
       }
@@ -570,27 +659,67 @@
         "scroll": 1440,
         "offenders": [
           {
-            "tag": "I",
-            "cls": "",
-            "right": 724.453125,
-            "client": 1,
-            "scroll": 5,
+            "tag": "SECTION",
+            "cls": "hero hero-editorial hero-panther",
+            "right": 1440,
+            "client": 1440,
+            "scroll": 1685,
+            "text": "Open-source security for web app buildersUnderstand your web app\u2019s sec"
+          },
+          {
+            "tag": "DIV",
+            "cls": "hero-panther__landscape",
+            "right": 1606.4607543945312,
+            "client": 1642,
+            "scroll": 1642,
             "text": ""
           },
           {
-            "tag": "I",
-            "cls": "",
-            "right": 724.453125,
-            "client": 1,
-            "scroll": 5,
+            "tag": "DIV",
+            "cls": "hero-wave",
+            "right": 1483.1875,
+            "client": 1526,
+            "scroll": 1587,
             "text": ""
           },
           {
-            "tag": "I",
-            "cls": "",
-            "right": 724.453125,
-            "client": 1,
-            "scroll": 5,
+            "tag": "svg",
+            "cls": "svg",
+            "right": 1544.234375,
+            "client": 1587,
+            "scroll": 1587,
+            "text": ""
+          },
+          {
+            "tag": "path",
+            "cls": "svg",
+            "right": 1544.234375,
+            "client": 0,
+            "scroll": 0,
+            "text": ""
+          },
+          {
+            "tag": "path",
+            "cls": "svg",
+            "right": 1583.919921875,
+            "client": 0,
+            "scroll": 0,
+            "text": ""
+          },
+          {
+            "tag": "path",
+            "cls": "svg",
+            "right": 1583.919921875,
+            "client": 0,
+            "scroll": 0,
+            "text": ""
+          },
+          {
+            "tag": "path",
+            "cls": "svg",
+            "right": 1583.919921875,
+            "client": 0,
+            "scroll": 0,
             "text": ""
           }
         ]
@@ -603,7 +732,16 @@
         "status": 200,
         "width": 1440,
         "scroll": 1440,
-        "offenders": []
+        "offenders": [
+          {
+            "tag": "DIV",
+            "cls": "preview-title",
+            "right": 1288.40625,
+            "client": 296,
+            "scroll": 317,
+            "text": "RECENT ACTIVITYSignals, with context.Synthetic workspace preview \u00b7 not"
+          }
+        ]
       }
     },
     {
@@ -669,8 +807,16 @@
             "cls": "sr-only",
             "right": 235.40625,
             "client": 1,
-            "scroll": 101,
-            "text": " unresolved alerts"
+            "scroll": 89,
+            "text": " items to review"
+          },
+          {
+            "tag": "DIV",
+            "cls": "table-scroll",
+            "right": 932.25,
+            "client": 621,
+            "scroll": 925,
+            "text": "Scroll horizontally to review all event fields.Sample event resultsWHE"
           },
           {
             "tag": "P",
@@ -761,7 +907,7 @@
       "detail": null
     },
     {
-      "name": "header GitHub action points to the public source",
+      "name": "GitHub action points to the public source",
       "passed": true,
       "detail": null
     },
@@ -786,22 +932,23 @@
       "detail": null
     },
     {
-      "name": "homepage scope link wraps with enlarged text at 320px without clipping its icon",
+      "name": "homepage text link stays inside 320px with enlarged text without squashing its icon",
       "passed": true,
       "detail": {
-        "right": 300,
+        "right": 169.578125,
         "width": 320,
         "scroll": 320,
-        "whiteSpace": "normal",
-        "iconWidth": 16
+        "iconWidth": 15,
+        "iconSize": 15,
+        "iconRight": 169.578125
       }
     },
     {
       "name": "self-hosting action wraps enlarged text within a 320px viewport",
       "passed": true,
       "detail": {
-        "right": 300,
-        "textRight": 234,
+        "right": 279,
+        "textRight": 243.21875,
         "scroll": 320,
         "whiteSpace": "normal"
       }
@@ -812,7 +959,7 @@
       "detail": null
     },
     {
-      "name": "catalog exposes one actual setup path and four explicit planned adapters",
+      "name": "catalog exposes one web app setup path and six explicitly staged adapters",
       "passed": true,
       "detail": null
     },

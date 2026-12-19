@@ -3,54 +3,189 @@
     "route": "/get-started",
     "width": 320,
     "violations": [],
-    "incomplete": []
+    "incomplete": [
+      {
+        "id": "color-contrast",
+        "targets": [
+          [
+            ".eyebrow"
+          ],
+          [
+            "h1"
+          ],
+          [
+            ".inner-hero__copy > p"
+          ]
+        ]
+      }
+    ]
   },
   {
     "route": "/connections",
     "width": 320,
     "violations": [],
-    "incomplete": []
+    "incomplete": [
+      {
+        "id": "color-contrast",
+        "targets": [
+          [
+            ".eyebrow"
+          ],
+          [
+            "h1"
+          ],
+          [
+            ".inner-hero__copy > p"
+          ]
+        ]
+      }
+    ]
   },
   {
     "route": "/connections/http",
     "width": 320,
     "violations": [],
-    "incomplete": []
+    "incomplete": [
+      {
+        "id": "color-contrast",
+        "targets": [
+          [
+            ".eyebrow"
+          ],
+          [
+            "h1"
+          ],
+          [
+            ".inner-hero__copy > p"
+          ]
+        ]
+      }
+    ]
   },
   {
     "route": "/get-started",
     "width": 768,
     "violations": [],
-    "incomplete": []
+    "incomplete": [
+      {
+        "id": "color-contrast",
+        "targets": [
+          [
+            ".eyebrow"
+          ],
+          [
+            "h1"
+          ],
+          [
+            ".inner-hero__copy > p"
+          ]
+        ]
+      }
+    ]
   },
   {
     "route": "/connections",
     "width": 768,
     "violations": [],
-    "incomplete": []
+    "incomplete": [
+      {
+        "id": "color-contrast",
+        "targets": [
+          [
+            ".eyebrow"
+          ],
+          [
+            "h1"
+          ],
+          [
+            ".inner-hero__copy > p"
+          ]
+        ]
+      }
+    ]
   },
   {
     "route": "/connections/http",
     "width": 768,
     "violations": [],
-    "incomplete": []
+    "incomplete": [
+      {
+        "id": "color-contrast",
+        "targets": [
+          [
+            ".eyebrow"
+          ],
+          [
+            "h1"
+          ],
+          [
+            ".inner-hero__copy > p"
+          ]
+        ]
+      }
+    ]
   },
   {
     "route": "/get-started",
     "width": 1440,
     "violations": [],
-    "incomplete": []
+    "incomplete": [
+      {
+        "id": "color-contrast",
+        "targets": [
+          [
+            ".eyebrow"
+          ],
+          [
+            "h1"
+          ],
+          [
+            ".inner-hero__copy > p"
+          ]
+        ]
+      }
+    ]
   },
   {
     "route": "/connections",
     "width": 1440,
     "violations": [],
-    "incomplete": []
+    "incomplete": [
+      {
+        "id": "color-contrast",
+        "targets": [
+          [
+            ".eyebrow"
+          ],
+          [
+            "h1"
+          ],
+          [
+            ".inner-hero__copy > p"
+          ]
+        ]
+      }
+    ]
   },
   {
     "route": "/connections/http",
     "width": 1440,
     "violations": [],
-    "incomplete": []
+    "incomplete": [
+      {
+        "id": "color-contrast",
+        "targets": [
+          [
+            ".eyebrow"
+          ],
+          [
+            "h1"
+          ],
+          [
+            ".inner-hero__copy > p"
+          ]
+        ]
+      }
+    ]
   }
 ]
