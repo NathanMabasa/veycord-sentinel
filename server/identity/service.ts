@@ -221,7 +221,19 @@ export async function createIdentityService(config: IdentityConfig) {
       }
       const headers=new Headers(request.headers); headers.delete('content-length'); headers.delete('x-forwarded-for');headers.delete('x-real-ip');headers.delete('cf-connecting-ip')
       if(path==='/sign-in/email')headers.delete('cookie')
-      const actorBefore = path === '/sign-in/email' ? null : await session(request)
+      // Auth routes are not workspace-scoped. A malformed workspace header makes session() return null, which would
+      // otherwise hide an existing session from the MFA limits below while Better Auth still verifies against it.
+      headers.delete('x-veycord-workspace-id')
+      const actorBefore = path === '/sign-in/email' ? null : await session(new Request(request.url,{headers}))
+      const verifiesMfa = path === '/two-factor/verify-totp' || path === '/two-factor/verify-backup-code'
+      if (verifiesMfa && actorBefore) {
+        // Better Auth applies its challenge cap and account lockout only to sign-in. A stolen session cookie could
+        // otherwise guess codes for fresh MFA (step-up) at the client-budget rate, so session-path attempts are
+        // budgeted per account and count toward the same lockout as sign-in.
+        const locked = (await pool.query<{locked:boolean}>('SELECT "lockedUntil" IS NOT NULL AND "lockedUntil">now() AS locked FROM sentinel_identity."twoFactor" WHERE "userId"=$1',[actorBefore.userId])).rows[0]?.locked
+        const key = createHash('sha256').update(`mfa-step-up\n${actorBefore.userId}`).digest('hex')
+        if (locked || await overBudget([{ key, limit: 5, phase: 'account' }])) return identityError(429,'RATE_LIMITED','Too many authentication requests. Wait a minute and try again.')
+      }
       const signupAuth=path==='/sign-up/email'?makeIdentity(config,pool,{allowSignup:true,requireEmailVerification:true,mailer,onExistingUser:openSignup?notifyExistingUser:undefined}):auth
       if(path==='/request-password-reset'){
         // Only confirmed addresses reach Better Auth here, so its outcome (including a full verification table)
@@ -262,10 +274,16 @@ export async function createIdentityService(config: IdentityConfig) {
           await audit('sign-up.pending_email_verification',userId,true)
         }
       }
-      if(result.ok && (path==='/two-factor/verify-totp'||path==='/two-factor/verify-backup-code')) {
+      if (verifiesMfa && actorBefore) {
+        // Same counter and thresholds as Better Auth's sign-in lockout (10 failures, 15 minutes).
+        if (result.ok) await pool.query('UPDATE sentinel_identity."twoFactor" SET "failedVerificationCount"=0,"lockedUntil"=NULL WHERE "userId"=$1',[actorBefore.userId])
+        else if (result.status < 500) await pool.query(`UPDATE sentinel_identity."twoFactor" SET "failedVerificationCount"=COALESCE("failedVerificationCount",0)+1,
+          "lockedUntil"=CASE WHEN COALESCE("failedVerificationCount",0)+1>=10 THEN now()+interval '15 minutes' ELSE "lockedUntil" END WHERE "userId"=$1`,[actorBefore.userId])
+      }
+      if(result.ok && verifiesMfa) {
         const cookieMap=new Map((request.headers.get('cookie')??'').split(';').map(pair=>{const i=pair.indexOf('=');return [pair.slice(0,i).trim(),pair.slice(i+1)] as [string,string]}).filter(([key])=>Boolean(key)))
         for(const cookie of result.headers.getSetCookie()){const pair=cookie.split(';')[0];const i=pair.indexOf('=');cookieMap.set(pair.slice(0,i),pair.slice(i+1))}
-        const confirmedHeaders=new Headers(request.headers);confirmedHeaders.set('cookie',[...cookieMap].map(([key,value])=>`${key}=${value}`).join('; '))
+        const confirmedHeaders=new Headers(request.headers);confirmedHeaders.delete('x-veycord-workspace-id');confirmedHeaders.set('cookie',[...cookieMap].map(([key,value])=>`${key}=${value}`).join('; '))
         const confirmed=await auth.api.getSession({headers:confirmedHeaders,query:{disableCookieCache:true}})
         if(!confirmed?.user.twoFactorEnabled) return identityError(503,'MFA_UNAVAILABLE','Sign in again to complete verification')
         await pool.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now(),"lastActiveAt"=now() WHERE id=$1',[confirmed.session.id])

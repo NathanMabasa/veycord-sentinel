@@ -714,6 +714,27 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       for(const alert of alerts){assert.deepEqual(Object.keys(alert).sort(),['action','event','level','reason']);assert.equal(alert.level,'alert');assert.equal(alert.reason,'capacity')}
       for(const line of logged)for(const secret of [users.viewer.id,users.viewer.email,users.viewer.password])assert.ok(!line.includes(secret),'alerts carry no user identifiers or credentials')
     })
+    await t.test('step-up MFA from an existing session is budgeted per account and shares the sign-in lockout',async()=>{
+      const user=users.viewer,client=await signIn('viewer')
+      const lockState=async()=>(await admin.query('SELECT "failedVerificationCount" AS failed,"lockedUntil" IS NOT NULL AND "lockedUntil">now() AS locked FROM sentinel_identity."twoFactor" WHERE "userId"=$1',[user.id])).rows[0]
+      const wrong=String((Number(totp(user.secret))+500000)%1000000).padStart(6,'0')
+      // A malformed workspace header must not hide the session from the account budget.
+      const statuses:number[]=[]
+      for(let i=0;i<6;i++)statuses.push((await client.request('/api/auth/two-factor/verify-totp',{code:wrong},{'x-veycord-workspace-id':'x'})).status)
+      assert.deepEqual(statuses.slice(0,5).map(status=>status===429),[false,false,false,false,false]);assert.equal(statuses[5],429)
+      assert.equal((await lockState()).failed,5)
+      try {
+        for(let i=0;i<5;i++){await resetBudgets();assert.notEqual((await client.request('/api/auth/two-factor/verify-totp',{code:wrong})).status,200)}
+        assert.equal((await lockState()).locked,true,'session-path failures count toward the account lockout')
+        await resetBudgets()
+        assert.equal((await client.request('/api/auth/two-factor/verify-totp',{code:totp(user.secret)})).status,429,'a correct code is refused while locked')
+        const audited=await admin.query("SELECT count(*)::int AS count FROM sentinel_identity.security_audit WHERE action='two-factor.verify-totp' AND success=false AND user_id=$1",[user.id])
+        assert.ok(audited.rows[0].count>=10,'failed step-up attempts are attributed to the account')
+      } finally {
+        await admin.query('UPDATE sentinel_identity."twoFactor" SET "failedVerificationCount"=0,"lockedUntil"=NULL WHERE "userId"=$1',[user.id])
+        await resetBudgets()
+      }
+    })
     await t.test('password changes and offline MFA recovery revoke sessions',async()=>{
       const a=await signIn('viewer'),b=await signIn('viewer');const user=users.viewer
       const next=randomBytes(24).toString('base64url')
