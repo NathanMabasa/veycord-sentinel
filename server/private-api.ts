@@ -92,7 +92,7 @@ export function createPrivateApi({
   token: string;
   prefix?: "/api/private/v1" | "/api/workspace/v1";
   authenticate?: MiddlewareHandler;
-  issueInvitation?: (request:Request,input:{email:string;role:'admin'|'analyst'|'viewer'})=>Promise<{workspaceName:string;workspaceId:string;expiresAt:string;signupUrl:string}|null>;
+  issueInvitation?: (request:Request,input:{email:string;role:'admin'|'analyst'|'viewer'})=>Promise<{workspaceName:string;workspaceId:string;expiresAt:string;signupUrl:string}|'limit'|null>;
   manageCollector?: (request: Request) => Promise<boolean>
   collectorEnabled?: boolean
   consumeBudget?: (kind: WorkspaceBudgetKind, context: Context) => Promise<BudgetDecision>;
@@ -353,6 +353,7 @@ export function createPrivateApi({
     if(Object.keys(body).some(key=>!['email','role'].includes(key))||typeof body.email!=='string'||body.email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)||!['admin','analyst','viewer'].includes(String(body.role)))throw new ValidationError()
     const result=await issueInvitation(c.req.raw,{email:body.email.trim().toLowerCase(),role:body.role as 'admin'|'analyst'|'viewer'})
     if(!result)return errorResponse(c,403,'ACCESS_DENIED','A workspace administrator must verify their authenticator before creating invitations')
+    if(result==='limit')return errorResponse(c,429,'INVITATION_LIMIT','This workspace has 50 pending invitations. Wait for some to be used or expire.')
     return c.json({data:result},201)
   })
 
