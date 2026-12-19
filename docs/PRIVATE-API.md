@@ -4,7 +4,7 @@
 
 ## Authentication and scope
 
-Every route under `/api/private/v1` requires `Authorization: Bearer <token>`. The configured token must be a cryptographically random base64url string of 43–128 characters. Generate a deployment secret with an operating-system CSPRNG (for example, `openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'`) and pass it through the private runtime configuration. There is no default token. The API never accepts credentials in a URL and does not log or echo credentials.
+This API is off unless `SENTINEL_OPERATOR_API_ENABLED=true`; when the setting is missing the routes return 404. Every route under `/api/private/v1` requires `Authorization: Bearer <token>`. The configured token must be a cryptographically random base64url string of 43–128 characters. Generate a deployment secret with an operating-system CSPRNG (for example, `openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'`) and pass it through the private runtime configuration. There is no default token. The API never accepts credentials in a URL and does not log or echo credentials.
 
 The service credential grants operator access to one trusted workspace selected by the `DataStore` configuration. Requests cannot choose a workspace. This is not multi-tenant authorization, interactive identity, analyst RBAC, or per-user audit attribution. Keep the service private, protect the secret, and use TLS on any network hop. The API adds no CORS allowance; mutation requests with an `Origin` header must be same-origin.
 
@@ -22,6 +22,7 @@ All successful responses use a `{ "data": ... }` envelope. Event-list responses 
 | `POST`  | `/api/private/v1/events`    | Validate a batch, evaluate deterministic starter detections, then ingest. |
 | `GET`   | `/api/private/v1/rules`     | Current six-rule metadata catalog; no executable predicates or query parameters. |
 | `GET`   | `/api/private/v1/findings`  | List at most 100 findings.                                                |
+| `GET`   | `/api/private/v1/source-health` | Per-source event count and last receipt in 24h, plus managed-key state. |
 | `GET`   | `/api/private/v1/cases`     | List at most 100 cases.                                                   |
 | `POST`  | `/api/private/v1/cases`     | Create a case with a title, analyst note, and optional finding UUID.      |
 | `PATCH` | `/api/private/v1/cases/:id` | Update a case note and/or `open`/`closed` status by UUID.                 |
@@ -48,6 +49,8 @@ The API applies per-process fixed-window limits of 60 authenticated reads per mi
 
 Errors use a stable safe envelope: `{ "error": { "code": "...", "message": "..." } }`. The API uses `400` for validation, `401` for authentication, `403` for a foreign mutation origin, `404` for missing resources/routes, `405` for unsupported methods, `409` with `QUOTA_EXCEEDED` when a configured workspace storage limit prevents a write, `413` for oversized bodies, `429` for rate limits, `503` for store failures, and a generic `500` for unexpected errors. Internal errors and credentials are not returned. When a quota response occurs, check `/operations` for current usage and retention eligibility, then have the local operator adjust the configured limit or retention policy before retrying.
 
+Cookie-backed account requests use the separate `/api/workspace/v1` route and persistent per-account PostgreSQL limits documented in [private identity](IDENTITY.md). Those changes do not make the shared operator-service API distributed or user-attributed.
+
 ## Deployment and security gaps
 
 This private API is not a claim of production readiness or multi-tenant support. The service key has no rotation endpoint, role separation, user attribution, or fine-grained authorization. The per-process limits do not coordinate across instances. Before real telemetry is exposed, deployment must add secret management and rotation, TLS and network restrictions, tenant authorization if multi-tenant, audit, retention/deletion, durable quotas, operational monitoring, and independent security review. Follow the gates in the product brain; do not claim compliance or government approval from this implementation.
@@ -55,6 +58,7 @@ This private API is not a claim of production readiness or multi-tenant support.
 ## Batch 003 operations contract
 
 - `GET /api/private/v1/analytics`: fixed server-derived preceding24h window, exclusive upper bound, 24 one-hour buckets aligned to `from`, top10 sources and high/medium/low totals. All query parameters are rejected. This reports received stored events by event timestamp, not total network coverage or a health score.
+- `GET /api/private/v1/source-health`: workspace-scoped aggregation for the preceding24h by `received_at`, unioned with source names from at most32 managed collector credentials and capped at100 rows. It exposes event counts, latest receipt time within the window, and a coarse key state (`active`, `expired`, `revoked`, or `unmanaged`), never key material or credential IDs. It does not prove the source system is healthy, show records older than24h, report parsing failures, or measure source-to-server lag.
 - `GET /api/private/v1/operations`: configured event/byte/case/audit capacities, current usage, received-time retention eligibility and case holds. Logical event bytes exclude PostgreSQL overhead and other record types.
 - `GET /api/private/v1/audit`: newest100 scoped operational records; runtime cannot edit/delete them. No per-user attribution is implied.
 
@@ -63,3 +67,7 @@ Quota violations use409 and roll back the mutation and its audit together. Defau
 ## Rule revision evidence (batch005)
 
 The protected `/rules` catalog describes current-build authored, experimental single-event rules. Each record includes version, owner, license, required fields, false positives and primary references. It shares the read limit and accepts no query parameters. It does not establish database health. Findings expose `ruleVersion`: newly evaluated revisions are stored transactionally; legacy/manual findings return null. Do not substitute the current catalog version for a historical unknown. See [rule lifecycle](DETECTION-RULES.md) for review and rollback procedures and remaining correlation/suppression gaps.
+
+## Collector machine contract
+
+An opt-in private ingest-only endpoint now has a separate credential model: [COLLECTORS.md](COLLECTORS.md). It accepts the canonical event envelope, not GELF/OTLP unchanged. Collector credentials cannot authorize the account or operator APIs described above. This local slice does not enable hosted real-data collection.

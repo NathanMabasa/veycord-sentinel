@@ -1,84 +1,140 @@
-# Veycord Sentinel Design Direction
+# Veycord Sentinel design direction
 
-This is the implementation-facing visual guide for the product UI. For the rationale and screen-level guidance, read [Visual Design System](docs/brain/05-UX/Visual%20Design%20System.md). The supplied reference boards are in [docs/brand/reference](docs/brand/reference/).
+This document is the working visual and interaction standard for the public website and private application. Use SentinelOne as a reference for craft and page composition, while keeping Veycord’s identity, product scope, and South African origin distinct.
 
-## Product feel
+## Reference review
 
-Veycord Sentinel should feel like a calm, trustworthy security operations console: precise enough for analysts, legible to a learner, and restrained under pressure. Veycord's orange mark is the recognizable brand accent; it should not color every chart, alert, and button.
+Reviewed 12 December 2026:
 
-## Brand assets
+- [SentinelOne homepage](https://www.sentinelone.com/)
+- [SentinelOne platform](https://www.sentinelone.com/platform/)
+- [SentinelOne solutions](https://www.sentinelone.com/solutions/)
+- [SentinelOne resource center](https://www.sentinelone.com/resources/)
 
-- Preserve and use the Veycord symbol and wordmark from the provided brand package when clean asset files are available.
-- Use horizontal lockup in the public site header and a compact symbol in the application sidebar/app icon.
-- Do not crop the mark out of a brand-board screenshot for production use. Request/export transparent SVG and PNG assets in light/dark variants, plus favicon/app-icon sizes.
-- Keep the slogan and scenic mountain artwork for marketing pages; do not place decorative banners behind operational data tables.
+Patterns to learn from:
 
-## Tokens
+- A slim editorial strip sits above a clear global navigation. Navigation groups lead to meaningful destinations, and the primary action is easy to find.
+- The homepage moves through distinct compositions: animated hero, proof, product explanation, capability tabs, credibility, solutions, recent material, and a final action. Images and real product UI carry much of the story.
+- Platform pages show a product visual beside a short explanation, then move into a small number of capabilities, coverage areas, evidence, and a next step.
+- Solution pages organize the product around user needs and use human photography to give the technology a real setting.
+- Resource pages behave like libraries: the newest or featured item is prominent, followed by browsable content with useful type and topic cues.
+- The application screenshot supplied by the owner uses a persistent left navigation, a distinct dashboard workspace, overview tabs, summary measures, and evidence tables. The overview is dense enough for operators while keeping each chart or table’s job clear.
 
-```css
-:root {
-  color-scheme: dark;
-  --vc-canvas: #0B1220;
-  --vc-sidebar: #0A101B;
-  --vc-surface: #111827;
-  --vc-surface-raised: #172131;
-  --vc-border: #273449;
-  --vc-text: #F8FAFC;
-  --vc-text-muted: #A9B5C7;
-  --vc-text-subtle: #7F8CA1;
-  --vc-orange: #FF6A00;
-  --vc-amber: #FFA34D;
-  --vc-slate: #334155;
-  --vc-success: #10B981;
-  --vc-warning: #F59E0B;
-  --vc-danger: #EF4444;
-  --vc-info: #3B82F6;
-  --vc-radius-control: 8px;
-  --vc-radius-panel: 12px;
-  --vc-space-unit: 4px;
-}
+These are composition and navigation references. Recreate the level of finish with Veycord’s assets and honest pilot content; do not reuse SentinelOne copy, logos, product artwork, customer proof, or feature claims.
+
+## Veycord design plan
+
+### Position
+
+Veycord Sentinel is an open-source, South African security workspace for web app teams. The public site should make the product legible and credible. The application should help a non-specialist see what happened, what may need review, and where to go next.
+
+### Palette
+
+| Token | Value | Use |
+| --- | --- | --- |
+| Night | `#090F17` | Public canvas and application shell |
+| Slate | `#111B27` | Content surfaces and workspace panels |
+| Line | `#29384A` | Structure, dividers, and table boundaries |
+| Paper | `#F3F5F7` | Light editorial surface when a page needs contrast |
+| Text | `#F1F4F8` | Primary type on dark |
+| Quiet | `#AAB5C4` | Supporting text |
+| Signal orange | `#FF6A00` | Veycord actions and brand marker |
+
+In the application, severity uses semantic states: critical red, warning amber, resolved green, informational blue. Orange remains the brand and action color. Pair all colors with text or a symbol.
+
+### Typography
+
+- Use Inter for marketing and product interface text. Use the existing local font setup and do not add a font dependency for a cosmetic change.
+- Use JetBrains Mono only for IDs, hashes, query text, timestamps that need precision, and code.
+- Keep headings sentence case, with restrained tracking. Use weight and scale to establish hierarchy; do not color one word in every heading.
+- Keep paragraphs short and narrow. Each paragraph should answer one question or explain one action.
+- Avoid decorative all-caps eyebrows above every section. Use a short category label only when it helps a person orient.
+
+### Layout and hierarchy
+
+**Public home**
+
+```text
+announcement / latest briefing
+brand + grouped navigation + one primary action
+immersive hero: centered claim + two actions | animated Veycord signal atmosphere
+wide, clearly temporary workspace placeholder rising into the first screen
+open-source / self-hosting proof
+product story: one clear workflow with a real interface or diagram
+human context: South African origin
+current threat briefings
+project action + useful footer
 ```
 
-The token names indicate roles. Keep severity colors semantic: orange is brand/action, red is critical, amber is warning/investigating, green is resolved/healthy, and blue is informational. Always pair color with text/icon/state so status is not color-only.
+**Platform and solution pages**
 
-## Type
+```text
+global navigation
+short page-specific hero: title + one sentence | page-specific visual
+three capabilities or one simple workflow
+relevant integration or use case
+compact pilot boundary where needed
+one clear next action
+```
 
-- Interface and headings: Inter (or Inter Variable), with readable weights and sentence case.
-- Event IDs, timestamps where precision matters, query text, IPs, hashes, and code: JetBrains Mono.
-- Reserve monospaced type for technical values; do not set every table label in mono.
+**Resources, company, and technical pages**
 
-## Layout
+- Resources lead with one featured item or a browsable list. Keep date, source, type, and link close to the content.
+- Company pages use real project context and licensed, clearly captioned human imagery. Do not invent customers, staff, or testimonials.
+- Documentation pages prioritize task navigation, readable line lengths, examples, and copyable commands over campaign decoration.
+- Security and roadmap pages state evidence and status plainly. Avoid promotional claims around controls that are still being built.
 
-- Desktop console: 268px navigation rail with an optional 80px icon mode, compact top command/search bar, flexible content region.
-- Main content max width: 1600px for dashboards and full-width investigation tables; use denser layouts when evidence scanning benefits.
-- Use a 4px base spacing scale; 16px standard content gap, 24px section gap, 32px page inset on wide screens.
-- Keep borders subtle and surfaces flat. Use elevation only for menus, dialogs, and overlays.
-- Tables are first-class: align values, preserve column labels, support keyboard navigation, and expose row details without hiding evidence.
-- On mobile, collapse navigation and stack summary regions; prioritize alert triage and event inspection over dashboard decoration.
+**Private application**
 
-## Interaction and accessibility
+```text
+fixed navigation rail             compact workspace bar
+Overview / URL review / Sources    page title + one-line purpose
+Events / Findings / Cases          plain-English item needing review
+Operations (authorized roles)     source delivery state
+                                   compact API-backed counts
+                                   activity evidence + open cases
+```
 
-- Dark theme by default for the analyst console; retain a clear light theme path for users who need it.
-- Meet WCAG AA contrast for text and controls; provide visible focus, reduced-motion support, keyboard operation, and accessible chart summaries.
-- Use motion to confirm user actions or reveal detail. Avoid continuous chart animation and decorative entrance effects.
-- Provide clear loading, empty, error, stale-data, quota-reached, and partial-outage states.
-- Never present illustrative/sample metrics as live security facts. Label demo data clearly.
+Keep the existing task-based navigation and server authorization. Use a quiet canvas, thin dividers, and a few flat surfaces with different jobs. Put unresolved findings and delivery state before analytics. Keep lists and tables easy to scan. Do not add dashboard tabs that duplicate the left navigation.
 
-## Avoid
+## Page-specific visual language
 
-- Mountain/gradient hero backgrounds inside working pages.
-- Orange used as the default chart series or severity color.
-- Equal visual weight for all KPI cards and content panels.
-- Glows, glass blur, and large rounded cards on every surface.
-- Charts without time range, units, legend, empty state, and accessible text alternative.
+- **Home:** original Veycord charcoal/orange signal landscape, visible but slow GSAP movement, one staggered entrance, and a wide placeholder beneath centered copy. Keep the placeholder typographic and clearly unfinished; do not draw a fake chart, skeleton controls, counts, or findings. Replace it with a real dashboard capture after the app overview is finished.
+- **Data pipelines:** show a source, a bounded event path, and a workspace destination. Avoid a generic orbital graphic.
+- **Investigations:** show a finding linked to the event evidence and a case record. Avoid abstract network art without labeled meaning.
+- **URL review:** depict the URL text being inspected and the explanation returned. Do not portray a safety verdict or external scan.
+- **Solutions:** use a human setting with a small number of audience-specific paths. The current pilot’s audiences are web app teams, WordPress operators, and security learners.
+- **Threat briefings:** use an editorial report list. Show publisher and date, link to the original, separate reporting from commentary, and state that the pilot is curated rather than live intelligence.
+- **Application overview:** lead with “What needs a closer look?” and “Are events arriving?” Counts, lists, and charts must come from the authenticated workspace API. A disconnected state uses one service-key connection panel and a short setup path; never fill the page with fake records or decorative telemetry.
 
+## Motion and interaction
 
-## Dashboard refinement, 2026-10-25
+- Use the existing GSAP dependency only for the public hero’s signal artwork and its first entrance. Keep movement slow and behind readable content, but visible enough to give the hero a cinematic sense of depth.
+- Honor `prefers-reduced-motion`. Do not animate operational charts, tables, severity states, or background decoration in the private app.
+- Use movement to explain a relationship or confirm a user action. Avoid repeating fade-and-rise entrances on every section and avoid continuous floating cards.
+- Navigation, links, tabs, and controls must be keyboard accessible, visibly focused, and usable on touch screens. Provide a clear mobile navigation drawer.
+- Keep loading, disconnected, empty, stale, unavailable, and permission-limited states visible and concise.
 
-The demo defaults to light when no preference exists and retains dark mode. Follow shadcn/Watermelon composition patterns with native React/CSS: one scoped event search, readable controls, native event actions and explicit empty states. No wholesale Tailwind or registry-template import is selected. Ordinary content is at least 14px, inputs 16px, secondary metadata 12px and actionable targets 44px. Use compact summary/counts derived from fixture data; do not imply live collection or add decorative trends. Neutral synthetic/connection labels have no green glow or pulsing pip. Reserve green for an explicit completed/resolved outcome. Separate orange filled-action contrast from orange text-link contrast.
+## Content and trust
 
-## Console navigation (batch006)
+- Say what works now, what the user can do, and what the next action does.
+- Label synthetic previews and sample data where they appear. Never imply real telemetry, customer deployments, or current threat exposure without evidence.
+- Keep product limits close to the relevant action. Do not turn every section into a disclaimer.
+- Do not claim full SIEM parity, automated response, complete website scanning, POPIA compliance, certification, or government approval.
+- Preserve the open-source license, self-hosting path, operator-controlled account access, email/MFA gates, and South African origin accurately. Never imply signup is open when the private installation has it disabled.
 
-Group implemented destinations by task: Workspace (Overview, Explore events), Investigations (Alerts, Cases, Investigation guide), Manage (Detections, Sources, Settings). Keep groups readable in sentence case. Native page links reflect URL state, support history and refresh, and show the current page; event evidence has a validated fixture-ID link. Use a scrollable navigation body between a stable brand/workspace header and documentation/GitHub footer. Collapse is an optional saved desktop preference, never the default on a phone. The mobile drawer retains full labels.
+## Visual quality checks
 
-Search workspace is a native modal command/search surface for pages, bounded sample events and actions. Support Cmd/CtrlK and standard arrows/Enter/Escape. Cmd/CtrlB changes desktop collapse, but must not intercept text editing. Workspace choice routes to Demo or the separate private operator workspace; it does not authenticate users, transfer data, or select an authorized tenant. Do not reintroduce a fictional profile or label the implemented learning guide as Reports. Read `docs/audit/NAVIGATION-DESIGN-PLAN.md` for references and design rationale.
+- Desktop: inspect the hero and at least one full content section, a product page, a resource page, and the application overview.
+- Mobile: inspect 390px width for navigation, heading wraps, forms, table scrolling, and any horizontal overflow.
+- Check visible focus, keyboard operation, reduced motion, contrast, and loading/empty states on both surfaces.
+
+## Live reference review — SentinelOne (2026-12-12)
+
+The current SentinelOne homepage was reviewed directly for structure and interaction patterns. Its visible flow is: a compact news/utility strip; a separated brand and product navigation bar; a large, short hero claim over animated artwork with two actions and a product image; a trust strip; a numbered product story; a tabbed platform section with a product-specific screenshot; recognition; a differentiated-capabilities section; a strong next-step panel; solution paths with human photography; current reports and blog stories; customer proof; resources; another CTA; then a deep, grouped footer. The top-level navigation opens grouped product menus rather than flattening every destination into one row.
+
+For Veycord, use that editorial pacing and mix of formats across the public pages: one short page claim, clear CTA, a single visual tied to the task, then a few distinct sections with different layout rhythms. The Veycord pilot does not have third-party customer logos, awards, or testimonials to use as trust proof. Replace those patterns with verifiable open-source, self-hosting, product-boundary, South African context, and dated source links. Keep reporting clearly attributed. Do not fill empty proof slots with invented statistics, customers, or dashboard imagery. The homepage dashboard placeholder is intentionally typographic until the actual app overview is ready.
+
+Page craft requirements from the review: the hero should dominate without becoming a paragraph; section backgrounds and spacing should visibly mark changes in topic; product screenshots should be legible and specific to the section; human imagery belongs in audience/story sections and needs accurate captions; report cards should show date, publisher, and original link; and repeated CTAs should have one consistent primary treatment. Motion remains slow, purposeful, and disabled for reduced-motion preferences. This is a dated reference observation, not a claim that Veycord has SentinelOne’s product scope or enterprise evidence.
+- Keep content density intentional: one main message per section, varied section layouts, meaningful images, and no repeated three-card grids when another structure fits better.
+- Keep generated images in public marketing surfaces only. The private application must render workspace data, not decorative dashboard art.

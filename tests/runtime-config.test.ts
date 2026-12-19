@@ -19,7 +19,13 @@ async function readAt(file: Awaited<ReturnType<typeof open>>, size: number): Pro
 
 test('dedicated runtime rejects migration, restore and encryption credentials',()=>{
   assert.doesNotThrow(()=>assertRuntimeEnvironment({DATABASE_URL:'fixture-runtime-url',SENTINEL_PRIVATE_ENABLED:'false'}))
-  for(const field of ['DATABASE_ADMIN_URL','SENTINEL_APP_PASSWORD','POSTGRES_PASSWORD','RESTORE_DATABASE_ADMIN_URL','SENTINEL_BACKUP_KEY']) assert.throws(()=>assertRuntimeEnvironment({[field]:'synthetic-admin-fixture'}),/Administrative configuration/)
+  for(const field of ['DATABASE_ADMIN_URL','SENTINEL_APP_PASSWORD','POSTGRES_PASSWORD','RESTORE_DATABASE_ADMIN_URL','SENTINEL_BACKUP_KEY','SENTINEL_COLLECTOR_FILE','SENTINEL_COLLECTOR_OUTPUT','SENTINEL_COLLECTOR_CREDENTIAL']) assert.throws(()=>assertRuntimeEnvironment({[field]:'synthetic-admin-fixture'}),/Administrative configuration/)
+})
+
+test('runtime TLS requires a certificate and private key as a pair',()=>{
+  assert.doesNotThrow(()=>assertRuntimeEnvironment({SENTINEL_TLS_CERT_FILE:'/run/secrets/origin.crt',SENTINEL_TLS_KEY_FILE:'/run/secrets/origin.key'}))
+  assert.throws(()=>assertRuntimeEnvironment({SENTINEL_TLS_CERT_FILE:'/run/secrets/origin.crt'}),/TLS certificate and key/)
+  assert.throws(()=>assertRuntimeEnvironment({SENTINEL_TLS_KEY_FILE:'/run/secrets/origin.key'}),/TLS certificate and key/)
 })
 
 test('runtime file contains only allowed settings and never overwrites an existing file',async()=>{
@@ -31,7 +37,7 @@ test('runtime file contains only allowed settings and never overwrites an existi
   const execute=promisify(execFile)
   const directory=await mkdtemp(join(tmpdir(),'sentinel-runtime-test-'))
   const script=resolve('scripts/create-runtime-env.mjs')
-  const env={...process.env,SENTINEL_PRIVATE_ENABLED:'true',DATABASE_URL:'postgresql://sentinel_app:fixture@localhost/test?sslmode=disable',SENTINEL_WORKSPACE_ID:'00000000-0000-4000-8000-000000000001',SENTINEL_API_TOKEN:'A'.repeat(48),DATABASE_ADMIN_URL:'synthetic-administrator-secret',SENTINEL_BACKUP_KEY:'synthetic-encryption-secret'}
+  const env={...process.env,SENTINEL_PRIVATE_ENABLED:'true',DATABASE_URL:'postgresql://sentinel_app:fixture@localhost/test?sslmode=disable',SENTINEL_WORKSPACE_ID:'00000000-0000-4000-8000-000000000001',SENTINEL_API_TOKEN:'A'.repeat(48),SENTINEL_TLS_CERT_FILE:'/run/secrets/origin.crt',SENTINEL_TLS_KEY_FILE:'/run/secrets/origin.key',DATABASE_ADMIN_URL:'synthetic-administrator-secret',SENTINEL_BACKUP_KEY:'synthetic-encryption-secret'}
   try {
     await execute(process.execPath,[script],{cwd:directory,env})
     const file=join(directory,'.env.runtime')
@@ -39,6 +45,8 @@ test('runtime file contains only allowed settings and never overwrites an existi
     try {
       const content=await handle.readFile('utf8')
       assert.ok(content.includes('DATABASE_URL='))
+      assert.ok(content.includes('SENTINEL_TLS_CERT_FILE="/run/secrets/origin.crt"'))
+      assert.ok(content.includes('SENTINEL_TLS_KEY_FILE="/run/secrets/origin.key"'))
       assert.ok(!content.includes('synthetic-administrator-secret'))
       assert.ok(!content.includes('synthetic-encryption-secret'))
       await assert.rejects(execute(process.execPath,[script],{cwd:directory,env}))

@@ -20,4 +20,7 @@ function apiMiddleware(env: Record<string,string|undefined>): Plugin {
     },
   }
 }
-export default defineConfig(({mode})=>({plugins:[react(),apiMiddleware({...loadEnv(mode,process.cwd(),''),...process.env})]}))
+// The private Node application must never inherit a public demo build flag from
+// a maintainer shell or .env file. The isolated public-site build uses its own
+// config and explicitly sets this flag to true.
+export default defineConfig(({mode})=>({define:{'import.meta.env.VITE_PUBLIC_DEMO':JSON.stringify('false')},plugins:[react(),apiMiddleware({...loadEnv(mode,process.cwd(),''),...process.env})]}))

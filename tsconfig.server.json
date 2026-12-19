@@ -25,6 +25,8 @@
     "server/**/*.ts",
     "tests/**/*.test.ts",
     "db/**/*.ts",
-    "vite.config.ts"
+    "scripts/collector-sample.ts",
+    "vite.config.ts",
+    "vite.public.config.ts"
   ]
 }

@@ -1,6 +1,6 @@
-# Local Postgres storage prototype
+# PostgreSQL setup
 
-`PostgresStore` is a Node.js-only persistence adapter for a single configured workspace. It is a storage prototype, not a data-plane selection or production-ready hosted service. PostgreSQL is not used by the public synthetic demo. Do not load real telemetry into this local prototype.
+`PostgresStore` is the persistence adapter for the private Node.js service. The public Cloudflare demo does not use PostgreSQL. Local integration evidence is not production-readiness approval. Use synthetic telemetry until the deployment, privacy, recovery and security gates are complete.
 
 ## Local initialization
 
@@ -17,7 +17,7 @@ For non-local PostgreSQL, use `sslmode=verify-full` in both admin and runtime UR
 
 The migration owner and `sentinel_app` are separate roles. The runtime role has `NOBYPASSRLS`, cannot own the data tables, and receives only the SELECT/INSERT/UPDATE grants needed by the current contract. All tenant tables use `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`; missing workspace context denies row visibility. `PostgresStore` starts a transaction for each operation and sets the configured workspace with transaction-local `app.workspace_id`. That ID comes from private server configuration, never from a request field. Composite foreign keys prevent cases from referencing findings in another workspace.
 
-The application connection can set custom PostgreSQL settings, so this RLS policy is defense in depth against application query mistakes; possession of the runtime database credential plus arbitrary SQL access could choose another workspace context. Do not expose database credentials to clients. There is no user membership/RBAC layer, retention/deletion policy, audit trail, backups, queue, or measured search backend in this slice. Case/finding status is prototype state, and raw event fields are stored in PostgreSQL plaintext unless the deployment provides disk encryption.
+The interactive workspace API verifies membership server-side and sets request-local workspace context; RLS remains defense in depth against application query mistakes. Possession of the telemetry runtime database credential plus arbitrary SQL access can select another workspace context. Never expose database credentials to clients. Hosted retention/deletion, off-site recovery, external audit anchoring and measured search capacity still need operational verification. Raw event fields are stored in PostgreSQL unless the deployment provides disk encryption.
 
 Storage validation caps an ingest transaction at 200 events and 1 MiB serialized input, up to 20 matches per event / 1,000 findings per batch, 32 KiB raw event text, 16 KiB normalized attributes, 64 attribute keys, and 100 results per page. The Node connection pool is capped at five clients with bounded connection, query, and statement timeouts. Text filtering is a bounded substring scan rather than a measured/indexed search implementation.
 

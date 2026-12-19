@@ -101,15 +101,11 @@
       "passed": true
     },
     {
+      "name": "1440px findings have no document overflow",
+      "passed": true
+    },
+    {
       "name": "1440px has no document overflow",
-      "passed": true
-    },
-    {
-      "name": "1440px sticky header stays at viewport top",
-      "passed": true
-    },
-    {
-      "name": "1440px event heading stays below header",
       "passed": true
     },
     {
@@ -121,15 +117,11 @@
       "passed": true
     },
     {
+      "name": "1024px findings have no document overflow",
+      "passed": true
+    },
+    {
       "name": "1024px has no document overflow",
-      "passed": true
-    },
-    {
-      "name": "1024px sticky header stays at viewport top",
-      "passed": true
-    },
-    {
-      "name": "1024px event heading stays below header",
       "passed": true
     },
     {
@@ -141,15 +133,11 @@
       "passed": true
     },
     {
+      "name": "768px findings have no document overflow",
+      "passed": true
+    },
+    {
       "name": "768px has no document overflow",
-      "passed": true
-    },
-    {
-      "name": "768px sticky header stays at viewport top",
-      "passed": true
-    },
-    {
-      "name": "768px event heading stays below header",
       "passed": true
     },
     {
@@ -165,15 +153,19 @@
       "passed": true
     },
     {
+      "name": "390px findings have no document overflow",
+      "passed": true
+    },
+    {
       "name": "390px has no document overflow",
       "passed": true
     },
     {
-      "name": "390px sticky header stays at viewport top",
+      "name": "390px sticky top bar stays at viewport top",
       "passed": true
     },
     {
-      "name": "390px event heading stays below header",
+      "name": "390px event heading stays below top bar",
       "passed": true
     },
     {
@@ -193,15 +185,19 @@
       "passed": true
     },
     {
+      "name": "360px findings have no document overflow",
+      "passed": true
+    },
+    {
       "name": "360px has no document overflow",
       "passed": true
     },
     {
-      "name": "360px sticky header stays at viewport top",
+      "name": "360px sticky top bar stays at viewport top",
       "passed": true
     },
     {
-      "name": "360px event heading stays below header",
+      "name": "360px event heading stays below top bar",
       "passed": true
     },
     {
@@ -221,15 +217,19 @@
       "passed": true
     },
     {
+      "name": "320px findings have no document overflow",
+      "passed": true
+    },
+    {
       "name": "320px has no document overflow",
       "passed": true
     },
     {
-      "name": "320px sticky header stays at viewport top",
+      "name": "320px sticky top bar stays at viewport top",
       "passed": true
     },
     {
-      "name": "320px event heading stays below header",
+      "name": "320px event heading stays below top bar",
       "passed": true
     },
     {

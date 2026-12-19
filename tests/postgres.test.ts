@@ -8,9 +8,17 @@ import { spawn, execFile as execFileCallback } from 'node:child_process'
 import { createServer } from 'node:net'
 import { test } from 'node:test'
 import { Pool } from 'pg'
-import { PostgresStore, StoreNotFoundError, StoreQuotaError, StoreInputError } from '../server/storage/postgres-store.js'
+import { PostgresStore, StoreNotFoundError, StoreQuotaError, StoreInputError, StorageOperationError } from '../server/storage/postgres-store.js'
+import { exerciseCollectorIntegration } from './collector-integration.js'
 
 const execFile = promisify(execFileCallback)
+
+type RetentionRun = { mode: string; failedWorkspaces: number; workspaces: ({ workspaceId: string; eligibleEvents: number; heldEvents: number; deletedEvents: number } | { workspaceId: string; error: string })[] }
+function retentionFor(run: RetentionRun, workspaceId: string) {
+  const entry = run.workspaces.find((workspace) => workspace.workspaceId === workspaceId)
+  assert.ok(entry && !('error' in entry), `retention result missing for ${workspaceId}`)
+  return entry as { workspaceId: string; eligibleEvents: number; heldEvents: number; deletedEvents: number }
+}
 
 function runningInCi(): boolean {
   return /^(1|true)$/i.test(process.env.CI ?? '') || process.env.GITHUB_ACTIONS === 'true'
@@ -129,6 +137,7 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       await admin.query('UPDATE workspaces SET max_events = 2, max_event_bytes = 100000, max_cases = 1 WHERE id = $1', [workspaceId])
       await admin.query('UPDATE workspaces SET max_events = 1 WHERE id = $1', [raceWorkspaceId])
       await admin.query('UPDATE workspaces SET max_event_bytes = 1 WHERE id = $1', [byteWorkspaceId])
+      await exerciseCollectorIntegration(admin, runtimeUrl, cliEnv, temp)
 
       const analyticsStore = new PostgresStore({ connectionString: runtimeUrl, workspaceId: analyticsWorkspaceId, allowLocalInsecure: true })
       try {
@@ -183,6 +192,10 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       const match = { ruleId: 'TEST-001', ruleVersion: '1.0.0', name: 'Synthetic test finding', severity: 'medium' as const, techniqueId: 'T1110', reason: 'Synthetic test match.', evidence: ['One synthetic evidence item.'] }
       assert.deepEqual(await store.ingest([first, second], [[match], []]), { accepted: 2, duplicates: 0, findings: 1 })
       assert.deepEqual(await store.ingest([first], [[{ ...match, ruleVersion: '2.0.0' }]]), { accepted: 0, duplicates: 1, findings: 0 })
+      const sourceHealth = await store.listSourceHealth()
+      assert.equal(sourceHealth.length, 1)
+      assert.deepEqual({ source: sourceHealth[0].source, eventsLast24Hours: sourceHealth[0].eventsLast24Hours, credentialStatus: sourceHealth[0].credentialStatus }, { source: 'test-source', eventsLast24Hours: 2, credentialStatus: 'unmanaged' })
+      assert.ok(sourceHealth[0]?.lastReceivedAt)
       assert.deepEqual(await store.summary(), { eventCount: 2, findingCount: 1, openCaseCount: 0, latestEventAt: '2026-10-24T09:00:00.000Z' })
       const firstOperations = await store.operations()
       assert.deepEqual(firstOperations.limits, { maxEvents: 2, maxEventBytes: 100000, maxCases: 1, maxAuditEntries: 200000, retentionDays: 30 })
@@ -215,19 +228,42 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       }
       const caseRecord = await store.createCase({ title: 'Synthetic investigation', note: 'Fixture-only note.', findingId: findings[0].id })
       assert.equal(caseRecord.findingId, findings[0].id)
-      assert.equal((await store.updateCase(caseRecord.id, { status: 'closed' }))?.status, 'closed')
+      assert.equal((await store.updateCase(caseRecord.id, { status: 'closed', version: caseRecord.version }))?.status, 'closed')
       assert.equal((await store.listCases(10)).length, 1)
+      assert.deepEqual(await store.listMembers(), [])
+      const report = await store.caseReport(caseRecord.id)
+      assert.equal(report?.case.assigneeName, null)
+      assert.ok(report?.activity.some(activity => activity.kind === 'created'))
+      assert.ok(report?.activity.some(activity => activity.kind === 'evidence' && activity.findingId === findings[0].id))
       await assert.rejects(store.createCase({ title: 'Second case', note: 'Over quota.' }), StoreQuotaError)
       const auditSize = (await store.listAudit(100)).length
       await admin.query('UPDATE workspaces SET max_audit_entries=$2 WHERE id=$1',[workspaceId,auditSize])
-      await assert.rejects(store.updateCase(caseRecord.id,{note:'Must roll back at audit cap'}),StoreQuotaError)
+      await assert.rejects(store.updateCase(caseRecord.id,{note:'Must roll back at audit cap',version:caseRecord.version+1}),StoreQuotaError)
       assert.equal((await store.listCases(10))[0].note,'Fixture-only note.')
       assert.equal((await store.listAudit(100)).length,auditSize)
       await admin.query('UPDATE workspaces SET max_audit_entries=200000 WHERE id=$1',[workspaceId])
       const mutationAudit = await store.listAudit(100)
-      assert.deepEqual(new Set(mutationAudit.map((entry) => entry.action)), new Set(['events.ingested', 'case.created', 'case.updated']))
+      assert.deepEqual(new Set(mutationAudit.map((entry) => entry.action)), new Set(['events.ingested', 'case.created', 'case.updated', 'case.reported']))
       assert.ok(mutationAudit.every((entry) => !JSON.stringify(entry.details).includes('Fixture-only note.')))
       assert.ok(mutationAudit.every((entry) => !JSON.stringify(entry.details).includes('synthetic":true')))
+
+      const locker = new Pool({ connectionString: adminUrl, ssl: false, max: 1, connectionTimeoutMillis: 3000 })
+      const lockClient = await locker.connect()
+      try {
+        await lockClient.query('BEGIN')
+        await lockClient.query('LOCK TABLE events IN ACCESS EXCLUSIVE MODE')
+        for (const heavyRead of [() => store!.listEvents({ q: 'synthetic', from: '2026-01-01T00:00:00.000Z', to: '2026-01-31T00:00:00.000Z', limit: 10 }), () => store!.operations()]) {
+          const started = Date.now()
+          await assert.rejects(heavyRead(), StorageOperationError)
+          const elapsed = Date.now() - started
+          assert.ok(elapsed >= 1000 && elapsed < 4000, `heavy read must stop near 1.5 s, took ${elapsed} ms`)
+        }
+      } finally {
+        await lockClient.query('ROLLBACK').catch(() => {})
+        lockClient.release()
+        await locker.end()
+      }
+      assert.equal((await store.summary()).eventCount, 2)
 
       const raceStoreA = new PostgresStore({ connectionString: runtimeUrl, workspaceId: raceWorkspaceId, allowLocalInsecure: true })
       const raceStoreB = new PostgresStore({ connectionString: runtimeUrl, workspaceId: raceWorkspaceId, allowLocalInsecure: true })
@@ -293,7 +329,7 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
         const base = `http://127.0.0.1:${httpPort}`
         const child = spawn(process.execPath,['build/server/node.js'],{
           cwd:process.cwd(), stdio:'ignore',
-          env:{PATH:process.env.PATH,DATABASE_URL:runtimeUrl,SENTINEL_ALLOW_LOCAL_DATABASE:'true',SENTINEL_PRIVATE_ENABLED:'true',SENTINEL_WORKSPACE_ID:browserWorkspaceId,SENTINEL_API_TOKEN:serviceToken,SENTINEL_PORT:String(httpPort)},
+          env:{PATH:process.env.PATH,DATABASE_URL:runtimeUrl,SENTINEL_ALLOW_LOCAL_DATABASE:'true',SENTINEL_PRIVATE_ENABLED:'true',SENTINEL_OPERATOR_API_ENABLED:'true',SENTINEL_WORKSPACE_ID:browserWorkspaceId,SENTINEL_API_TOKEN:serviceToken,SENTINEL_PORT:String(httpPort)},
         })
         try {
           let ready = false
@@ -337,16 +373,41 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       assert.equal(beforeRetention.retention.heldEvents, 1)
       const retentionEnv = { ...cliEnv, SENTINEL_WORKSPACE_ID: workspaceId }
       const dryRun = await execFile(process.execPath, ['--import', 'tsx', 'db/retention.ts'], { cwd: process.cwd(), env: retentionEnv })
-      const dryRunResult = JSON.parse(dryRun.stdout) as { mode: string; deletedEvents: number; eligibleEvents: number; heldEvents: number }
-      assert.deepEqual({ mode: dryRunResult.mode, deletedEvents: dryRunResult.deletedEvents, eligibleEvents: dryRunResult.eligibleEvents, heldEvents: dryRunResult.heldEvents },
+      const dryRunRun = JSON.parse(dryRun.stdout) as RetentionRun
+      const dryRunResult = retentionFor(dryRunRun, workspaceId)
+      assert.deepEqual({ mode: dryRunRun.mode, deletedEvents: dryRunResult.deletedEvents, eligibleEvents: dryRunResult.eligibleEvents, heldEvents: dryRunResult.heldEvents },
         { mode: 'dry-run', deletedEvents: 0, eligibleEvents: 1, heldEvents: 1 })
       assert.equal((await store.summary()).eventCount, 2)
       const applied = await execFile(process.execPath, ['--import', 'tsx', 'db/retention.ts', '--apply'], { cwd: process.cwd(), env: retentionEnv })
-      const applyResult = JSON.parse(applied.stdout) as { mode: string; deletedEvents: number; heldEvents: number }
-      assert.deepEqual({ mode: applyResult.mode, deletedEvents: applyResult.deletedEvents, heldEvents: applyResult.heldEvents },
+      const appliedRun = JSON.parse(applied.stdout) as RetentionRun
+      const applyResult = retentionFor(appliedRun, workspaceId)
+      assert.deepEqual({ mode: appliedRun.mode, deletedEvents: applyResult.deletedEvents, heldEvents: applyResult.heldEvents },
         { mode: 'applied', deletedEvents: 1, heldEvents: 1 })
       assert.equal((await store.summary()).eventCount, 1)
       assert.ok((await store.listAudit(100)).some((entry) => entry.action === 'retention.applied' && entry.actor === 'maintenance'))
+
+      const selfServiceWorkspaceId = randomUUID(), fullAuditWorkspaceId = randomUUID()
+      await admin.query("INSERT INTO workspaces (id, name, retention_days) VALUES ($1, 'Synthetic self-service workspace', 30), ($2, 'Synthetic full audit workspace', 30)", [selfServiceWorkspaceId, fullAuditWorkspaceId])
+      for (const id of [selfServiceWorkspaceId, fullAuditWorkspaceId]) {
+        const tenantStore = new PostgresStore({ connectionString: runtimeUrl, workspaceId: id, allowLocalInsecure: true })
+        try { assert.equal((await tenantStore.ingest([{ ...second, eventId: 'retention-all-workspaces' }], [[]])).accepted, 1) } finally { await tenantStore.close() }
+      }
+      await admin.query("UPDATE events SET received_at = now() - interval '31 days' WHERE workspace_id = ANY($1::uuid[])", [[selfServiceWorkspaceId, fullAuditWorkspaceId]])
+      await admin.query('UPDATE workspaces SET max_audit_entries = (SELECT count(*) FROM audit_entries WHERE workspace_id = $1) WHERE id = $1', [fullAuditWorkspaceId])
+      const allWorkspacesRun = await execFile(process.execPath, ['--import', 'tsx', 'db/retention.ts', '--apply'], { cwd: process.cwd(), env: retentionEnv })
+        .then(() => assert.fail('a refused workspace must make the run exit non-zero'), (error: { stdout: string }) => JSON.parse(error.stdout) as RetentionRun)
+      assert.equal(allWorkspacesRun.failedWorkspaces, 1)
+      assert.equal(retentionFor(allWorkspacesRun, selfServiceWorkspaceId).deletedEvents, 1)
+      assert.match(String((allWorkspacesRun.workspaces.find((entry) => entry.workspaceId === fullAuditWorkspaceId) as { error?: string }).error), /^Audit capacity reached/)
+      assert.ok(retentionFor(allWorkspacesRun, workspaceId))
+      for (const [id, events, audited] of [[selfServiceWorkspaceId, 0, true], [fullAuditWorkspaceId, 1, false]] as const) {
+        const tenantStore = new PostgresStore({ connectionString: runtimeUrl, workspaceId: id, allowLocalInsecure: true })
+        try {
+          assert.equal((await tenantStore.summary()).eventCount, events)
+          assert.equal((await tenantStore.listAudit(100)).some((entry) => entry.action === 'retention.applied'), audited)
+        } finally { await tenantStore.close() }
+      }
+      await admin.query('UPDATE workspaces SET max_audit_entries = 200000 WHERE id = $1', [fullAuditWorkspaceId])
 
       const retentionRaceStore = new PostgresStore({ connectionString: runtimeUrl, workspaceId: retentionRaceWorkspaceId, allowLocalInsecure: true })
       try {

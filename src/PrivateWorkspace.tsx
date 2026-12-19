@@ -22,8 +22,10 @@ import type {
   OperationsStatus,
   AuditEntry,
   WorkspaceAnalytics,
+  SourceHealth,
 } from "../server/data-model";
 import { createPrivateSamples } from "./data/private-samples";
+import { getFindingGuidance } from "./features/workspace/finding-guidance";
 import "./private-workspace.css";
 
 const API_BASE = "/api/private/v1";
@@ -36,18 +38,23 @@ type EventRange = { from: string; to: string };
 
 class PrivateApiError extends Error {
   status: number;
+  retryAfterSeconds?: number;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, retryAfterSeconds?: number) {
     super(message);
     this.name = "PrivateApiError";
     this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
 function messageFor(error: unknown) {
   if (error instanceof PrivateApiError) {
     if (error.status === 401 || error.status === 403) {
-      return "The service key was not accepted. Check it and try again.";
+      return "Your access was not accepted. Sign in again or check the operator service key.";
+    }
+    if (error.status === 429) {
+      return error.retryAfterSeconds ? `Request limit reached. Wait ${error.retryAfterSeconds} ${error.retryAfterSeconds === 1 ? "second" : "seconds"}, then try again.` : "Request limit reached. Wait a minute, then try again.";
     }
     if (error.status === 404) {
       return "The private workspace API is not available at this address. Start the local service or check its configuration.";
@@ -66,30 +73,39 @@ function messageFor(error: unknown) {
   return "Could not reach the private workspace service. Check that it is running.";
 }
 
-async function requestJson<T>(
+async function fetchWorkspace<T>(
   path: string,
   key: string,
   signal: AbortSignal,
   init?: RequestInit,
+  sessionMode = false,
+  workspaceId?: string,
 ): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set("Accept", "application/json");
-  headers.set("Authorization", `Bearer ${key}`);
+  if (!sessionMode) headers.set("Authorization", `Bearer ${key}`);
+  if (sessionMode && workspaceId) headers.set("x-veycord-workspace-id", workspaceId);
   if (init?.body) headers.set("Content-Type", "application/json");
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}${path}`, {
+    response = await fetch(`${sessionMode ? "/api/workspace/v1" : API_BASE}${path}`, {
       ...init,
       headers,
       signal,
       cache: "no-store",
-      credentials: "omit",
+      credentials: sessionMode ? "same-origin" : "omit",
     });
   } catch (error) {
     if (signal.aborted) throw error;
     throw new PrivateApiError(0, "Network request failed");
   }
-  if (!response.ok) throw new PrivateApiError(response.status, "Request failed");
+  if (!response.ok) {
+    const header = response.headers.get("Retry-After") ?? "";
+    const retryAfter = /^\d{1,2}$/.test(header) && Number(header) >= 1 && Number(header) <= 60 ? Number(header) : undefined;
+    // Release unread error bodies before surfacing the status to the UI.
+    await response.body?.cancel().catch(() => {});
+    throw new PrivateApiError(response.status, "Request failed", retryAfter);
+  }
   try {
     return (await response.json()) as T;
   } catch {
@@ -134,9 +150,17 @@ function severityLabel(value: string) {
   return value.slice(0, 1).toUpperCase() + value.slice(1);
 }
 
-export default function PrivateWorkspace() {
+type WorkspaceView = "overview" | "sources" | "events" | "findings" | "cases" | "operations";
+type WorkspaceNavigate = (view: WorkspaceView) => void;
+
+export default function PrivateWorkspace({ sessionAccess, view = "overview", onNavigate }: { sessionAccess?: { name: string; role: 'admin' | 'analyst' | 'viewer'; workspaceId?: string }; view?: WorkspaceView; onNavigate?: WorkspaceNavigate } = {}) {
+  const sessionMode = Boolean(sessionAccess);
+  const administrator = !sessionAccess || sessionAccess.role === 'admin';
+  const canWrite = !sessionAccess || sessionAccess.role !== 'viewer';
+  const requestJson = useCallback(<T,>(path:string,key:string,signal:AbortSignal,init?:RequestInit) => fetchWorkspace<T>(path,key,signal,init,sessionMode,sessionAccess?.workspaceId),[sessionMode,sessionAccess?.workspaceId]);
   const [keyDraft, setKeyDraft] = useState("");
-  const [serviceKey, setServiceKey] = useState("");
+  // Non-secret mode marker; session requests never attach this value as a credential.
+  const [serviceKey, setServiceKey] = useState(sessionMode ? "cookie-session" : "");
   const [summary, setSummary] = useState<StoreSummary | null>(null);
   const [operations, setOperations] = useState<OperationsStatus | null>(null);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
@@ -145,6 +169,8 @@ export default function PrivateWorkspace() {
   const [events, setEvents] = useState<StoredEvent[]>([]);
   const [eventsCursor, setEventsCursor] = useState<string | null>(null);
   const [findings, setFindings] = useState<StoredFinding[]>([]);
+  const [sourceHealth, setSourceHealth] = useState<{ enabled: boolean; windowHours: number; sources: SourceHealth[] } | null>(null);
+  const [sourceHealthError, setSourceHealthError] = useState(false);
   const [cases, setCases] = useState<StoredCase[]>([]);
   const [caseNotes, setCaseNotes] = useState<Record<string, string>>({});
   const [filters, setFilters] = useState<Filters>({ q: "", source: "", severity: "", hours: 24 });
@@ -153,6 +179,7 @@ export default function PrivateWorkspace() {
   const [severityDraft, setSeverityDraft] = useState("");
   const [hoursDraft, setHoursDraft] = useState("24");
   const [pending, setPending] = useState<string | null>(null);
+  const [workspaceState, setWorkspaceState] = useState<"loading" | "ready" | "error" | "disconnected">(sessionMode ? "loading" : "disconnected");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [selectedEvent, setSelectedEvent] = useState<StoredEvent | null>(null);
@@ -164,7 +191,7 @@ export default function PrivateWorkspace() {
   const eventRangeRef = useRef<EventRange | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const caseDialogRef = useRef<HTMLDialogElement>(null);
-  const connected = serviceKey.length > 0;
+  const connected = sessionMode || serviceKey.length > 0;
 
   const cancelRequest = useCallback(() => {
     requestRef.current?.abort();
@@ -230,17 +257,20 @@ export default function PrivateWorkspace() {
       };
       eventRangeRef.current = range;
       setPending("refresh");
+      setWorkspaceState("loading");
       setError("");
       try {
         const analyticsRequest = requestJson<ApiData<WorkspaceAnalytics>>("/analytics", key, controller.signal).catch(() => null);
-        const [nextSummary, eventPage, nextFindings, nextCases, nextOperations, nextAudit, nextAnalytics] = await Promise.all([
+        const sourceHealthRequest = requestJson<ApiData<{ enabled: boolean; windowHours: number; sources: SourceHealth[] }>>("/source-health", key, controller.signal).catch(() => null);
+        const [nextSummary, eventPage, nextFindings, nextCases, nextOperations, nextAudit, nextAnalytics, nextSourceHealth] = await Promise.all([
           requestJson<ApiData<StoreSummary>>("/summary", key, controller.signal),
           loadEvents(key, activeFilters, controller.signal, range),
           requestJson<ApiPage<StoredFinding>>("/findings", key, controller.signal),
           requestJson<ApiPage<StoredCase>>("/cases", key, controller.signal),
-          requestJson<ApiData<OperationsStatus>>("/operations", key, controller.signal),
-          requestJson<ApiPage<AuditEntry>>("/audit", key, controller.signal),
+          administrator ? requestJson<ApiData<OperationsStatus>>("/operations", key, controller.signal) : Promise.resolve({data:null}),
+          administrator ? requestJson<ApiPage<AuditEntry>>("/audit", key, controller.signal) : Promise.resolve({data:[]}),
           analyticsRequest,
+          sourceHealthRequest,
         ]);
         if (sequenceRef.current !== sequence) return;
         setSummary(nextSummary.data);
@@ -248,22 +278,32 @@ export default function PrivateWorkspace() {
         setAudit(Array.isArray(nextAudit.data) ? nextAudit.data.slice(0, 100) : []);
         setAnalytics(nextAnalytics?.data ?? null);
         setAnalyticsError(nextAnalytics === null);
+        setSourceHealth(nextSourceHealth?.data ?? null);
+        setSourceHealthError(nextSourceHealth === null);
         setEvents(eventPage.events);
         setEventsCursor(eventPage.nextCursor);
         setFindings(Array.isArray(nextFindings.data) ? nextFindings.data.slice(0, 100) : []);
         const nextCaseList = Array.isArray(nextCases.data) ? nextCases.data.slice(0, 100) : [];
         setCases(nextCaseList);
         setCaseNotes((current) => Object.fromEntries(nextCaseList.map((item) => [item.id, current[item.id] ?? item.note])));
+        setWorkspaceState("ready");
       } catch (caught) {
         if (!controller.signal.aborted && sequenceRef.current === sequence) {
+          setWorkspaceState("error");
           reportFailure(caught);
         }
       } finally {
         if (sequenceRef.current === sequence) setPending(null);
       }
     },
-    [cancelRequest, filters, loadEvents],
+    [cancelRequest, filters, loadEvents, requestJson, administrator],
   );
+
+  const sessionRefresh = useRef(refreshWorkspace);
+  sessionRefresh.current = refreshWorkspace;
+  useEffect(() => {
+    if(sessionMode) void sessionRefresh.current("cookie-session");
+  },[sessionMode]);
 
   async function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -287,6 +327,7 @@ export default function PrivateWorkspace() {
       );
       if (sequenceRef.current !== sequence) return;
       setServiceKey(key);
+      setWorkspaceState("ready");
       setKeyDraft("");
       setSummary(result.data);
       setNotice("Connected to the configured local data store.");
@@ -303,6 +344,7 @@ export default function PrivateWorkspace() {
   function disconnect() {
     cancelRequest();
     setServiceKey("");
+    setWorkspaceState("disconnected");
     setKeyDraft("");
     setSummary(null);
     setOperations(null);
@@ -312,6 +354,8 @@ export default function PrivateWorkspace() {
     setEvents([]);
     setEventsCursor(null);
     setFindings([]);
+    setSourceHealth(null);
+    setSourceHealthError(false);
     setCases([]);
     setCaseNotes({});
     setSelectedEvent(null);
@@ -325,6 +369,7 @@ export default function PrivateWorkspace() {
     if (caught instanceof PrivateApiError && (caught.status === 401 || caught.status === 403)) {
       cancelRequest();
       setServiceKey("");
+      setWorkspaceState(sessionMode ? "error" : "disconnected");
       setKeyDraft("");
       setSummary(null);
       setOperations(null);
@@ -334,6 +379,8 @@ export default function PrivateWorkspace() {
       setEvents([]);
       setEventsCursor(null);
       setFindings([]);
+      setSourceHealth(null);
+      setSourceHealthError(false);
       setCases([]);
       setCaseNotes({});
       setSelectedEvent(null);
@@ -474,7 +521,7 @@ export default function PrivateWorkspace() {
         controller.signal,
         {
           method: "PATCH",
-          body: JSON.stringify({ note: caseNotes[item.id] ?? item.note, status }),
+          body: JSON.stringify({ note: caseNotes[item.id] ?? item.note, status, version: item.version }),
         },
       );
       if (sequenceRef.current !== sequence) return;
@@ -499,12 +546,13 @@ export default function PrivateWorkspace() {
   }
 
   async function refreshOperationsAndAudit(key: string) {
+    if (!administrator) return;
     const controller = new AbortController();
     const sequence = sequenceRef.current;
     try {
       const [nextOperations, nextAudit] = await Promise.all([
-        requestJson<ApiData<OperationsStatus>>("/operations", key, controller.signal),
-        requestJson<ApiPage<AuditEntry>>("/audit", key, controller.signal),
+        administrator ? requestJson<ApiData<OperationsStatus>>("/operations", key, controller.signal) : Promise.resolve({data:null}),
+        administrator ? requestJson<ApiPage<AuditEntry>>("/audit", key, controller.signal) : Promise.resolve({data:[]}),
       ]);
       if (sequenceRef.current !== sequence || serviceKey !== key) return;
       setOperations(nextOperations.data);
@@ -527,24 +575,40 @@ export default function PrivateWorkspace() {
   );
   const activityMax = Math.max(1, ...(analytics?.buckets.map((bucket) => bucket.count) ?? []));
   const hasActivity = (analytics?.buckets.some((bucket) => bucket.count > 0) ?? false);
+  const severityRank: Record<string, number> = { high: 0, medium: 1, low: 2 };
+  const attentionFindings = [...findings].filter((finding) => finding.status !== "resolved").sort((a,b) => severityRank[a.severity]-severityRank[b.severity] || Date.parse(b.timestamp)-Date.parse(a.timestamp));
+  const openCases = [...cases].filter((item) => item.status === "open").sort((a,b) => Date.parse(b.updatedAt)-Date.parse(a.updatedAt));
+  const activeSources = sourceHealth?.sources.filter((item) => item.eventsLast24Hours > 0).length ?? 0;
+  const sourceReadiness = sourceHealthError
+    ? "Source activity could not be loaded"
+    : !sourceHealth?.enabled
+      ? "Event receiving is switched off"
+      : sourceHealth.sources.length === 0
+        ? "No event sources are registered"
+        : activeSources > 0
+          ? `${activeSources} of ${sourceHealth.sources.length} ${sourceHealth.sources.length === 1 ? "source sent" : "sources sent"} events in the last 24 hours`
+          : "No sources sent events in the last 24 hours";
+  const connectionLabel = workspaceState === "ready" ? sessionMode ? "Workspace data available" : "Local data available"
+    : workspaceState === "loading" ? "Loading workspace data…"
+    : workspaceState === "error" ? "Workspace data unavailable" : "Not connected";
+  const sourceKeyLabel = (status: SourceHealth['credentialStatus']) => ({ active: 'Key active', expired: 'Key expired', revoked: 'Key revoked', unmanaged: 'No managed key' })[status];
 
   return (
-    <section className="private-workspace" aria-label="Private investigation workspace">
+    <section className="private-workspace" id="workspace-overview" aria-label="Private investigation workspace">
       <header className="private-workspace__header">
-        <div className={`private-workspace__connection ${connected ? "is-connected" : ""}`}>
-          {connected ? <CircleCheck size={18} aria-hidden="true" /> : <Database size={18} aria-hidden="true" />}
-          <span>{connected ? "Local service connected" : "Not connected"}</span>
+        <div className={`private-workspace__connection ${workspaceState === "ready" ? "is-connected" : ""}`}>
+          {workspaceState === "ready" ? <CircleCheck size={18} aria-hidden="true" /> : <Database size={18} aria-hidden="true" />}
+          <span>{connectionLabel}</span>
         </div>
       </header>
 
-      <section className="private-workspace__connect" aria-labelledby="private-connect-title">
+      <section className="private-workspace__connect" hidden={sessionMode} aria-labelledby="private-connect-title">
         <div className="private-workspace__connect-copy">
           <span className="private-workspace__icon"><LockKeyhole size={19} /></span>
           <div>
-            <h2 id="private-connect-title">{connected ? "Workspace connection" : "Connect to your local service"}</h2>
+            <h2 id="private-connect-title">{connected ? "Workspace connection" : "Connect your private workspace"}</h2>
             <p>
-              The key stays in this page’s memory and is cleared when you disconnect or leave.
-              It is not saved in browser storage or added to the address.
+              Add the local service key to load your security activity. It stays in this page’s memory and is cleared when you disconnect or leave; it is not saved in browser storage or the address.
             </p>
           </div>
         </div>
@@ -559,7 +623,7 @@ export default function PrivateWorkspace() {
                 spellCheck={false}
                 value={keyDraft}
                 onChange={(event) => setKeyDraft(event.target.value)}
-                placeholder="Enter the key from your local setup"
+                placeholder="Paste the local service key"
                 aria-describedby="private-key-help"
               />
               <button className="private-workspace__button is-primary" type="submit" disabled={pending === "connect"}>
@@ -568,7 +632,7 @@ export default function PrivateWorkspace() {
               </button>
             </div>
             <span id="private-key-help" className="private-workspace__hint">
-              A service key is configured by the local operator; it is never displayed again after connecting.
+              The installation administrator configures this key. Sentinel will not show it again after you connect.
             </span>
           </form>
         ) : (
@@ -595,30 +659,54 @@ export default function PrivateWorkspace() {
       </div>
 
       {!connected ? (
-        <section className="private-workspace__empty" aria-labelledby="private-empty-title">
-          <div className="private-workspace__empty-symbol"><Database size={27} /></div>
-          <h2 id="private-empty-title">Connect before viewing stored data</h2>
-          <p>
-            This workspace does not substitute sample data when the local API is unavailable.
-            Configure the service and its database on the server, then connect with its service key.
-          </p>
-          <div className="private-workspace__limits">
-            <strong>Current access model</strong>
-            <span>One local operator key. There are no individual accounts, roles, or multi-user access controls yet.</span>
+        <section className="private-workspace__empty private-workspace__empty--setup" aria-labelledby="private-empty-title">
+          <div className="private-workspace__setup-intro">
+            <div className="private-workspace__empty-symbol"><Database size={21} /></div>
+            <div><p className="private-workspace__eyebrow">Your workspace</p><h2 id="private-empty-title">{view === "overview" ? "Ready for your first signal" : `Connect to load ${view === "operations" ? "operations data" : view}`}</h2>
+            <p>{view === "overview" ? "Connect with your service key, then send selected server-side events. Only activity received by this workspace will appear here." : `Connect the workspace above to load ${view === "operations" ? "capacity and audit data" : view}. No sample records are shown.`}</p></div>
           </div>
+          {view === "overview" && <>
+            <ol className="private-workspace__setup-steps" aria-label="Workspace setup steps">
+              <li><span>01</span><b>Connect workspace</b></li>
+              <li><span>02</span><b>Send an event</b></li>
+              <li><span>03</span><b>Review activity</b></li>
+            </ol>
+          </>}
+        </section>
+      ) : sessionMode && workspaceState !== "ready" ? (
+        <section className="private-workspace__empty" aria-labelledby="private-data-state-title">
+          <div className="private-workspace__empty-symbol"><Database size={27} /></div>
+          <h2 id="private-data-state-title">{workspaceState === "loading" ? "Loading your workspace" : "Workspace data is unavailable"}</h2>
+          <p>{workspaceState === "loading" ? "Checking the workspace service and loading your security activity." : "Your account is signed in, but Sentinel could not load workspace data. Try again in a moment."}</p>
+          {workspaceState === "error" && <button className="private-workspace__button is-secondary" type="button" onClick={()=>void refreshWorkspace("cookie-session")} disabled={pending!==null}><RefreshCw size={16}/>Try again</button>}
         </section>
       ) : (
         <div className="private-workspace__content">
-          <section className="private-workspace__summary" aria-label="Stored data summary">
-            <article><span>Stored events</span><strong>{summary?.eventCount ?? "—"}</strong><small>In the configured data store</small></article>
-            <article><span>Findings</span><strong>{summary?.findingCount ?? "—"}</strong><small>Detection matches recorded</small></article>
-            <article><span>Open cases</span><strong>{summary?.openCaseCount ?? "—"}</strong><small>Cases needing follow-up</small></article>
-            <article><span>Latest event</span><strong className="is-date">{isoDate(summary?.latestEventAt ?? null)}</strong><small>Server-reported timestamp</small></article>
-          </section>
+          {view === "overview" && <>
+            <div className="private-workspace__overview-priority">
+              <section className="private-workspace__section private-workspace__attention" aria-labelledby="workspace-attention-title">
+                <div className="private-workspace__section-heading"><div><p className="private-workspace__eyebrow">Needs review</p><h2 id="workspace-attention-title">What needs a closer look?</h2><p>A finding is a signal to review, not proof of an attack.</p></div><span className="private-workspace__section-count" aria-label={`${attentionFindings.length} unresolved findings shown`}>{attentionFindings.length} shown</span></div>
+                {attentionFindings.length ? <ul>{attentionFindings.slice(0,3).map(finding=><li key={finding.id}><span className={`private-workspace__severity is-${finding.severity}`}>{severityLabel(finding.severity)}</span><div><strong>{finding.name}</strong><span>{finding.reason}</span></div><time dateTime={finding.timestamp}>{isoDate(finding.timestamp)}</time></li>)}</ul> : <div className="private-workspace__attention-clear"><CircleCheck size={21}/><p><strong>{findings.length ? "Nothing is waiting for review." : "No findings to review yet."}</strong><span>{findings.length ? "The findings currently loaded are resolved. Open Findings to review their history." : "New findings appear when stored events match an enabled detection rule."}</span></p></div>}
+                {onNavigate&&<button type="button" className="private-workspace__button is-secondary" onClick={()=>onNavigate("findings")}>Open findings</button>}
+              </section>
 
+              <section className="private-workspace__section private-workspace__source-activity" aria-labelledby="workspace-sources-title">
+                <div className="private-workspace__section-heading"><div><p className="private-workspace__eyebrow">Sources</p><h2 id="workspace-sources-title">Have sources sent events?</h2><p>{sourceReadiness}. A quiet source may be expected; check its server if it should be sending.</p></div>{onNavigate&&<button type="button" className="private-workspace__button is-secondary" onClick={()=>onNavigate("sources")}>View sources</button>}</div>
+                {sourceHealthError ? <p className="private-workspace__analytics-empty" role="status">Try refreshing to check source activity again.</p> : !sourceHealth?.enabled ? <div className="private-workspace__empty-inline"><Database size={19}/><p>Event receiving is switched off for this installation. <a href="/account#connections">Review connection settings</a>.</p></div> : sourceHealth.sources.length ? <ul className="private-workspace__source-list">{sourceHealth.sources.slice(0,4).map(item=><li key={item.source}><div><strong>{item.source}</strong><span>{item.eventsLast24Hours.toLocaleString()} {item.eventsLast24Hours===1?'event':'events'} in 24 hours{item.lastReceivedAt?` · Last received ${isoDate(item.lastReceivedAt)}`:''}</span></div><span className={`private-workspace__source-status is-${item.eventsLast24Hours>0?'active':item.credentialStatus}`}>{item.eventsLast24Hours>0?'Seen in 24h':item.credentialStatus==='active'?'No recent events':sourceKeyLabel(item.credentialStatus)}</span></li>)}</ul> : <div className="private-workspace__empty-inline"><Database size={19}/><p>No sources or recent events are registered yet. <a href="/account#connections">Set up your first connection</a>.</p></div>}
+              </section>
+            </div>
+
+            <section className="private-workspace__overview-counts" aria-label="Workspace counts">
+              <button type="button" disabled={!onNavigate} onClick={()=>onNavigate?.("events")} aria-label={`View events. ${summary?.eventCount ?? "Unavailable"} stored.`}><span>Events stored</span><strong>{summary?.eventCount?.toLocaleString() ?? "—"}</strong><small>Open event records</small></button>
+              <button type="button" disabled={!onNavigate} onClick={()=>onNavigate?.("findings")} aria-label={`View findings. ${summary?.findingCount ?? "Unavailable"} recorded.`}><span>Findings recorded</span><strong>{summary?.findingCount?.toLocaleString() ?? "—"}</strong><small>Review rule matches</small></button>
+              <button type="button" disabled={!onNavigate} onClick={()=>onNavigate?.("cases")} aria-label={`View cases. ${summary?.openCaseCount ?? "Unavailable"} in progress.`}><span>Cases in progress</span><strong>{summary?.openCaseCount?.toLocaleString() ?? "—"}</strong><small>Continue investigations</small></button>
+              <button type="button" disabled={!onNavigate} onClick={()=>onNavigate?.("events")} aria-label={`View events. Most recent event: ${summary ? isoDate(summary.latestEventAt) : "Unavailable"}.`}><span>Most recent event</span><strong className="is-date">{summary ? isoDate(summary.latestEventAt) : "Unavailable"}</strong><small>Open event records</small></button>
+            </section>
+
+          <div className="private-workspace__overview-detail">
           <section className="private-workspace__section private-workspace__analytics" aria-labelledby="private-analytics-title">
             <div className="private-workspace__section-heading">
-              <div><p className="private-workspace__eyebrow">ACTIVITY</p><h2 id="private-analytics-title">Event activity</h2><p>Stored event counts by hour, source, and severity.</p></div>
+              <div><p className="private-workspace__eyebrow">Activity</p><h2 id="private-analytics-title">Event activity</h2><p>Stored event counts by hour, source, and severity.</p></div>
             </div>
             {analytics ? <>
               <p className="private-workspace__analytics-window">Window: {utcDate(analytics.from)} – {utcDate(analytics.to)} (UTC). Bars show events per hour.</p>
@@ -646,7 +734,7 @@ export default function PrivateWorkspace() {
                 </ol>
                 </details>
               </> : <p className="private-workspace__analytics-empty">No hourly event data is available for this window.</p>}
-              <div className="private-workspace__analytics-breakdowns">
+              <details className="private-workspace__breakdown-details"><summary>Source and severity breakdown</summary><div className="private-workspace__analytics-breakdowns">
                 <section aria-labelledby="private-source-counts-title">
                   <h3 id="private-source-counts-title">Top sources</h3>
                   {analytics.sources.length ? <ol>{analytics.sources.map((item) => <li key={item.source}><span>{item.source}</span><strong>{item.count.toLocaleString()}</strong></li>)}</ol> : <p>No source counts are available for this window.</p>}
@@ -655,14 +743,25 @@ export default function PrivateWorkspace() {
                   <h3 id="private-severity-counts-title">Severity counts</h3>
                   {analytics.severities.length ? <ul>{analytics.severities.map((item) => <li key={item.severity}><span>{severityLabel(item.severity)}</span><strong>{item.count.toLocaleString()}</strong></li>)}</ul> : <p>No severity counts are available for this window.</p>}
                 </section>
-              </div>
+              </div></details>
             </> : <p className="private-workspace__analytics-empty" role={analyticsError ? "alert" : undefined}>{analyticsError ? "Event analytics could not be loaded. Refresh the workspace to try again." : pending === "refresh" ? "Loading event analytics…" : "No analytics data is available yet."}</p>}
           </section>
+          <section className="private-workspace__section private-workspace__recent-cases" aria-labelledby="workspace-cases-title">
+            <div className="private-workspace__section-heading"><div><p className="private-workspace__eyebrow">Investigations</p><h2 id="workspace-cases-title">Open cases</h2><p>Work already being tracked by your team.</p></div>{onNavigate&&<button type="button" className="private-workspace__button is-secondary" onClick={()=>onNavigate("cases")}>View cases</button>}</div>
+            {openCases.length ? <ul>{openCases.slice(0,4).map(item=><li key={item.id}><div><strong>{item.title}</strong><span>Updated {isoDate(item.updatedAt)}</span></div><span className="private-workspace__case-status">Open</span></li>)}</ul> : <p className="private-workspace__empty-inline">No open cases. Create one from a finding when your team needs to track an investigation.</p>}
+          </section>
+          </div>
+          </>}
 
-          <section className="private-workspace__section" aria-labelledby="private-events-title">
+          {view === "sources" && <section className="private-workspace__section private-workspace__source-view" aria-labelledby="private-sources-title">
+            <div className="private-workspace__section-heading"><div><p className="private-workspace__eyebrow">Source setup</p><h2 id="private-sources-title">Sources</h2><p>Recent delivery and key state. Event counts use the last 24 hours; this does not verify the source system itself.</p></div><a className="private-workspace__button is-secondary" href="/account#connections">Manage keys</a></div>
+            {sourceHealthError ? <div className="private-workspace__empty-inline" role="status"><CircleAlert size={19}/><p>Source activity could not be loaded. Refresh the workspace to try again.</p></div> : !sourceHealth?.enabled ? <div className="private-workspace__empty-inline"><Database size={19}/><p>Event receiving is switched off on this installation. An installation administrator must enable it.</p></div> : sourceHealth.sources.length ? <div className="private-workspace__source-list">{sourceHealth.sources.map(item=><article key={item.source}><div><strong>{item.source}</strong><span>{item.eventsLast24Hours.toLocaleString()} {item.eventsLast24Hours===1?'event':'events'} received in the last 24 hours</span><span>{item.lastReceivedAt?`Most recent received ${isoDate(item.lastReceivedAt)}`:'No events received in the last 24 hours'}</span></div><dl><div><dt>Delivery</dt><dd className={`private-workspace__source-status is-${item.eventsLast24Hours>0?'active':'quiet'}`}>{item.eventsLast24Hours>0?'Seen in 24h':'Quiet in 24h'}</dd></div><div><dt>Source key</dt><dd>{sourceKeyLabel(item.credentialStatus)}</dd></div></dl></article>)}</div> : <div className="private-workspace__empty-inline"><Database size={19}/><p>No sources or recent events are registered yet. <a href="/account#connections">Set up your first connection</a>.</p></div>}
+          </section>}
+
+          {view === "events" && <section id="workspace-events" className="private-workspace__section" aria-labelledby="private-events-title">
             <div className="private-workspace__section-heading">
               <div>
-                <p className="private-workspace__eyebrow">EVIDENCE</p>
+                <p className="private-workspace__eyebrow">Event records</p>
                 <h2 id="private-events-title">Events</h2>
                 <p>Stored records from the last {filters.hours < 24 ? `${filters.hours} hour` : `${filters.hours / 24} ${filters.hours === 24 ? "day" : "days"}`}, newest first.</p>
               </div>
@@ -670,7 +769,7 @@ export default function PrivateWorkspace() {
                 className="private-workspace__button is-secondary"
                 type="button"
                 onClick={() => void addSyntheticSamples()}
-                disabled={pending !== null}
+                disabled={pending !== null || !administrator}
                 title="Uses only the bundled synthetic sample fixtures"
               >
                 <Plus size={16} /> Add synthetic sample events
@@ -748,14 +847,16 @@ export default function PrivateWorkspace() {
               {!events.length && <li className="private-workspace__table-empty">{pending === "refresh" ? "Loading stored events…" : "No stored events match these filters in the selected time range."}</li>}
             </ul>
             {eventsCursor && <div className="private-workspace__load-more"><button className="private-workspace__button is-secondary" type="button" onClick={() => void loadMoreEvents()} disabled={pending !== null}>{pending === "events-more" ? <RefreshCw className="is-spinning" size={16} /> : <ChevronDown size={16} />} Load next 50 events</button></div>}
-          </section>
+          </section>}
 
-          <section className="private-workspace__section" aria-labelledby="private-findings-title">
+          {view === "findings" && <section className="private-workspace__section" aria-labelledby="private-findings-title">
             <div className="private-workspace__section-heading">
-              <div><p className="private-workspace__eyebrow">REVIEW</p><h2 id="private-findings-title">Findings</h2><p>Detection results with evidence and a path into case work.</p></div>
+              <div><p className="private-workspace__eyebrow">Needs review</p><h2 id="private-findings-title">Findings</h2><p>Detection results with evidence and a path into case work.</p></div>
             </div>
             <div className="private-workspace__finding-list">
-              {findings.map((finding) => (
+              {findings.map((finding) => {
+                const guide = getFindingGuidance(finding.ruleId);
+                return (
                 <article className="private-workspace__finding" key={finding.id}>
                   <div className="private-workspace__finding-top">
                     <span className={`private-workspace__severity is-${finding.severity}`}>{severityLabel(finding.severity)}</span>
@@ -763,23 +864,32 @@ export default function PrivateWorkspace() {
                     <span className="private-workspace__finding-time">{isoDate(finding.timestamp)}</span>
                   </div>
                   <h3>{finding.name}</h3>
+                  {guide && <section className="private-workspace__finding-guide" aria-label="Plain-language explanation">
+                    <h4>In plain English</h4>
+                    <p>{guide.meaning}</p>
+                    <p>{guide.whyItMatters}</p>
+                    <h4>What to check next</h4>
+                    <ul>{guide.nextSteps.map(step => <li key={step}>{step}</li>)}</ul>
+                    <p><strong>Could also be:</strong> {guide.benignReasons.join("; ")}.</p>
+                  </section>}
                   <p>{finding.reason}</p>
-                  <dl><div><dt>Host</dt><dd>{finding.host || "Unknown"}</dd></div><div><dt>Rule</dt><dd className="is-mono">{finding.ruleId} · {finding.ruleVersion ? `v${finding.ruleVersion}` : "Version unknown"}</dd></div><div><dt>Technique</dt><dd className="is-mono">{finding.techniqueId || "—"}</dd></div></dl>
+                  <dl><div><dt>Host</dt><dd>{finding.host || "Unknown"}</dd></div><div><dt>Rule</dt><dd className="is-mono">{finding.ruleId} · {finding.ruleVersion ? `v${finding.ruleVersion}` : "Version unknown"}</dd></div><div><dt>{finding.ruleId === "VC-007" ? "CVE" : "Technique or policy"}</dt><dd className="is-mono">{finding.techniqueId || "—"}</dd></div></dl>
+                  {finding.ruleId === "VC-007" && <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noreferrer">CISA KEV catalog</a>}
                   {finding.evidence?.length > 0 && <details className="private-workspace__evidence"><summary>Evidence ({finding.evidence.length})</summary><ul>{finding.evidence.slice(0, 20).map((item, index) => <li key={`${finding.id}-${index}`}>{item}</li>)}</ul></details>}
                   <div className="private-workspace__finding-actions">
-                    <button className="private-workspace__button is-secondary" type="button" onClick={() => { setCaseFinding(finding); setCaseTitle(`Review: ${finding.name}`); setCaseNote(""); }} disabled={pending !== null}>
+                    <button className="private-workspace__button is-secondary" type="button" onClick={() => { setCaseFinding(finding); setCaseTitle(`Review: ${finding.name}`); setCaseNote(""); }} disabled={pending !== null || !canWrite}>
                       <Plus size={16} /> Create case
                     </button>
                     <span>Event <code>{finding.eventId}</code></span>
                   </div>
                 </article>
-              ))}
+              );})}
               {!findings.length && <div className="private-workspace__empty-inline"><ShieldCheck size={21} /><p>No findings are recorded yet. Findings appear when stored events match enabled detections.</p></div>}
             </div>
-          </section>
+          </section>}
 
-          <section className="private-workspace__section" aria-labelledby="private-cases-title">
-            <div className="private-workspace__section-heading"><div><p className="private-workspace__eyebrow">INVESTIGATIONS</p><h2 id="private-cases-title">Cases</h2><p>Update investigation notes and case status in the local data store.</p></div></div>
+          {view === "cases" && <section className="private-workspace__section" aria-labelledby="private-cases-title">
+            <div className="private-workspace__section-heading"><div><p className="private-workspace__eyebrow">Investigations</p><h2 id="private-cases-title">Cases</h2><p>Update investigation notes and case status in the local data store.</p></div></div>
             <div className="private-workspace__case-list">
               {cases.map((item) => (
                 <article className="private-workspace__case" key={item.id}>
@@ -789,12 +899,12 @@ export default function PrivateWorkspace() {
                   </div>
                   <p className="private-workspace__case-meta">Updated {isoDate(item.updatedAt)}{item.findingId ? <> · Finding <code>{item.findingId}</code></> : null}</p>
                   <label htmlFor={`case-note-${item.id}`}>Investigation notes</label>
-                  <textarea id={`case-note-${item.id}`} value={caseNotes[item.id] ?? ""} maxLength={4000} disabled={pending === `case:${item.id}`} onChange={(event) => setCaseNotes((notes) => ({ ...notes, [item.id]: event.target.value }))} />
+                  <textarea id={`case-note-${item.id}`} value={caseNotes[item.id] ?? ""} maxLength={4000} disabled={pending === `case:${item.id}` || !canWrite} onChange={(event) => setCaseNotes((notes) => ({ ...notes, [item.id]: event.target.value }))} />
                   <div className="private-workspace__case-actions">
-                    <button className="private-workspace__button is-primary" type="button" onClick={() => void updateCase(item)} disabled={pending !== null}>
+                    <button className="private-workspace__button is-primary" type="button" onClick={() => void updateCase(item)} disabled={pending !== null || !canWrite}>
                       <Check size={16} /> {pending === `case:${item.id}` ? "Saving…" : "Save notes"}
                     </button>
-                    <button className="private-workspace__button is-secondary" type="button" onClick={() => void updateCase(item, item.status === "open" ? "closed" : "open")} disabled={pending !== null}>
+                    <button className="private-workspace__button is-secondary" type="button" onClick={() => void updateCase(item, item.status === "open" ? "closed" : "open")} disabled={pending !== null || !canWrite}>
                       {item.status === "open" ? <X size={16} /> : <RefreshCw size={16} />}
                       {item.status === "open" ? "Close case" : "Reopen case"}
                     </button>
@@ -803,11 +913,11 @@ export default function PrivateWorkspace() {
               ))}
               {!cases.length && <div className="private-workspace__empty-inline"><AlertTriangle size={21} /><p>No cases yet. Create one from a finding when investigation work needs a durable record.</p></div>}
             </div>
-          </section>
+          </section>}
 
-          <section className="private-workspace__section private-workspace__operations" aria-labelledby="private-operations-title">
+          {view === "operations" && administrator && <section className="private-workspace__section private-workspace__operations" aria-labelledby="private-operations-title">
             <div className="private-workspace__section-heading">
-              <div><p className="private-workspace__eyebrow">CAPACITY</p><h2 id="private-operations-title">Operations</h2><p>Usage and retention values reported by the configured data store.</p></div>
+              <div><p className="private-workspace__eyebrow">Capacity</p><h2 id="private-operations-title">Operations</h2><p>Usage and retention values reported by the configured data store.</p></div>
             </div>
             {operations ? <>
               <dl className="private-workspace__operation-grid">
@@ -821,26 +931,26 @@ export default function PrivateWorkspace() {
               </dl>
               <p className="private-workspace__operation-caveat">Eligible events are past the reported cutoff ({isoDate(operations.retention.cutoff)}). Held events remain retained; eligibility does not mean deletion has run.</p>
             </> : <p className="private-workspace__operation-caveat">Operations status is not available yet.</p>}
-          </section>
+          </section>}
 
-          <section className="private-workspace__section private-workspace__audit" aria-labelledby="private-audit-title">
-            <div className="private-workspace__section-heading"><div><p className="private-workspace__eyebrow">ACTIVITY</p><h2 id="private-audit-title">Recent audit activity</h2><p>Latest recorded actions for this configured workspace.</p></div></div>
+          {view === "operations" && administrator && <section className="private-workspace__section private-workspace__audit" aria-labelledby="private-audit-title">
+            <div className="private-workspace__section-heading"><div><p className="private-workspace__eyebrow">Activity</p><h2 id="private-audit-title">Recent audit activity</h2><p>Latest recorded actions for this configured workspace.</p></div></div>
             {audit.length ? <ol className="private-workspace__audit-list">
               {audit.map((entry) => <li key={entry.id}>
                 <div><strong>{auditActionLabel(entry.action)}</strong><time dateTime={entry.occurredAt}>{isoDate(entry.occurredAt)}</time></div>
-                <span>{entry.actor === "operator-service" ? "Service operator" : "Maintenance"}</span>
+                <span>{entry.actor === "user" ? `Account ${entry.details.actorId ?? "unknown"}` : entry.actor === "operator-service" ? "Service operator" : entry.actor === "collector" ? "Collector" : "Maintenance"}</span>
                 {entry.resourceId && <code>{entry.resourceId}</code>}
               </li>)}
             </ol> : <p className="private-workspace__operation-caveat">No audit entries have been recorded.</p>}
-          </section>
+          </section>}
 
-          <p className="private-workspace__footer-note"><LockKeyhole size={15} /> Private data is served by the local service. This is a single-operator workflow, not multi-user or hosted tenant authentication.</p>
+          {view === "overview" && <p className="private-workspace__footer-note"><LockKeyhole size={15} /> {sessionMode ? "Private account access is checked on the server for every request. This installation serves one configured workspace." : "Private data is served by the local service using the configured operator key."}</p>}
         </div>
       )}
 
       <dialog ref={caseDialogRef} className="private-workspace__case-dialog" onCancel={() => setCaseFinding(null)} onClose={() => setCaseFinding(null)} aria-labelledby="private-create-case-title">
           {caseFinding && <>
-            <div className="private-workspace__dialog-heading"><div><p className="private-workspace__eyebrow">LINKED INVESTIGATION</p><h2 id="private-create-case-title">Create a case</h2></div><button className="private-workspace__icon-button" type="button" aria-label="Close create case dialog" onClick={() => setCaseFinding(null)}><X size={19} /></button></div>
+            <div className="private-workspace__dialog-heading"><div><p className="private-workspace__eyebrow">Linked investigation</p><h2 id="private-create-case-title">Create a case</h2></div><button className="private-workspace__icon-button" type="button" aria-label="Close create case dialog" onClick={() => setCaseFinding(null)}><X size={19} /></button></div>
             <p className="private-workspace__dialog-context">This case will be linked to <strong>{caseFinding.name}</strong>.</p>
             <form onSubmit={createCase}>
               <label htmlFor="private-case-title">Case title</label>
@@ -855,7 +965,7 @@ export default function PrivateWorkspace() {
 
       <dialog ref={dialogRef} className="private-workspace__event-dialog" onCancel={() => setSelectedEvent(null)} onClose={() => setSelectedEvent(null)} aria-labelledby="private-event-detail-title">
         {selectedEvent && <>
-          <div className="private-workspace__dialog-heading"><div><p className="private-workspace__eyebrow">STORED EVENT</p><h2 id="private-event-detail-title">{selectedEvent.event}</h2></div><button className="private-workspace__icon-button" type="button" aria-label="Close event details" onClick={() => setSelectedEvent(null)}><X size={19} /></button></div>
+          <div className="private-workspace__dialog-heading"><div><p className="private-workspace__eyebrow">Stored event</p><h2 id="private-event-detail-title">{selectedEvent.event}</h2></div><button className="private-workspace__icon-button" type="button" aria-label="Close event details" onClick={() => setSelectedEvent(null)}><X size={19} /></button></div>
           <dl className="private-workspace__detail-grid"><div><dt>Timestamp</dt><dd>{isoDate(selectedEvent.timestamp)}</dd></div><div><dt>Source</dt><dd>{selectedEvent.source}</dd></div><div><dt>Host</dt><dd>{selectedEvent.host}</dd></div><div><dt>Severity</dt><dd>{severityLabel(selectedEvent.severity)}</dd></div><div><dt>Event ID</dt><dd className="is-mono">{selectedEvent.eventId}</dd></div><div><dt>Record ID</dt><dd className="is-mono">{selectedEvent.id}</dd></div></dl>
           {selectedEvent.attributes && <section><h3>Normalized attributes</h3><pre>{JSON.stringify(selectedEvent.attributes, null, 2)}</pre></section>}
           {selectedEvent.raw && <section><h3>Raw record</h3><pre>{selectedEvent.raw}</pre></section>}
@@ -878,5 +988,7 @@ function auditActionLabel(action: AuditEntry["action"]) {
     case "case.updated": return "Case updated";
     case "retention.applied": return "Retention applied";
     case "limits.updated": return "Workspace limits updated";
+    case "collector.issued": return "Collector credential issued";
+    case "collector.revoked": return "Collector credential revoked";
   }
 }

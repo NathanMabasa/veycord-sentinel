@@ -36,19 +36,45 @@ test('SPA deep links and hashed assets have correct types and caching', async ()
 })
 
 test('security policy covers pages, assets and API errors; no inline script allowance', async () => {
-  for (const path of ['/', '/docs/api', '/workspace', '/api/private/v1/events', '/assets/missing.js']) {
+  for (const path of ['/', '/integrations', '/docs/api', '/workspace', '/api/private/v1/events', '/assets/missing.js']) {
     const response = await request(path)
     assert.equal(response.headers.get('x-frame-options'), 'DENY')
     assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+    assert.equal(response.headers.get('strict-transport-security'), 'max-age=15552000')
     assert.match(response.headers.get('content-security-policy'), /script-src 'self';/)
     assert.match(response.headers.get('content-security-policy'), /connect-src 'self';/)
   }
 })
 
+test('plugin ZIP download has a safe content contract', async () => {
+  const response = await request('/downloads/veycord-sentinel-wordpress-0.1.0.zip')
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get('content-type'), /application\/zip/)
+  assert.match(response.headers.get('content-disposition'), /attachment/)
+  assert.equal((await response.arrayBuffer()).byteLength > 0, true)
+})
+
 test('HEAD, unsupported page methods and oversized URLs are bounded', async () => {
-  const head = await request('/demo', { method: 'HEAD' })
+  const head = await request('/integrations', { method: 'HEAD' })
   assert.equal(head.status, 200)
   assert.equal(await head.text(), '')
+  assert.equal((await request('/integrations', { method: 'POST' })).status, 405)
+  assert.equal((await request('/' + 'a'.repeat(4100))).status, 414)
   assert.equal((await request('/demo', { method: 'POST' })).status, 405)
   assert.equal((await request('/api/v1/events?q=' + 'a'.repeat(4100))).status, 414)
+})
+
+test('crawler policy, RFC 9116 security contact and isolation headers are published', async () => {
+  const robots = await request('/robots.txt')
+  assert.equal(robots.status, 200)
+  assert.match(robots.headers.get('content-type'), /^text\/plain/)
+  assert.match(await robots.text(), /Disallow: \/api\//)
+  const security = await request('/.well-known/security.txt')
+  assert.equal(security.status, 200)
+  const body = await security.text()
+  assert.match(body, /^Contact: https:\/\//m)
+  const expires = Date.parse(body.match(/^Expires: (\S+)$/m)[1])
+  assert.ok(expires > Date.now() && expires - Date.now() < 366 * 24 * 60 * 60 * 1000, 'expiry is in the future and under a year away')
+  assert.equal(security.headers.get('cross-origin-opener-policy'), 'same-origin')
+  assert.equal(security.headers.get('cross-origin-resource-policy'), 'same-origin')
 })

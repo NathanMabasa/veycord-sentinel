@@ -1,5 +1,7 @@
 # Public web demo
 
+For hosting the synthetic demo in your own Cloudflare account, see [Cloudflare hosting guide](CLOUDFLARE-HOSTING-GUIDE.md), reviewed2026-11-03. It distinguishes the existing Sites deployment from direct Wrangler/GitHub deployment, and explains why adding D1 does not enable the private PostgreSQL backend.
+
 The public distribution runs the website, synthetic analyst demo and bounded read-only `/api/v1` API. GitHub remains the source of truth: <https://github.com/NathanMabasa/veycord-sentinel>.
 
 This is the same frontend with an explicit public build mode, not a separate product or a hosted customer database. `/workspace` explains self-hosting instead of requesting an operator key. Demo preferences, alerts and cases stay in each browser. No account, collector, private ingest route or shared database is enabled. Do not enter real security data into demo notes.
@@ -34,6 +36,6 @@ The public Worker preserves the existing CSP, same-origin connections, anti-fram
 
 ## Product onboarding
 
-`/get-started` separates the no-install web demo from GitHub source download and private self-hosting. `/connections` distinguishes the actual private HTTP API from planned collectors/parsers. `/connections/http` validates an origin and generates Bash commands plus a synthetic check JSON file. It neither collects a key nor calls the entered private origin. The commands prompt for the key only on the operator's machine, keep it in a subshell, and pass its header via stdin. Current ingestion remains single-operator/private; hosted account and real-data signup are not implemented. See batch009 for validation evidence.
+`/get-started` separates the no-install web demo from GitHub source download and private self-hosting. `/connections` distinguishes the actual private HTTP API from planned collectors/parsers. `/connections/http` validates an origin and generates Bash commands plus a synthetic check JSON file. It neither collects a key nor calls the entered private origin. The commands prompt for the key only on the operator's machine, keep it in a subshell, and pass its header via stdin. The Cloudflare Worker remains synthetic-only. Invitation signup and tenant-scoped ingestion exist only in the private Node/PostgreSQL app and have local test evidence; they have not been deployed or approved for real data. See batch009 and BUILD-BATCH-013.
 
 On macOS, run the Sites workflow helper with `COPYFILE_DISABLE=1` so the archive contains only Worker/hosting files and no AppleDouble metadata. Use the helper's exact pushed source commit and unchanged resulting archive.

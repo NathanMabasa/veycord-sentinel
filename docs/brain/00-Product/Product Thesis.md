@@ -2,16 +2,17 @@
 
 ## One sentence
 
-Veycord Sentinel helps small teams and learners collect security events, find suspicious behavior, and explain what happened through an approachable hosted or self-hosted investigation workflow.
+Veycord Sentinel helps web app builders understand security in plain English by learning practical code/configuration checks and, over time, connecting those checks to application activity.
 
 ## Vision
 
-Make capable security monitoring understandable and usable without an expensive license, a cloud account, or prior Splunk expertise. The product should be useful for a small organization, a home lab, a training cohort, and a technically capable public-sector team evaluating an on-premises tool.
+Make web application security understandable to independent builders without requiring a security background or paid security tooling. Start with a sample site that teaches what to check; grow toward code/configuration review and runtime application activity while preserving open-source and self-hosted use.
 
 ## What it is
 
-- An open-source security analytics application with a coherent path from ingest to investigation.
-- A learning-friendly user experience that explains concepts and provides safe sample data.
+- An open-source web application security workspace for independent builders and small teams.
+- A learning-friendly experience that explains security risks, useful checks, and evidence in everyday language.
+- A coherent path from code/configuration checks to runtime application activity, beginning with a safe sample site.
 - A portfolio-quality security engineering project whose controls, threat model, and limitations are visible.
 - A platform that can be run locally, on a small server, or in a disconnected environment as it matures.
 
@@ -35,7 +36,8 @@ Make capable security monitoring understandable and usable without an expensive 
 
 ## Success signals
 
-- A learner can go from clone/download to a first sample investigation in under 15 minutes on a modest laptop.
+- A web app builder can use the sample site to understand a risk and identify a useful next check without needing SIEM vocabulary.
+- A builder can review code/configuration findings and connect them with relevant application activity once those capabilities are implemented.
 - A user can ingest supported host and network logs, search them, run a detection, and export evidence.
 - Core use works offline after installation and does not require a Veycord account.
 - New contributors can run the development stack and validate a detection with documented steps.
@@ -43,8 +45,16 @@ Make capable security monitoring understandable and usable without an expensive 
 
 ## Positioning
 
-Describe Veycord Sentinel as an **open-source security monitoring and investigation workbench**. Use “Splunk alternative” only as a comparison for a target audience, not a claim of feature parity. Differentiation: approachable onboarding, transparent cost, learning content, open detection content, and security posture visible in the product.
+Target positioning: an **open-source web app security guide and monitoring workspace for builders**. Lead with plain-English explanations and a sample site; make code/configuration checks and runtime evidence part of one understandable workflow. The existing demo is not a web scanner and does not monitor a connected site. Do not imply those capabilities until implemented and reviewed.
+
+## Owner direction (2026-11-09)
+
+Prioritize people building web applications, including users who build with AI coding tools and do not have a security background. The first product flow should cover both code/configuration and runtime activity, starting with a clearly labeled sample site. The present demo only provides manual learning prompts and synthetic computer/network events; it does not inspect a repository, deployed site, or live application logs. This direction supersedes the earlier SIEM-first positioning while preserving the open-source, privacy-aware, self-hosted product principles.
+
+## Web app security workflow (2026-11-30)
+
+The primary product path is now a local-first learning and source-review flow for web app builders: start with authored sample code, explain a narrow deterministic pattern match in plain English with file/line evidence, and give a user-verifiable next step. The first implementation is an early browser-only prototype, not a complete scanner. Runtime activity remains a separate optional path through the private Sentinel workspace and WordPress adapter; do not attribute sample SIEM fixtures to the sample site. See [[Web App Security Product Plan]] for supported files, check limits, boundaries, sequencing, and gates.
 
 ## Related notes
 
-[[Personas and Jobs]] · [[Scope and Non-Goals]] · [[Phased Roadmap]] · [[Decision Register]]
+[[Personas and Jobs]] · [[Scope and Non-Goals]] · [[AI Assistant Product Plan]] · [[Phased Roadmap]] · [[Decision Register]]

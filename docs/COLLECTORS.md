@@ -1,0 +1,95 @@
+# Private collector ingestion — first implementation slice
+
+Status2026-12-09: opt-in, tenant-scoped receiver with bounded canonical JSON ingestion. Workspace administrators can issue and revoke source credentials in the authenticated application after fresh MFA; offline operator issuance remains available for recovery and setup. This is not a managed collector fleet or a general Syslog/GELF/OTLP listener. Use synthetic data until deployment/security gates are reviewed. No Graylog source or additional dependency was imported.
+
+## What the pieces do
+
+- `db/collector-operator.ts`: offline database-administrator issuance/revocation. Issue creates256 random secret bits, stores a SHA-256 digest and writes the credential once to a new private0600 file; it never prints the token. A maximum32 lifetime credential rows per workspace bounds storage until reviewed cleanup exists. Expired/revoked rows count toward that limit.
+- Authenticated workspace source management: only an active workspace administrator can issue/revoke keys, and the identity service requires MFA confirmation within five minutes. In-app rotation issues a replacement key for the same source, leaves the old key active during rollout, and requires an explicit fresh-MFA revocation after delivery is verified. The interface displays each key only once; the database keeps a digest. Migration009 adds narrowly scoped security-definer functions instead of direct runtime write privileges. A maximum32 lifetime rows and audit-capacity checks apply here too.
+- `server/collector-api.ts`: ingest-only `POST /api/collector/v1/events`; no reads, cases or account fallback. Collector bearer tokens use a distinct `vsc_` prefix. A global hash lookup resolves a valid credential to one workspace, then the store applies that tenant's RLS and quotas. The event payload, operator key and login cookies cannot choose/authorize this scope.
+- `collector_credentials`: immutable source/workspace binding, expiry/revocation and database-backed request allowance. Runtime may read and update only counter columns; it cannot issue, extend, rebind or revoke a credential. Forced RLS is defense in depth; as elsewhere, possession of the application DB role is a broader trust boundary than an API credential.
+- Existing PostgreSQL ingestion: rechecks credential validity under a row lock before storing the batch, validates every event's source, evaluates existing authored rules and atomically stores events/findings/audit. Ingestion audit identifies the collector's credential ID, never its secret/hash.
+- `scripts/collector-sample.ts`: a synthetic connectivity check using Node's HTTP client. It is not a log tailer/agent. It reads the private credential file, refuses redirects and remote plaintext HTTP, then prints a searchable event ID and safe counts.
+
+## Set up a synthetic instance
+
+First follow [private workspace setup](PRIVATE-WORKSPACE.md), with separate administrator and restricted runtime configuration. No private files or databases were changed automatically by this feature. Apply migrations with the offline admin configuration:
+
+```sh
+npm run db:migrate
+```
+
+Migrations006 and008 add credential storage and globally unique token hashes for tenant resolution; migration009 adds admin-only in-app key management. The receiver and key issue path stay off unless `SENTINEL_COLLECTOR_ENABLED=true`; private mode must also be enabled. There is no public Worker receiver. Start the regular Node build with runtime-only configuration and terminate external traffic at a correctly configured HTTPS proxy. Do not put admin URLs or credential/output file paths in the server process.
+
+Issue a synthetic source credential using the offline admin environment (`.env` is loaded by the operator command):
+
+```sh
+umask 077
+mkdir -p .data/collector
+printf '%s\n' '{"source":"webapp-production","ttlHours":24,"workspaceId":"COLLEGE_WORKSPACE_UUID"}' > .data/collector/issue.json
+SENTINEL_COLLECTOR_FILE=.data/collector/issue.json \
+SENTINEL_COLLECTOR_OUTPUT=.data/collector/credential.json \
+npm run collector:operator -- issue
+```
+
+The input must be an owned0600 regular file, at most4KiB, without links. Source is a stable lowercase slug, maximum80 characters. Lifetime is1–2160 hours, default24. For a college workspace, include its `workspaceId` from the invite output; without it the CLI uses `SENTINEL_WORKSPACE_ID`. The command uses the offline database administrator configuration. Output must not already exist and should be inside a private directory. Do not paste its token into screenshots, shell commands, the browser, Git or logs. If issue fails after writing an output, its database transaction is rolled back: that file is not an active credential. Inspect/remove it privately before retrying with a new output path.
+
+With a regular build and configured `.env.runtime`, enabling the receiver for this process is explicit:
+
+```sh
+npm run build
+SENTINEL_COLLECTOR_ENABLED=true npm start
+```
+
+In another shell, send the synthetic sample to the configured Node port (default8787):
+
+```sh
+SENTINEL_COLLECTOR_CREDENTIAL=.data/collector/credential.json \
+SENTINEL_COLLECTOR_URL=http://127.0.0.1:8787/api/collector/v1/events \
+npm run collector:sample
+```
+
+The sample includes a source-reported failure count for the existing experimental VC-002 rule. This is not newly implemented multi-event brute-force correlation or proof of an attack. Use a separately authorized account/operator session to search the printed event ID and inspect its finding; the collector credential cannot do that search.
+
+## Contract and failure behavior
+
+Authorization: `Authorization: Bearer <collector-token>` in the header only. Send uncompressed UTF-8 `application/json` with the existing `{ "events": [...] }` shape documented in [PRIVATE-API.md](PRIVATE-API.md). Every event must use the enrolled source slug. Workspace identity comes from the stored credential binding, not the payload or the API host's default workspace. Origin/cookie-bearing requests, query parameters and unknown event/envelope fields are rejected.
+
+Limits:256KiB actual body bytes,1–100 events per batch,10 authenticated requests per database-clock minute per credential (including malformed bodies), at most four receiver steps that may use a database connection at once per gateway instance (the credential lookup, the request allowance and the final write; below the shared database pool, so the workspace API keeps a connection), at most 64 request bodies being read at once per gateway instance (so buffered bodies stay under 16MiB), at most one in-flight request per workspace, and a 3-second body-read deadline. Reading a body never holds a database slot, so slow senders cannot block other tenants until they fill all 64 body-read slots, which needs 64 workspaces with valid credentials (reachable over a few days when open sign-up is on, and sustainable with two credentials per workspace). When any of these caps is full the collector gets 503 with `Retry-After: 1` and retries. The body-read slot is reserved before the allowance is charged, so a full receiver does not use up the allowance; a request can still get 503 at the allowance check or the final write when the database slots are full, and the final-write case has already been charged. Known-rejected and blocked-network tokens are refused from memory before any slot is taken. Credentials that do not resolve are remembered for 60 seconds and skip the database; when accounts are enabled with a trusted client address header (`SENTINEL_TRUSTED_IP_HEADER`), a client network that presents 20 unknown credentials in a minute (60 across an IPv6 /48) gets 429 for unknown credentials for the rest of that minute without a database lookup. Credentials that authenticated in the last ten minutes are still admitted, so a collector sharing that address keeps working; a newly issued credential on the same address may wait up to a minute. This memory is per gateway process and resets on restart. A counter saturates at11; retries/new sessions/gateway instances cannot reset it. Counter time never moves backward if requests overlap a minute boundary. These bounds do not establish distributed service-wide connection/abuse protection or workload capacity. The existing workspace storage and audit quotas still apply.
+
+202 is returned only after events/findings/audit commit, with `{data:{accepted,duplicates,findings}}`. It is not a promise of an independent disk journal, HA or external notification delivery. Deduplication uses `(workspace, source, eventId)`: first stored payload wins; a repeated ID is counted as a duplicate even if its contents changed. Collectors must retain stable IDs for retries and assign new IDs to different events. Durability still depends on the configured PostgreSQL/storage settings.
+
+401: invalid/unknown/expired/revoked credential.400: invalid canonical data or source mismatch.405: unsupported method.409: workspace capacity reached.413: oversized/compressed body.408: body deadline.429: persisted credential budget; honor `Retry-After`.503: disabled, busy or unavailable receiver/store. Do not retry invalid data forever; retry temporary failures with bounded backoff and the same event IDs. Durable sender buffering, quarantine and managed retry remain GRAY-002 work.
+
+## Rotate, revoke and recover
+
+Rotation is issue a replacement for the same source, distribute it through a private channel, verify delivery, then revoke the old ID. The credential file contains its non-secret `id`; put that ID into a private revoke input:
+
+```json
+{"id":"the-issued-credential-UUID"}
+```
+
+Run `SENTINEL_COLLECTOR_FILE=<private-revoke-input> npm run collector:operator -- revoke` with offline admin configuration. Revoke is idempotent for an existing ID and audited once. Revocation remains possible at a full audit quota: emergency revocation can add at most one record per lifetime credential (maximum32 above the nominal quota); repeated revoke does not append another. New issue/ingestion still respect the nominal quota. Ingestion that has already acquired its credential lock may finish before revocation commits; after revocation completes, subsequent batches are denied. A grant obtained before revocation cannot start a later ingestion successfully.
+
+Encrypted database backups include credential hashes. Restore revokes all restored collector credentials so a snapshot cannot resurrect later-revoked access. Issue fresh credentials after a recovery drill. Stop the receiver to roll back application code; keep migration006 in place and revoke credentials rather than dropping tables or rewriting migration history. No automatic destructive down migration is provided.
+
+## Evidence and remaining work
+
+See [Graylog adoption tickets](tickets/GRAYLOG-ADOPTION.md) and `docs/audit/collector-foundation.json` for exact local verification. No production/private lab migration, hosting, GitHub push or publication was performed. Persistent sender spool, processing pipelines, independent review and service-wide abuse/operations evidence remain open. The in-app source view reports key status and expiry, not end-to-end source health or guaranteed delivery. Finance source/build separation and PR16's draft release gates are unaffected.
+
+## OSV-Scanner dependency report
+
+The Node collector also accepts a bounded OSV-Scanner JSON result through `POST /api/collector/v1/osv-scans`. Create a dedicated source key named `osv-scanner` in Account → Your connections. This route accepts only that source-bound key. It stores normalized vulnerability events in the existing tenant-scoped event store and creates Findings with CISA KEV status. See [OSV-Scanner integration](OSV-SCANNER-INTEGRATION.md) for the report envelope, limits, and setup.
+
+## Normalized web application telemetry
+
+Send these categories with the normal source-bound Events collector. Populate policy fields from a reviewed baseline or audit source. The receiver selects the fields shown here and discards raw content and additional attributes for these categories.
+
+| Category | Required attributes besides category | Trigger |
+| --- | --- | --- |
+| `web_process_start` | `parentImage`, `processImage`, `baselineId`, boolean `approvedChild` | A listed web server parent started a child outside the approved baseline |
+| `application_secret_access` | `actor`, `protectedResource` (logical identifier), `policyId`, `action` (`read`, `list`, or `write`), boolean `expectedActor` | The source reported access by an unexpected actor |
+| `development_listener` | `service`, `policyId`, IP `address`, integer `port`, boolean `localOnly` | A local-only development service bound to a non-loopback IP |
+| `administrative_api_audit` | `actor`, `service`, `action`, `routeTemplate`, `policyId`, `result` (`allowed` or `denied`), integer `deniedCount`, boolean `expectedAction` | An allowed action was unexpected or the audit source reported at least five denials |
+
+Host process, secret access, listener, and administrative telemetry require upstream instrumentation. The rules evaluate events as supplied. Internet reachability and unusual activity across separate events require additional evidence.

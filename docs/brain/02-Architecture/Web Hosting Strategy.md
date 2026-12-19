@@ -2,6 +2,10 @@
 
 ## Product direction
 
+### Initial operator-hosted deployment selection (2026-12-08)
+
+Owner selected their Rackzar Linux VPS, Cloudflare for edge/DNS, and the Hostinger-registered `veycordsentinel.com` domain for an initial controlled deployment. The prepared path keeps the existing Node/PostgreSQL stack on the VPS, binds the application and PostgreSQL to host loopback, and publishes `app.veycordsentinel.com` through a named Cloudflare Tunnel. The apex and `www` remain available for the separate public synthetic Worker/site. This is an operator-hosted single-node pilot path, not Cloudflare Workers hosting or hosted-service approval. Account zone activation, VPS plan/region/OS/capacity, off-server encrypted backup/restore, actual tunnel/TLS behavior and the real-data gates are unverified. See `docs/RACKZAR-CLOUDFLARE-DEPLOYMENT.md`.
+
 ### Public distribution implementation (2026-10-28)
 
 Batch007 adds a database-free ESM Worker containing the existing synthetic Hono API and embedded React/Vite assets, published through Sites on Cloudflare infrastructure. GitHub remains the primary open-source repository. The public `/workspace` explains private self-hosting and never requests an operator credential. There are no D1/R2/database/connector bindings. Publication status and exact source/version evidence are recorded in `docs/tickets/BUILD-BATCH-007.md`; registration alone is not deployment success. See `docs/PUBLIC-WEB.md`. The public demo adapter does not deploy the private Node/PostgreSQL service or complete the real-telemetry gates below.

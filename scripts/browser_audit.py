@@ -39,9 +39,13 @@ def visit(page, path):
     page.locator('.startup-screen').wait_for(state='hidden')
     page.locator('h1').first.wait_for()
 
+# Sidebar links are found by destination so plain-language label changes do not break the audit.
+DEMO_VIEWS = {'Overview':'/demo','Explore':'/demo?view=events','Detections':'/demo?view=detections','Alerts':'/demo?view=alerts',
+              'Cases':'/demo?view=cases','Sources':'/demo?view=sources','Reports':'/demo?view=guide','Settings':'/demo?view=settings'}
+
 def navigate(page, name):
     nav = page.locator('.side-nav')
-    target = nav.get_by_role('link', name=('Investigation guide' if name=='Reports' else name), exact=False)
+    target = nav.locator(f'a[href="{DEMO_VIEWS[name]}"]')
     if not target.is_visible():
         page.get_by_role('button', name='Open navigation', exact=True).click()
     href = target.get_attribute("href")
@@ -98,7 +102,7 @@ with sync_playwright() as p:
     check('light theme survives reload',page.get_by_role('button',name='Switch to dark theme').is_visible())
     page.screenshot(path=str(SHOTS/'dashboard-light.png'),full_page=True)
     page.get_by_role('button',name='Search workspace',exact=False).click()
-    page.get_by_role('dialog',name='Search workspace',exact=True).get_by_role('option').filter(has_text='Explore events').click()
+    page.get_by_role('dialog',name='Find activity or a page',exact=True).get_by_role('option').filter(has_text='Activity examples').click()
     # BrowserRouter commits the new view in a React transition after the URL changes.
     # Assert the rendered destination, not a one-shot count between those commits.
     expect(page.locator('.side-nav a[aria-current="page"]')).to_have_attribute('href','/demo?view=events')
@@ -114,31 +118,31 @@ with sync_playwright() as p:
     event_button=page.get_by_role('button',name='Inspect event',exact=False).first
     event_button.focus()
     page.keyboard.press('Space')
-    expect(page.get_by_role('heading',name='Event context',exact=True)).to_be_visible()
+    expect(page.get_by_role('heading',name='What this example means',exact=True)).to_be_visible()
     check('native event control opens evidence with Space',True)
     page.get_by_role('button',name='Back to results',exact=False).click()
     expect(page.get_by_role('textbox',name='Search sample events',exact=True)).to_be_visible()
     page.get_by_role('button',name='Save search',exact=True).click()
     navigate(page,'Alerts')
-    page.get_by_role('button',name='Create case',exact=True).first.click()
+    page.get_by_role('button',name='Save review note',exact=True).first.click()
     note=page.get_by_role('textbox',name='Analyst note for CASE-2100')
     note.fill('Verified synthetic parent process; follow up with the demo account owner.')
-    page.get_by_role('button',name='Close case',exact=True).click()
-    expect(page.get_by_role('button',name='Reopen case',exact=True)).to_be_visible()
-    check('case closes',page.get_by_role('button',name='Reopen case',exact=True).is_visible())
+    page.get_by_role('button',name='Finish this review',exact=True).click()
+    expect(page.get_by_role('button',name='Continue reviewing',exact=True)).to_be_visible()
+    check('case closes',page.get_by_role('button',name='Continue reviewing',exact=True).is_visible())
     page.reload(wait_until='networkidle')
     navigate(page,'Cases')
     check('case note persists','Verified synthetic parent process' in page.get_by_role('textbox',name='Analyst note for CASE-2100').input_value())
-    page.get_by_role('button',name='Reopen case',exact=True).click()
+    page.get_by_role('button',name='Continue reviewing',exact=True).click()
     with page.expect_download() as download:
-        page.get_by_role('button',name='Export case JSON',exact=True).click()
+        page.get_by_role('button',name='Download review note',exact=True).click()
     payload=json.loads(Path(download.value.path()).read_text())
     check('case JSON export contains note',payload.get('note','').startswith('Verified synthetic'))
     navigate(page,'Alerts')
-    page.get_by_role('button',name='Create case',exact=True).first.click()
-    expect(page.get_by_role('heading',name='Investigation cases',exact=True)).to_be_visible()
-    expect(page.locator('.case-card')).to_have_count(1)
-    check('duplicate case prevented',page.locator('.case-card').count()==1)
+    page.get_by_role('button',name='Save review note',exact=True).first.click()
+    expect(page.get_by_role('heading',name='Your review notes',exact=True)).to_be_visible()
+    expect(page.locator('.case-index-item')).to_have_count(1)
+    check('duplicate case prevented',page.locator('.case-index-item').count()==1)
     for width in [360,768,1440]:
         page.set_viewport_size({'width':width,'height':900})
         for name in ['Overview','Explore','Detections','Alerts','Cases','Sources','Reports','Settings']:

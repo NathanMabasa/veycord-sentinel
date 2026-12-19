@@ -6,7 +6,7 @@ P0 = prerequisite/release boundary; P1 = initial product capability; P2 = later 
 
 ## Active execution — 2026-10-28
 
-Owner authorized beginning the updates. Codex owns the current implementation work. [Sprint0 execution](../brain/04-Roadmap/Sprint%200%20Execution.md) records working scope, historical evidence and proposed measurement budgets. SEN-1009-A and C remain **In review** pending scope/target agreement. SEN-1009-B is **Done** after protected PR14 merged with final-head checks. SEN-208A-1 is **In review** with the [identity selection](../brain/02-Architecture/Identity%20Provider%20Decision.md); auth installation/flows in the application are not complete. Other tickets remain Backlog. No readiness gate is completed by this record.
+Owner authorized beginning the updates. Codex owns the current implementation work. [Sprint0 execution](../brain/04-Roadmap/Sprint%200%20Execution.md) records working scope, historical evidence and proposed measurement budgets. SEN-1009-A and C remain **In review** pending scope/target agreement. SEN-1009-B is **Done** after protected PR14 merged with final-head checks. SEN-208A-1 is **Done** for selection/design after protected PR15 merged at2400b0a20fdb598f4af376064093a3de9464d1c8; see the [identity selection](../brain/02-Architecture/Identity%20Provider%20Decision.md); auth installation/flows in the application are not complete. Other tickets remain Backlog. No readiness gate is completed by this record.
 
 ## Sprint0 — Scope and baseline
 
@@ -32,7 +32,7 @@ Owner authorized beginning the updates. Codex owns the current implementation wo
 
 ### SEN-208A-1 — Select and document maintained identity [P0]
 
-- Execution2026-10-29: **In review**, owner Codex. Self-managed Better Auth selected for the private Node/PostgreSQL implementation; current managed MFA limitation and Keycloak alternative documented. Installed isolated1.7.14 plugin, license, engine and35-package audit inspection recorded in `docs/audit/identity-selection-dependencies.json`. No application dependency/database/authentication change or runtime tests yet. Review: https://github.com/NathanMabasa/veycord-sentinel/pull/15 . Final-head required checks and protected merge remain the completion boundary; application authentication is separate.
+- Execution2026-10-29: **Done** for selection/design, owner Codex. Self-managed Better Auth selected for the private Node/PostgreSQL implementation; current managed MFA limitation and Keycloak alternative documented. Installed isolated1.7.14 plugin, license, engine and35-package audit inspection recorded in `docs/audit/identity-selection-dependencies.json`. No application dependency/database/authentication change or runtime tests yet. Review: https://github.com/NathanMabasa/veycord-sentinel/pull/15 . Final head7e25d5172ecf9ecfe25b8f56d4ed89bf57e2fc64 passed verify40836629970 and CodeQL40836629946, then protected-squash merged to2400b0a20fdb598f4af376064093a3de9464d1c8. Application authentication in208A-2/B remains separate and incomplete.
 
 - Parent: SEN-208A. Depends:1009-A.
 - Scope: compare candidates against runtime, self-host/hosted path, MFA/recovery, residency, license and operating cost; document session/data flows and migration from shared operator access.
@@ -40,17 +40,23 @@ Owner authorized beginning the updates. Codex owns the current implementation wo
 
 ### SEN-208A-2 — Implement session and MFA lifecycle [P0]
 
+- **In review**, Codex, batch011 / draft PR16. Private account/MFA implementation has reproducible disposable-PostgreSQL and real-browser regression coverage, including recovery reuse/concurrency, revocation, expiry and negative access. Source head a69366f passed required verify40929488686 and CodeQL40929488279, including the new Linux identity/browser step. Independent review remains open; production hosting/proxy/operations are deferred. Later PR heads must still pass required CI. See BUILD-BATCH-011.md.
+
 - Parent: SEN-208A. Depends:208A-1 and provider configuration.
 - Scope: login/logout, secure session handling, MFA, recovery and revocation, with understandable degraded/error states.
 - Accept: appropriate integration evidence covers session expiry/revocation, recovery and rejected requests; CSRF/session protections follow the chosen architecture; secrets never enter client bundles/logs.
 
 ### SEN-208B-1 — Enforce workspace membership and roles [P0]
 
+- **Partial / In review** for one fixed workspace in batch011. Three roles, stale-session revocation, encoded-route rejection and foreign-workspace membership negatives are covered. Hosted/multiple-workspace lifecycle and future jobs/exports remain open.
+
 - Parent: SEN-208B. Depends:208A-2.
 - Scope: admin/analyst/viewer/service boundaries and membership lifecycle; server-derived identity/workspace across existing APIs and future jobs/exports; invalidate removed access.
 - Accept: an authorization matrix and cross-role/workspace denial evidence cover every implemented operation, including stale sessions; RLS remains defense in depth, not the sole authorization layer.
 
 ### SEN-208B-2 — Attribute security-relevant actions [P0]
+
+- **Partial / In review** in batch011. Concurrent user mutations retain server-derived actors; identity audit is append-only for its runtime role and permission denials are recorded. External anchoring and additional event families remain open.
 
 - Parent: SEN-208B/D. Depends:208B-1.
 - Scope: record actual user/service actor, membership/access changes and appropriate denied access without logging credentials or raw sensitive payloads.
@@ -122,6 +128,30 @@ Owner authorized beginning the updates. Codex owns the current implementation wo
 - Scope: suppression owner, reason, scope, expiry and review; disposition feedback.
 - Accept: access/expiry tests and before/after fixture results show exactly which alerts are suppressed; original evidence remains inspectable; rule/source mapping gaps remain visible.
 
+### SEN-1003-D — Detect unexpected web-server child processes [P1]
+
+- Parent: SEN-1003/SEN-209C. Depends:1001-A/C and a supported process-ancestry source.
+- Scope: compare web-server parent/child process events with a reviewed, bounded baseline and explain suspicious launches without automatic response.
+- Accept: source, host, parent image, child image, timestamp and baseline provenance are present; attack and benign deployment/maintenance fixtures; unknown source coverage is visible; no unbounded baseline or payload execution.
+
+### SEN-1003-E — Detect unusual access to application secrets [P1]
+
+- Parent: SEN-1003/SEN-209C. Depends:1001-A/C, a supported file/cloud secret audit source, and explicit protected-resource configuration.
+- Scope: alert on unexpected access metadata for configured secret-bearing paths or secret-store operations. Never ingest secret values or file contents.
+- Accept: actor/process/resource/action/result provenance, redaction, bounded path classification, benign access fixtures, role/tenant checks, and explicit unknown state when audit coverage is absent.
+
+### SEN-1003-F — Detect unexpected development-server exposure [P2]
+
+- Parent: SEN-1003/SEN-209C. Depends:1001-A/C and source-derived asset/service/interface inventory.
+- Scope: compare observed listeners and reachability context with an owner-approved policy; no unapproved probing or network scan.
+- Accept: source-reported service/interface and policy provenance; benign local/dev cases; exposure claims distinguish observed binding from internet reachability; stale/missing inventory is unknown.
+
+### SEN-1003-G — Detect unusual administrative API activity [P2]
+
+- Parent: SEN-1003/SEN-209C. Depends:1001-A/C and normalized application audit events; window semantics depend on1003-A.
+- Scope: flag privileged actions, denied admin attempts, or bursts on sensitive route templates.
+- Accept: actor, app, route template, action, result and time evidence; benign operator/deployment fixtures; no full URL secrets, request bodies, cookies or tokens; bounded rate/window and false-positive review.
+
 ## Sprint5 — Notifications and transparent data policies
 
 ### SEN-1004-A — Build bounded signed webhook delivery [P1]
@@ -157,6 +187,8 @@ Owner authorized beginning the updates. Codex owns the current implementation wo
 - Accept: synthetic lifecycle proof covers all stores and denied requests; retention/legal exceptions and backup re-deletion behavior documented and reviewed; no compliance claim from implementation alone.
 
 ### SEN-208C-2 — Enforce service-wide resource bounds [P0]
+
+- **Partial / In review**, batch012 / draft PR16: cookie workspace allowances are PostgreSQL-backed per account and operation class. Real two-process concurrency, restart/session persistence, account isolation, rollover, unavailable-budget denial and browser429 guidance are exercised. Operator/anonymous/authentication quotas, global concurrency/disk controls and broader overload acceptance remain open.
 
 - Parent: SEN-208C. Depends:1001-C,1009-C.
 - Scope: distributed rate/concurrency limits, non-idempotent mutation handling, physical storage monitoring and explicit overload responses.
@@ -206,6 +238,13 @@ Owner authorized beginning the updates. Codex owns the current implementation wo
 - Scope: known hosts/users, source identity, last seen and provenance; conservative entity linking.
 - Accept: ambiguous identities do not merge silently; stale/missing telemetry is Unknown; no unsupported vulnerability/health claim; reads/search respect workspace authorization.
 
+### SEN-1006-B — Correlate scanner vulnerability inventory with CISA KEV [P1; first proposed detection]
+
+- Parent: SEN-1006/SEN-209C. Depends:1001-A/B/C,1006-A, and a selected supported scanner export.
+- Scope: map scanner-reported package/version/CVE findings into a versioned Veycord contract; compare canonical CVE IDs against a validated, timestamped CISA KEV catalog snapshot. The scanner is the source of package applicability; a producer-supplied KEV flag is never trusted. Show catalog freshness and the evidence/source for each match.
+- Accept: idempotent synthetic exact-match/non-match examples; atomic bounded catalog refresh with schema/CVE/date validation and safe preservation of the last good snapshot; unknown state for stale/unavailable feed; historical matches preserve catalog version; tenant-bound inventory/findings/export/deletion; plain-English guidance that distinguishes a known-exploited CVE from scanner-confirmed package applicability and does not claim compliance or safety.
+- Provenance and user-facing caveats: [Detection roadmap](DETECTION-ROADMAP.md). CISA `dueDate` is not a South African compliance deadline.
+
 ## Sprint8 — Supported release and pilot decision
 
 ### SEN-210-1 — Produce a reproducible supported release [P0]
@@ -243,5 +282,7 @@ Owner authorized beginning the updates. Codex owns the current implementation wo
 | SEN-1010-C | Sandbox response failure/recovery trials |1010-B plus explicit authorized test target; production enablement is a separate decision |
 
 ## Ticket completion record
+
+Graylog research follow-up (2026-11-02): [GRAYLOG-ADOPTION.md](GRAYLOG-ADOPTION.md) contains proposed bounded slices mapped to this backlog's collection, processing, investigation, notification and packaging parents. It does not replace their prerequisites or mark implementation complete. Source/license evidence is in the linked brain note.
 
 Append to each implemented ticket: accountable owner; status; linked parent/gate; selected sprint; PR/commit; verification commands/results and limits; UI evidence if applicable; security/license impact; migration/rollback; remaining issues. Do not mark Done from a plan, screenshot or unrun test list.

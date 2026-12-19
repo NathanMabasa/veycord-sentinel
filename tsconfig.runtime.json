@@ -8,5 +8,5 @@
     "sourceMap": false
   },
   "include": ["server/**/*.ts", "src/data/demo.ts"],
-  "exclude": ["tests", "db", "vite.config.ts"]
+  "exclude": ["tests", "db", "vite.config.ts", "vite.public.config.ts"]
 }

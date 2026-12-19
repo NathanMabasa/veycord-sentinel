@@ -7,7 +7,17 @@
       "width": 1440,
       "page": "Overview",
       "violations": [],
-      "incomplete": []
+      "incomplete": [
+        {
+          "id": "color-contrast",
+          "nodes": 1,
+          "targets": [
+            [
+              "th:nth-child(1)"
+            ]
+          ]
+        }
+      ]
     },
     {
       "theme": "light",
@@ -195,7 +205,17 @@
       "width": 1440,
       "page": "Overview",
       "violations": [],
-      "incomplete": []
+      "incomplete": [
+        {
+          "id": "color-contrast",
+          "nodes": 1,
+          "targets": [
+            [
+              "th:nth-child(1)"
+            ]
+          ]
+        }
+      ]
     },
     {
       "theme": "dark",
@@ -275,7 +295,17 @@
       "width": 390,
       "page": "Detections",
       "violations": [],
-      "incomplete": []
+      "incomplete": [
+        {
+          "id": "color-contrast",
+          "nodes": 1,
+          "targets": [
+            [
+              "th:nth-child(1)"
+            ]
+          ]
+        }
+      ]
     },
     {
       "theme": "dark",

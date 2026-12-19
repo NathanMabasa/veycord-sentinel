@@ -161,6 +161,8 @@ function boundedString(
   return (
     typeof value === "string" &&
     value.length <= max &&
+    // PostgreSQL text and jsonb refuse NUL, so it must be a client error here, not a retryable storage failure.
+    !value.includes("\u0000") &&
     (!required || value.trim().length > 0)
   );
 }
@@ -170,18 +172,19 @@ function validateAttributes(
 ): value is NonNullable<EventInput["attributes"]> {
   if (!isRecord(value)) return false;
   const entries = Object.entries(value);
+  // Values are checked flat before serialising, so deeply nested input is refused instead of exhausting the stack.
   return (
     entries.length <= 32 &&
-    new TextEncoder().encode(JSON.stringify(value)).byteLength <= 16_384 &&
     entries.every(
       ([key, item]) =>
+        boundedString(key, 64) &&
         key.length > 0 &&
-        key.length <= 64 &&
         (item === null ||
           typeof item === "boolean" ||
           (typeof item === "number" && Number.isFinite(item)) ||
           boundedString(item, 1024)),
-    )
+    ) &&
+    new TextEncoder().encode(JSON.stringify(value)).byteLength <= 16_384
   );
 }
 
@@ -257,12 +260,12 @@ export function parseCaseCreate(value: unknown): CaseCreateInput {
   };
 }
 
-export type CasePatchInput = { note?: string; status?: "open" | "closed" };
+export type CasePatchInput = { note?: string; status?: "open" | "closed"; disposition?: 'undetermined'|'benign'|'confirmed'|'escalated'; assigneeId?: string|null; version: number };
 export function parseCasePatch(value: unknown): CasePatchInput {
   if (
     !isRecord(value) ||
     Object.keys(value).length === 0 ||
-    Object.keys(value).some((key) => !["note", "status"].includes(key))
+    Object.keys(value).some((key) => !["note", "status", "disposition", "assigneeId", "version"].includes(key))
   )
     throw new ValidationError();
   if (value.note !== undefined && !boundedString(value.note, 4_000))
@@ -273,10 +276,16 @@ export function parseCasePatch(value: unknown): CasePatchInput {
     value.status !== "closed"
   )
     throw new ValidationError();
+  if (!Number.isSafeInteger(value.version) || (value.version as number) < 1) throw new ValidationError();
+  if (value.disposition !== undefined && !['undetermined','benign','confirmed','escalated'].includes(String(value.disposition))) throw new ValidationError();
+  if (value.assigneeId !== undefined && value.assigneeId !== null && (typeof value.assigneeId !== 'string' || value.assigneeId.length < 1 || value.assigneeId.length > 128)) throw new ValidationError();
   return {
     ...(typeof value.note === "string" ? { note: value.note } : {}),
     ...(value.status === "open" || value.status === "closed"
       ? { status: value.status }
       : {}),
+    ...(value.disposition === undefined ? {} : { disposition: value.disposition as CasePatchInput['disposition'] }),
+    ...(value.assigneeId === undefined ? {} : { assigneeId: value.assigneeId as string|null }),
+    version: value.version as number,
   };
 }

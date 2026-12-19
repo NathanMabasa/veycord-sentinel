@@ -1,0 +1,34 @@
+.brand {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  overflow: hidden;
+  background: transparent;
+}
+
+.brand-logo {
+  display: block;
+  width: 180px;
+  height: 48px;
+  object-fit: contain;
+  /* The owner-supplied wordmark is cropped from its black matte lockup.
+     Screen blending preserves the white/orange wordmark on Veycord dark surfaces. */
+  mix-blend-mode: screen;
+}
+
+.brand--site .brand-logo { width: 188px; height: 50px; }
+.brand--preview .brand-logo { width: 116px; height: 34px; }
+.brand--console .brand-logo { width: 164px; height: 44px; }
+.brand--footer .brand-logo { width: 170px; height: 46px; }
+.brand-mark { display: none; width: 40px; height: 40px; object-fit: contain; }
+
+.console-shell.is-sidebar-collapsed .sidebar .brand--console {
+  width: 64px;
+  height: 44px;
+}
+.console-shell.is-sidebar-collapsed .sidebar .brand--console .brand-logo { display: none; }
+.console-shell.is-sidebar-collapsed .sidebar .brand--console .brand-mark { display: block; width: 38px; height: 38px; }
+
+@media (max-width: 760px) {
+  .brand--site .brand-logo { width: 152px; height: 42px; }
+}

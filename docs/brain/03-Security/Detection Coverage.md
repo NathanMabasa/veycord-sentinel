@@ -19,6 +19,12 @@ Eight labeled browser sample events yield five findings. The optional CLI seed h
 
 Next SEN-209 work: collector contracts (Sysmon/auth/DNS/firewall/cloud audit), robust field mapping, time-window correlation with late events and deduplication, health/lag alerts, rule versioning and suppression, Sigma compatibility/provenance review, measurable coverage. Keep collection and response least privileged.
 
+## Owner-prioritized web application detection proposals (2026-12-15)
+
+The private collector accepts OSV-Scanner v2 reports and correlates canonical CVEs with a validated, fresh CISA KEV snapshot. Four additional rules consume normalized process ancestry, protected resource access, development listener, and administrative audit events. Each runtime rule requires source-reported policy evidence. Host adapters and production rollout remain open. See [Detection Roadmap](../../tickets/DETECTION-ROADMAP.md) and [Collector contracts](../../COLLECTORS.md).
+
+For KEV, the scanner must establish package/version applicability; Veycord should exact-match its CVE ID to a validated, timestamped CISA catalog snapshot. A KEV match is evidence of known exploitation for that CVE, not proof that a particular deployment is exploitable. A catalog miss is not evidence of safety. Preserve catalog/source provenance and never present CISA federal due dates as South African compliance deadlines.
+
 ## Batch005 rule metadata and revision slice
 
 All six rules now have per-rule `1.0.0` versions, maintainer ownership, Apache-2.0 authored provenance, experimental/single-event labels, required fields, false-positive guidance and primary technique links. The protected `/api/private/v1/rules` exposes metadata without predicates. New matches persist the evaluated version; legacy/manual findings retain null and display Version unknown. Duplicate ingestion never upgrades historical evidence. Unit coverage includes positive, near-miss and every missing required field; database/recovery checks preserve versions and legacy unknowns. Read `docs/DETECTION-RULES.md` for protected changes and rollback. No correlation, suppression, rule management UI or representative precision/recall validation is added; SEN-209C remains open.

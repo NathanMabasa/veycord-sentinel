@@ -24,6 +24,7 @@ For interface implementation, follow [`DESIGN.md`](DESIGN.md) and [`docs/brain/0
 ## Security and quality
 
 - Apply the chosen OWASP ASVS verification baseline from the brain to web/API changes.
+- For security reviews or penetration testing, use the `authorized-web-pentest` Codex skill and `~/Pentest/ENVIRONMENT.md`. Keep findings, evidence and patches tied to a local commit or an explicitly authorized test scope; synthetic data is the default.
 - Use secure defaults, least privilege, parameterized APIs/queries, safe errors, and secret-free logs.
 - When the user asks for verification, select tests appropriate to the changed layer and report the evidence. Do not state that unrun checks passed.
 - Review new dependencies for maintenance, runtime fit, license, known advisories, and transitive risk.

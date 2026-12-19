@@ -46,6 +46,8 @@ const REAPPLY_RUNTIME_GRANTS_SQL = `
 DO $$
 DECLARE
   runtime_oid oid;
+  fn record;
+  fn_name text;
 BEGIN
   SELECT oid INTO runtime_oid FROM pg_roles WHERE rolname = 'sentinel_app';
   IF runtime_oid IS NULL THEN
@@ -69,7 +71,7 @@ BEGIN
   END IF;
   IF EXISTS (
     SELECT expected.name
-    FROM (VALUES ('workspaces'), ('events'), ('findings'), ('cases'), ('audit_entries')) AS expected(name)
+    FROM (VALUES ('workspaces'), ('events'), ('findings'), ('cases'), ('audit_entries'), ('case_activity')) AS expected(name)
     LEFT JOIN pg_class c ON c.relnamespace = 'public'::regnamespace AND c.relname = expected.name AND c.relkind IN ('r', 'p')
     WHERE c.oid IS NULL OR NOT c.relrowsecurity OR NOT c.relforcerowsecurity
   ) THEN
@@ -82,8 +84,71 @@ BEGIN
   EXECUTE 'GRANT SELECT ON workspaces TO sentinel_app';
   EXECUTE 'GRANT SELECT, INSERT ON events, findings, audit_entries TO sentinel_app';
   EXECUTE 'GRANT SELECT, INSERT, UPDATE ON cases TO sentinel_app';
+  IF to_regclass('public.case_activity') IS NOT NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_class WHERE oid='public.case_activity'::regclass AND relrowsecurity AND relforcerowsecurity) THEN
+      RAISE EXCEPTION 'case activity requires forced row security';
+    END IF;
+    EXECUTE 'GRANT SELECT, INSERT ON case_activity TO sentinel_app';
+  END IF;
+  IF to_regclass('public.collector_credentials') IS NOT NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_class WHERE oid='public.collector_credentials'::regclass AND relrowsecurity AND relforcerowsecurity) THEN
+      RAISE EXCEPTION 'collector credentials require forced row security';
+    END IF;
+    EXECUTE 'GRANT SELECT ON collector_credentials TO sentinel_app';
+    EXECUTE 'GRANT UPDATE (window_start, request_count) ON collector_credentials TO sentinel_app';
+    -- Restoring an old snapshot must not resurrect a credential revoked after that snapshot.
+    EXECUTE 'UPDATE collector_credentials SET revoked_at=COALESCE(revoked_at,now())';
+  END IF;
+  -- --no-acl drops every REVOKE ... FROM PUBLIC, so restored functions fall back to PUBLIC EXECUTE.
+  FOR fn IN
+    SELECT p.oid::regprocedure AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE p.prosecdef AND n.nspname IN ('public', 'sentinel_identity')
+  LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', fn.signature);
+  END LOOP;
+  FOREACH fn_name IN ARRAY ARRAY['public.resolve_collector_workspace(text)', 'public.issue_collector_credential(uuid,text,text,integer,text)', 'public.revoke_collector_credential(uuid,text)'] LOOP
+    IF to_regprocedure(fn_name) IS NOT NULL THEN
+      EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO sentinel_app', to_regprocedure(fn_name));
+    END IF;
+  END LOOP;
+  IF to_regnamespace('sentinel_identity') IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sentinel_identity_app') THEN
+      FOREACH fn_name IN ARRAY ARRAY[
+        'sentinel_identity.signup_invite_valid(text,text)', 'sentinel_identity.issue_signup_invite(text,uuid,text,text,text)',
+        'sentinel_identity.reserve_signup_invite(text,text,text)', 'sentinel_identity.redeem_reserved_signup_invite(text,text)',
+        'sentinel_identity.claim_open_signup_slot(integer)', 'sentinel_identity.release_open_signup_slot()',
+        'sentinel_identity.release_unconfirmed_open_signup(text)', 'sentinel_identity.open_signup_confirmation_allowed(text,text)',
+        'sentinel_identity.claim_verification_send(text)', 'sentinel_identity.claim_password_reset_send(text)', 'sentinel_identity.record_open_signup(text,text,text,text,text)',
+        'sentinel_identity.provision_open_signup_workspace(text,text)', 'sentinel_identity.purge_expired_open_signups()',
+        'sentinel_identity.claim_existing_account_notice(text)'
+      ] LOOP
+        IF to_regprocedure(fn_name) IS NOT NULL THEN
+          EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO sentinel_identity_app', to_regprocedure(fn_name));
+        END IF;
+      END LOOP;
+    END IF;
+    -- A snapshot must not bring back sign-ins or invitations that were revoked after it was taken.
+    IF to_regclass('sentinel_identity.session') IS NOT NULL THEN
+      EXECUTE 'DELETE FROM sentinel_identity.session';
+    END IF;
+    -- Reset and MFA challenge tokens in a recent snapshot may already have been used or revoked.
+    IF to_regclass('sentinel_identity.verification') IS NOT NULL THEN
+      EXECUTE 'DELETE FROM sentinel_identity.verification';
+    END IF;
+    IF to_regclass('sentinel_identity.signup_invites') IS NOT NULL THEN
+      EXECUTE 'UPDATE sentinel_identity.signup_invites SET expires_at = GREATEST(now(), created_at + interval ''1 microsecond'') WHERE redeemed_at IS NULL AND expires_at > now()';
+    END IF;
+  END IF;
 END
 $$;
+`;
+
+const PUBLIC_DEFINER_EXECUTE_SQL = `
+SELECT CASE WHEN EXISTS (
+  SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace,
+       LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) acl
+   WHERE p.prosecdef AND n.nspname IN ('public', 'sentinel_identity') AND acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
+) THEN 'exposed' ELSE 'restricted' END;
 `;
 
 async function runTool(command: string, args: string[], env: NodeJS.ProcessEnv, maxBuffer = 1024 * 1024): Promise<string> {
@@ -181,6 +246,12 @@ export async function restoreDatabaseBackup(options: {
     await runTool('psql', [
       '--no-password', '--quiet', '--set=ON_ERROR_STOP=1', '--command', REAPPLY_RUNTIME_GRANTS_SQL,
     ], env, 32 * 1024);
+    const definerAccess = await runTool('psql', [
+      '--no-password', '--quiet', '--tuples-only', '--no-align', '--set=ON_ERROR_STOP=1', '--command', PUBLIC_DEFINER_EXECUTE_SQL,
+    ], env, 16 * 1024);
+    if (definerAccess.trim() !== 'restricted') {
+      throw new Error('Backup restore left a privileged database function executable by every role; quarantine the target database and do not resume service');
+    }
   } catch (error) {
     if (error instanceof Error && /^(Backup|Encrypted|Restore refused|The target cluster|PostgreSQL)/.test(error.message)) throw error;
     throw new Error('Could not restore the authenticated archive to the empty target database');
