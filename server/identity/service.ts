@@ -230,9 +230,12 @@ export async function createIdentityService(config: IdentityConfig) {
         // Better Auth applies its challenge cap and account lockout only to sign-in. A stolen session cookie could
         // otherwise guess codes for fresh MFA (step-up) at the client-budget rate, so session-path attempts are
         // budgeted per account and count toward the same lockout as sign-in.
+        // Mirrors Better Auth's assertTwoFactorNotLocked: an expired lock starts a fresh count instead of re-locking on the next typo.
+        await pool.query('UPDATE sentinel_identity."twoFactor" SET "failedVerificationCount"=0,"lockedUntil"=NULL WHERE "userId"=$1 AND "lockedUntil"<=now()',[actorBefore.userId])
         const locked = (await pool.query<{locked:boolean}>('SELECT "lockedUntil" IS NOT NULL AND "lockedUntil">now() AS locked FROM sentinel_identity."twoFactor" WHERE "userId"=$1',[actorBefore.userId])).rows[0]?.locked
         const key = createHash('sha256').update(`mfa-step-up\n${actorBefore.userId}`).digest('hex')
-        if (locked || await overBudget([{ key, limit: 5, phase: 'account' }])) return identityError(429,'RATE_LIMITED','Too many authentication requests. Wait a minute and try again.')
+        if (locked) return identityError(429,'MFA_LOCKED','Too many incorrect codes. Wait 15 minutes and try again.')
+        if (await overBudget([{ key, limit: 5, phase: 'account' }])) return identityError(429,'RATE_LIMITED','Too many authentication requests. Wait a minute and try again.')
       }
       const signupAuth=path==='/sign-up/email'?makeIdentity(config,pool,{allowSignup:true,requireEmailVerification:true,mailer,onExistingUser:openSignup?notifyExistingUser:undefined}):auth
       if(path==='/request-password-reset'){
@@ -293,7 +296,12 @@ export async function createIdentityService(config: IdentityConfig) {
         if(!result.ok)await audit('password.reset',null,false)
       } else if(path!=='/sign-up/email'&&path!=='/confirm-email') { await audit(path.replaceAll('/','.').slice(1),actorBefore?.userId??null,result.ok) }
       // Better Auth checks the password before email confirmation, so only the password holder sees this.
-      if(path==='/sign-in/email'&&result.status===403)return identityError(403,'EMAIL_NOT_CONFIRMED',mailer?'Confirm your email address first. A new confirmation link has been sent unless one was sent in the last 5 minutes.':'This account needs email confirmation, but email delivery is not configured on this installation. Contact the installation administrator.')
+      // Better Auth answers an unconfirmed account's correct password with 403. That status would tell anyone who
+      // just signed up with an address whether it already had an account, so sign-in refusals share one answer.
+      // The confirmation link is still re-sent, and the message tells a real new user where to look.
+      // Without email delivery nobody can self-register, so there is nothing to enumerate and the operator-provisioned user is told why.
+      if(path==='/sign-in/email'&&result.status===403&&!mailer)return identityError(403,'EMAIL_NOT_CONFIRMED','This account needs email confirmation, but email delivery is not configured on this installation. Contact the installation administrator.')
+      if(path==='/sign-in/email'&&mailer&&(result.status===401||result.status===403))return identityError(401,'AUTH_REJECTED','The email or password was not accepted. If you signed up recently, confirm your email first: we send a new confirmation link unless one was sent in the last 5 minutes.')
       if(!result.ok)return new Response(JSON.stringify({error:{code:'AUTH_REJECTED',message:result.status===429?'Too many attempts. Wait before trying again.':'The credentials or verification code were not accepted.'}}),{status:result.status>=500?503:result.status,headers:responseHeaders})
       // Opaque cookies handle sessions. Never send the raw library token to the browser JSON client.
       delete data.token; delete data.session; delete data.user

@@ -29,6 +29,8 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
   const gateway=createGateway(env)
   // Each scenario starts with fresh limiter state in this disposable test database.
   const resetBudgets=()=>admin.query('TRUNCATE sentinel_identity."rateLimit",sentinel_identity.request_budget')
+  // Budgets are per database-clock minute, so a test that counts to a limit must not straddle a minute boundary.
+  const freshMinute=async()=>{const left=Number((await admin.query("SELECT extract(epoch FROM date_trunc('minute',now())+interval '1 minute'-now()) AS left")).rows[0].left);if(left<20)await new Promise(resolve=>setTimeout(resolve,left*1000+250))}
   t.beforeEach(async()=>{await resetBudgets();await admin.query('TRUNCATE sentinel_identity.workspace_budget')})
   class Client {
     cookies=new Map<string,string>()
@@ -175,7 +177,10 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         const created=await client.request('/api/auth/sign-up/email',{inviteToken:token,email,name:'Synthetic colleague',password,turnstileToken:'synthetic-pass'})
         assert.equal(created.status,200)
         assert.equal(await membershipCount(email),'0','no workspace access before the address is confirmed')
-        assert.equal((await client.request('/api/auth/sign-in/email',{email,password})).status,403,'unconfirmed accounts cannot sign in')
+        const unconfirmed=await client.request('/api/auth/sign-in/email',{email,password})
+        assert.equal(unconfirmed.status,401,'unconfirmed accounts cannot sign in')
+        const wrongPassword=await new Client(signupGateway).request('/api/auth/sign-in/email',{email,password:'not-the-password-value'})
+        assert.deepEqual(await unconfirmed.json(),await wrongPassword.json(),'an unconfirmed account is indistinguishable from a wrong password')
         const confirmation=await confirmationToken(email)
         const forged=confirmation.split('.').map((part,index)=>index===2?part.split('').reverse().join(''):part).join('.')
         assert.equal((await new Client(signupGateway).request('/api/auth/confirm-email',{token:forged})).status,400,'a tampered token is never reported as confirmed')
@@ -673,7 +678,7 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       } finally{await secure.close()}
     })
     await t.test('repeated denials from one viewer write at most one audit row per minute and keep the 403',async()=>{
-      const left=Number((await admin.query("SELECT extract(epoch FROM date_trunc('minute',now())+interval '1 minute'-now()) AS left")).rows[0].left);if(left<20)await new Promise(resolve=>setTimeout(resolve,left*1000+250))
+      await freshMinute()
       // An earlier test deactivates the analyst; this test needs a second active non-admin member, so restore it and put it back afterwards.
       const analystMembership=(await admin.query('SELECT role,active FROM sentinel_identity.memberships WHERE user_id=$1',[users.analyst.id])).rows[0]
       await admin.query("UPDATE sentinel_identity.memberships SET role='analyst',active=true WHERE user_id=$1",[users.analyst.id])
@@ -715,7 +720,9 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       for(const line of logged)for(const secret of [users.viewer.id,users.viewer.email,users.viewer.password])assert.ok(!line.includes(secret),'alerts carry no user identifiers or credentials')
     })
     await t.test('step-up MFA from an existing session is budgeted per account and shares the sign-in lockout',async()=>{
+      await freshMinute()
       const user=users.viewer,client=await signIn('viewer')
+      try {
       const lockState=async()=>(await admin.query('SELECT "failedVerificationCount" AS failed,"lockedUntil" IS NOT NULL AND "lockedUntil">now() AS locked FROM sentinel_identity."twoFactor" WHERE "userId"=$1',[user.id])).rows[0]
       const wrong=String((Number(totp(user.secret))+500000)%1000000).padStart(6,'0')
       // A malformed workspace header must not hide the session from the account budget.
@@ -723,11 +730,15 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       for(let i=0;i<6;i++)statuses.push((await client.request('/api/auth/two-factor/verify-totp',{code:wrong},{'x-veycord-workspace-id':'x'})).status)
       assert.deepEqual(statuses.slice(0,5).map(status=>status===429),[false,false,false,false,false]);assert.equal(statuses[5],429)
       assert.equal((await lockState()).failed,5)
-      try {
         for(let i=0;i<5;i++){await resetBudgets();assert.notEqual((await client.request('/api/auth/two-factor/verify-totp',{code:wrong})).status,200)}
         assert.equal((await lockState()).locked,true,'session-path failures count toward the account lockout')
         await resetBudgets()
-        assert.equal((await client.request('/api/auth/two-factor/verify-totp',{code:totp(user.secret)})).status,429,'a correct code is refused while locked')
+        const whileLocked=await client.request('/api/auth/two-factor/verify-totp',{code:totp(user.secret)})
+        assert.equal(whileLocked.status,429,'a correct code is refused while locked');assert.equal((await whileLocked.json()).error.code,'MFA_LOCKED')
+        // An expired lock starts a fresh count, as on the sign-in path, so one typo afterwards does not lock again.
+        await admin.query('UPDATE sentinel_identity."twoFactor" SET "lockedUntil"=now()-interval \'1 second\' WHERE "userId"=$1',[user.id])
+        await resetBudgets();assert.notEqual((await client.request('/api/auth/two-factor/verify-totp',{code:wrong})).status,200)
+        assert.deepEqual(await lockState(),{failed:1,locked:false})
         const audited=await admin.query("SELECT count(*)::int AS count FROM sentinel_identity.security_audit WHERE action='two-factor.verify-totp' AND success=false AND user_id=$1",[user.id])
         assert.ok(audited.rows[0].count>=10,'failed step-up attempts are attributed to the account')
       } finally {
@@ -759,7 +770,6 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
     })
     await t.test('per-client and per-account auth budgets stop one client from locking everyone out',async()=>{
       // Budgets are counted per database-clock minute, so each counting run must not straddle a minute boundary.
-      const freshMinute=async()=>{const left=Number((await admin.query("SELECT extract(epoch FROM date_trunc('minute',now())+interval '1 minute'-now()) AS left")).rows[0].left);if(left<20)await new Promise(resolve=>setTimeout(resolve,left*1000+250))}
       const trusted=createGateway({...env,SENTINEL_TRUSTED_IP_HEADER:'cf-connecting-ip'})
       const attempt=(ip:string,email:string)=>new Client(trusted).request('/api/auth/sign-in/email',{email,password:'not-the-password-123'},{'cf-connecting-ip':ip})
       await freshMinute()

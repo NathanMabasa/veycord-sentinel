@@ -46,8 +46,10 @@ export function makeIdentity(config: IdentityConfig, pool: Pool, options: Identi
         },
         onPasswordReset: async ({ user }: { user: { id: string; email: string } }) => {
           await pool.query('DELETE FROM sentinel_identity.session WHERE "userId"=$1', [user.id])
-          await pool.query('INSERT INTO sentinel_identity.security_audit(action,user_id,success) VALUES($1,$2,true)', ['password.reset', user.id])
+          // The password is already changed here, so the owner is told first and a full audit table only raises an alert.
           try { await options.mailer!.sendPasswordChanged(user.email) } catch { /* password changes must not be reverted if notification delivery fails */ }
+          try { await pool.query('INSERT INTO sentinel_identity.security_audit(action,user_id,success) VALUES($1,$2,true)', ['password.reset', user.id]) }
+          catch { console.error(JSON.stringify({ level:'alert', event:'security_audit.write_failed', action:'password.reset', reason:'error' })) }
         },
       } : {}),
       ...(options.onExistingUser ? { onExistingUserSignUp: async ({ user }: { user: { id: string; email: string; name: string } }) => options.onExistingUser!(user) } : {}) },
