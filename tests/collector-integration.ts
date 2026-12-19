@@ -79,8 +79,9 @@ export async function exerciseCollectorIntegration(admin:Pool,runtimeUrl:string,
     const seconds=(await admin.query("SELECT EXTRACT(SECOND FROM clock_timestamp()) AS seconds")).rows[0].seconds
     if(Number(seconds)>54)await new Promise(resolve=>setTimeout(resolve,(61-Number(seconds))*1000))
     await admin.query("UPDATE collector_credentials SET window_start=date_trunc('minute',statement_timestamp()),request_count=9 WHERE id=$1",[credential.id])
-    // Two concurrent requests: the per-workspace receiver cap would answer a third with 503 before it reaches the counter.
-    const burst=await Promise.all([send(),send()]);assert.equal(burst.filter(r=>r.status===202).length,1);assert.equal(burst.filter(r=>r.status===429).length,1)
+    // With one request left in the allowance, two concurrent requests must never both be accepted. The second is refused
+    // by the allowance (429) or, when they overlap, by the one-request-per-workspace receiver slot (503) first.
+    const burst=await Promise.all([send(),send()]);assert.equal(burst.filter(r=>r.status===202).length,1);assert.equal(burst.filter(r=>r.status===429||r.status===503).length,1)
     // The allowance lives in PostgreSQL rather than a request-local counter.
     const repeated=await send();assert.equal(repeated.status,429);assert.ok(Number(repeated.headers.get('retry-after'))>=1)
     const separateGateway=createGateway({SENTINEL_PRIVATE_ENABLED:'true',SENTINEL_COLLECTOR_ENABLED:'true',DATABASE_URL:runtimeUrl,SENTINEL_ALLOW_LOCAL_DATABASE:'true',SENTINEL_WORKSPACE_ID:workspace,SENTINEL_API_TOKEN:'a'.repeat(48)})
