@@ -127,10 +127,13 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
   const app = new Hono()
   const guard = createFailedTokenGuard()
   const networks = (request: Request) => options.clientNetworks?.(request) ?? null
-  const resolveWorkspace = async (request: Request, hash: string) => {
+  /** In-memory refusals run before any slot is taken, so a flood of known-bad or blocked tokens never occupies one. */
+  const refuseCheaply = (request: Request, hash: string) => {
     if (guard.knownRejected(hash)) throw new CollectorDeniedError()
+    if (!guard.knownAccepted(hash) && guard.blocked(networks(request))) throw new CollectorNetworkBlockedError()
+  }
+  const resolveWorkspace = async (request: Request, hash: string) => {
     const caller = networks(request)
-    if (!guard.knownAccepted(hash) && guard.blocked(caller)) throw new CollectorNetworkBlockedError()
     const workspaceId = await store.resolveCollectorWorkspace(hash)
     if (!workspaceId) { guard.recordFailure(caller, hash); throw new CollectorDeniedError() }
     guard.recordSuccess(hash)
@@ -169,6 +172,7 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
     const token = header.startsWith('Bearer ') ? header.slice(7) : ''
     if (!COLLECTOR_TOKEN_PATTERN.test(token)) throw new CollectorDeniedError()
     const hash = collectorTokenHash(token)
+    refuseCheaply(c.req.raw, hash)
     const workspaceId = await withDatabaseSlot(() => resolveWorkspace(c.req.raw, hash))
     if (workspaceId === SLOTS_FULL) return busy(c)
     const declared = c.req.header('content-length')
@@ -177,19 +181,23 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
       return c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: tooLargeMessage } }, 413)
     }
     // runInWorkspace only sets request context; pool connections are taken per call inside the database slots below.
+    // The body slot is reserved before the allowance is charged, so a full receiver answers 503 without using it up.
     return withWorkspaceSlot(c, workspaceId, () => store.runInWorkspace(workspaceId, async () => {
-      const decision = await withDatabaseSlot(() => store.authorizeCollector(hash))
-      if (decision === SLOTS_FULL) return busy(c)
-      if (!decision) throw new CollectorDeniedError()
-      if (!decision.allowed) {
-        c.header('Retry-After', String(decision.retryAfterSeconds))
-        return c.json({ error: { code: 'RATE_LIMITED', message: 'Collector request limit exceeded' } }, 429)
-      }
-      if (requiredSource !== null && decision.source !== requiredSource) throw new CollectorDeniedError()
-      if (!/^application\/json(?:\s*;\s*charset\s*=\s*"?utf-8"?)?\s*$/i.test(c.req.header('content-type') ?? '')) throw new ValidationError()
-      const read = await withSlot(bodyReads, COLLECTOR_BODY_READS, async () => ({ body: await readCollectorJson(c.req.raw) }))
-      if (read === SLOTS_FULL) return busy(c)
-      return accept(read.body, (events, matches) => withDatabaseSlot(() => store.ingestFromCollector(hash, events, matches)))
+      const reserved = await withSlot(bodyReads, COLLECTOR_BODY_READS, async () => {
+        const decision = await withDatabaseSlot(() => store.authorizeCollector(hash))
+        if (decision === SLOTS_FULL) return busy(c)
+        if (!decision) throw new CollectorDeniedError()
+        if (!decision.allowed) {
+          c.header('Retry-After', String(decision.retryAfterSeconds))
+          return c.json({ error: { code: 'RATE_LIMITED', message: 'Collector request limit exceeded' } }, 429)
+        }
+        if (requiredSource !== null && decision.source !== requiredSource) throw new CollectorDeniedError()
+        if (!/^application\/json(?:\s*;\s*charset\s*=\s*"?utf-8"?)?\s*$/i.test(c.req.header('content-type') ?? '')) throw new ValidationError()
+        return { body: await readCollectorJson(c.req.raw) }
+      })
+      if (reserved === SLOTS_FULL) return busy(c)
+      if (reserved instanceof Response) return reserved
+      return accept(reserved.body, (events, matches) => withDatabaseSlot(() => store.ingestFromCollector(hash, events, matches)))
     }))
   }
   app.use('*', async (c, next) => {
