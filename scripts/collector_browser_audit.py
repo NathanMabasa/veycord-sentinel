@@ -12,6 +12,7 @@ with sync_playwright() as p:
     page.goto(os.environ["VEYCORD_AUDIT_URL"] + "/workspace", wait_until="networkidle")
     page.get_by_label("Service key", exact=True).fill(os.environ["SENTINEL_AUDIT_TOKEN"])
     page.get_by_role("button", name="Connect", exact=True).click()
+    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Operations", exact=True).click()
     audit = page.get_by_role("region", name="Recent audit activity", exact=True)
     expect(audit.get_by_text("Collector credential issued", exact=True)).to_be_visible()
     expect(audit.get_by_text("Collector credential revoked", exact=True)).to_be_visible()

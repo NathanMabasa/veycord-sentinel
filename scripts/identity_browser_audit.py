@@ -28,6 +28,12 @@ def otp(secret):
     digest=hmac.new(key,struct.pack('>Q',int(time.time())//30),hashlib.sha1).digest()
     offset=digest[-1]&15
     return str((struct.unpack('>I',digest[offset:offset+4])[0]&0x7fffffff)%1000000).zfill(6)
+def go(page, view):
+    # Below 760px the navigation is a drawer behind the top bar's menu button.
+    menu=page.get_by_role('button',name='Open navigation',exact=True)
+    if menu.is_visible(): menu.click()
+    page.get_by_role('navigation',name='Main navigation').get_by_role('button',name=view,exact=True).click()
+    expect(page.get_by_role('heading',level=1,name=view,exact=True)).to_be_visible()
 with sync_playwright() as p:
     browser=p.chromium.launch(headless=True)
     context=browser.new_context(viewport={'width':1440,'height':1000}, reduced_motion='reduce')
@@ -39,8 +45,10 @@ with sync_playwright() as p:
     page.on('response',lambda response:responses.append({'path':urlparse(response.url).path,'status':response.status}))
     try:
         page.goto(origin+'/workspace',wait_until='networkidle')
+        expect(page.get_by_role('heading',name='Sign in to your workspace',exact=True)).to_be_visible()
+        page.get_by_role('link',name='Continue to account sign-in',exact=True).click()
         expect(page.get_by_role('heading',name='Welcome back',exact=True)).to_be_visible()
-        check('workspace routes to the real account screen',page.url.endswith('/workspace'))
+        check('workspace routes to the real account screen',page.url.endswith('/account'))
         page.get_by_label('Email address',exact=True).fill(fixture['email'])
         page.get_by_label('Password',exact=True).fill(fixture['password'])
         page.get_by_role('button',name='Continue',exact=True).click()
@@ -55,9 +63,11 @@ with sync_playwright() as p:
         page.get_by_label('I have saved these recovery codes privately').check()
         page.get_by_label('Current authentication code',exact=True).fill(otp(secret))
         page.get_by_role('button',name='Verify authenticator',exact=True).click()
-        expect(page.get_by_role('heading',name='Events',exact=True)).to_be_visible()
+        expect(page.get_by_role('heading',level=1,name='Overview',exact=True)).to_be_visible()
+        go(page,'Findings')
         expect(page.get_by_role('button',name='Create case',exact=True).first).to_be_visible()
         check('viewer write control disabled',page.get_by_role('button',name='Create case',exact=True).first.is_disabled())
+        go(page,'Events')
         check('verified session reads synthetic PostgreSQL events',context.request.get(origin+'/api/workspace/v1/events').status==200)
         check('no operator key field in account workspace',page.get_by_label('Service key',exact=True).count()==0)
         for width in [1440,768,390,320]:
@@ -77,9 +87,9 @@ with sync_playwright() as p:
         page.keyboard.press('Escape')
         expect(page.get_by_role('dialog')).not_to_be_visible()
         page.reload(wait_until='networkidle')
-        expect(page.get_by_role('heading',name='Events',exact=True)).to_be_visible()
+        expect(page.get_by_role('heading',level=1,name='Overview',exact=True)).to_be_visible()
         check('cookie session restores after reload',True)
-        latest=page.get_by_role('region',name='Stored data summary').locator('article').filter(has_text='Latest event')
+        latest=page.get_by_role('region',name='Workspace counts').get_by_role('button').filter(has_text='Most recent event')
         expect(latest.locator('strong')).not_to_have_text('Unavailable')
         expect(latest.locator('strong')).not_to_have_text('No events recorded')
         check('loaded nonempty summary displays a real timestamp',True)
@@ -107,10 +117,12 @@ with sync_playwright() as p:
             raise
         expect(page.locator('.private-workspace__message.is-error')).to_contain_text('Request limit reached.')
         check('workspace explains the wait after429',True)
-        expect(latest.locator('strong')).to_have_text('Unavailable')
-        check('rate-limited summary is unavailable rather than empty',True)
+        # Signed-in mode replaces the dashboard with an unavailable state; it must never claim the workspace is empty.
+        expect(page.get_by_role('heading',name='Workspace data is unavailable',exact=True)).to_be_visible()
+        check('rate-limited summary is unavailable rather than empty',page.get_by_text('No events recorded',exact=True).count()==0)
         page.locator('.private-workspace__message.is-error').scroll_into_view_if_needed()
         page.screenshot(path=str(output/'rate-limited-320.png'),full_page=False)
+        page.get_by_role('link',name='Account settings',exact=True).click()
         page.get_by_role('button',name='Sign out',exact=True).click()
         expect(page.get_by_role('heading',name='Welcome back',exact=True)).to_be_visible()
         check('logout revokes workspace access',context.request.get(origin+'/api/workspace/v1/events').status==401)
