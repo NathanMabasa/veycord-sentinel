@@ -279,6 +279,12 @@
   border-radius: 6px;
   background: #151f2b;
 }
+/* The workspace sidebar narrows this section independently of the window, so the filter bar responds to its own space. */
+#workspace-events { container-type: inline-size; }
+@container (max-width: 820px) {
+  .private-workspace__filters { grid-template-columns: minmax(180px, 1fr) minmax(140px, .7fr); }
+  .private-workspace__filters > button { justify-self: start; }
+}
 .private-workspace__search { display: flex; align-items: center; gap: 9px; padding: 0 11px; }
 .private-workspace__search svg { flex: 0 0 auto; color: #aeb9c8; }
 .private-workspace__search input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--pw-ink); font-size: 14px; }

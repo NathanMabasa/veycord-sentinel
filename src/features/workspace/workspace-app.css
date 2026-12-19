@@ -108,6 +108,10 @@
   .workspace-app__content .private-workspace__key-controls button { width: 100%; }
   .workspace-app__footer { align-items: flex-start; flex-direction: column; justify-content: center; gap: 5px; margin-inline: 16px; padding: 12px 0; }
 }
+/* The menu button, wordmark and Account link fill a 320px top bar; the role stays visible on the Account page. */
+@media (max-width: 380px) {
+  .workspace-app__identity > b { display: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   .workspace-app *, .workspace-app *::before, .workspace-app *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }

@@ -84,7 +84,7 @@ export default function AccountPage(){
   const [saved,setSaved]=useState(false)
   const [newPassword,setNewPassword]=useState('')
   const [freshCode,setFreshCode]=useState('')
-  const reload=useCallback(async(signal?:AbortSignal,workspaceId?:string)=>{
+  const reload=useCallback(async(signal?:AbortSignal,workspaceId?:string):Promise<Session|null|undefined>=>{
     const headers=new Headers();if(workspaceId)headers.set('x-veycord-workspace-id',workspaceId)
     const response=await fetch('/api/session/v1',{cache:'no-store',credentials:'same-origin',signal:signal??AbortSignal.timeout(15000),headers})
     const result=await response.json()
@@ -93,15 +93,15 @@ export default function AccountPage(){
     const data=result.data as Session|null
     if(!workspaceId&&data?.mfa&&!data.role&&data.workspaces.length===1){
       const chosen=await fetch('/api/session/v1',{cache:'no-store',credentials:'same-origin',signal:signal??AbortSignal.timeout(15000),headers:{'x-veycord-workspace-id':data.workspaces[0].workspaceId}})
-      if(chosen.ok){setDisabled(false);setSession((await chosen.json()).data);return}
+      if(chosen.ok){const selected=(await chosen.json()).data as Session|null;setDisabled(false);setSession(selected);return selected}
     }
-    setDisabled(false);setSession(data)
+    setDisabled(false);setSession(data);return data
   },[])
   useEffect(()=>{const controller=new AbortController();void reload(controller.signal).catch(caught=>{if(!controller.signal.aborted)setError(caught instanceof Error?caught.message:'Account access is unavailable.')}).finally(()=>{if(!controller.signal.aborted)setLoading(false)});return()=>controller.abort()},[reload])
   useEffect(()=>{const controller=new AbortController();void fetch('/api/auth/config',{credentials:'same-origin',cache:'no-store',signal:controller.signal}).then(response=>response.json()).then(result=>setAuthConfig(result.data??{signupEnabled:false,turnstileSiteKey:null})).catch(()=>setAuthConfig({signupEnabled:false,turnstileSiteKey:null}));return()=>controller.abort()},[])
   useEffect(()=>{const params=new URLSearchParams(window.location.hash.slice(1));const invite=params.get('invite')??'';const confirm=params.get('confirm-email')??'';const reset=params.get('reset-password')??'';if(invite)setInviteToken(invite);if(confirm)setConfirmationToken(confirm);if(reset){setResetToken(reset);setResetMode(true)}if(invite||confirm||reset)window.history.replaceState(null,'',window.location.pathname+window.location.search);const requestedMode=new URLSearchParams(window.location.search).get('mode');if(requestedMode==='signup'&&!confirm&&!reset)setAccountMode('signup');if(new URLSearchParams(window.location.search).get('verified')==='1'){setNotice('Email confirmed. Sign in with your email and password to continue.');setAccountMode('login')}},[])
   async function perform(action:()=>Promise<void>){setPending(true);setError('');setNotice('');try{await action()}catch(caught){setError(caught instanceof Error?caught.message:'Could not reach your private installation. Try again.')}finally{setPending(false);setPassword('');setCode('');setFreshCode('');setNewPassword('');setCaptchaToken('');setCaptchaKey(value=>value+1)}}
-  function signIn(event:FormEvent){event.preventDefault();void perform(async()=>{const result=await accountRequest('/sign-in/email',{email,password});if(result.twoFactorRedirect)setStage('challenge');else {await reload();navigate('/workspace')}})}
+  function signIn(event:FormEvent){event.preventDefault();void perform(async()=>{const result=await accountRequest('/sign-in/email',{email,password});if(result.twoFactorRedirect)setStage('challenge');else {const next=await reload();if(next?.mfa&&next.role)navigate('/workspace')}})}
   function acceptInviteLink(event:FormEvent){event.preventDefault();setError('');const value=inviteLink.trim();let token=value
     if(value.includes('#')){const fragment=value.slice(value.indexOf('#')+1);token=new URLSearchParams(fragment).get('invite')??''}
     else if(value.startsWith('invite='))token=new URLSearchParams(value).get('invite')??''
