@@ -118,7 +118,7 @@ BEGIN
         'sentinel_identity.reserve_signup_invite(text,text,text)', 'sentinel_identity.redeem_reserved_signup_invite(text,text)',
         'sentinel_identity.claim_open_signup_slot(integer)', 'sentinel_identity.release_open_signup_slot()',
         'sentinel_identity.release_unconfirmed_open_signup(text)', 'sentinel_identity.open_signup_confirmation_allowed(text,text)',
-        'sentinel_identity.claim_verification_send(text)', 'sentinel_identity.record_open_signup(text,text,text,text,text)',
+        'sentinel_identity.claim_verification_send(text)', 'sentinel_identity.claim_password_reset_send(text)', 'sentinel_identity.record_open_signup(text,text,text,text,text)',
         'sentinel_identity.provision_open_signup_workspace(text,text)', 'sentinel_identity.purge_expired_open_signups()',
         'sentinel_identity.claim_existing_account_notice(text)'
       ] LOOP
