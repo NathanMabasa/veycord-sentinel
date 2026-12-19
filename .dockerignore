@@ -6,6 +6,13 @@
 .worktrees
 .sec-audit
 backups
+**/backups
+*.dump
+*.pgdump
+*.backup
+*.vybak
+.veycord-backup-*
+**/.veycord-backup-*
 dist
 build
 output

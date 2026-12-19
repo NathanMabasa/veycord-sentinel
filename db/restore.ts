@@ -131,6 +131,10 @@ BEGIN
     IF to_regclass('sentinel_identity.session') IS NOT NULL THEN
       EXECUTE 'DELETE FROM sentinel_identity.session';
     END IF;
+    -- Reset and MFA challenge tokens in a recent snapshot may already have been used or revoked.
+    IF to_regclass('sentinel_identity.verification') IS NOT NULL THEN
+      EXECUTE 'DELETE FROM sentinel_identity.verification';
+    END IF;
     IF to_regclass('sentinel_identity.signup_invites') IS NOT NULL THEN
       EXECUTE 'UPDATE sentinel_identity.signup_invites SET expires_at = GREATEST(now(), created_at + interval ''1 microsecond'') WHERE redeemed_at IS NULL AND expires_at > now()';
     END IF;

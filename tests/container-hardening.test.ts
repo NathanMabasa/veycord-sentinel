@@ -6,7 +6,7 @@ const readRepoFile = (path: string) => readFile(new URL(`../${path}`, import.met
 
 test('docker build context excludes secrets and local data at every depth', async () => {
   const lines = (await readRepoFile('.dockerignore')).split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('#'));
-  for (const pattern of ['.env', '.env.*', '**/.env', '**/.env.*', '.data', '**/.data', '.worktrees', '.sec-audit']) assert.ok(lines.includes(pattern), `${pattern} must be ignored`);
+  for (const pattern of ['.env', '.env.*', '**/.env', '**/.env.*', '.data', '**/.data', '.worktrees', '.sec-audit', '**/backups', '*.dump', '*.pgdump', '*.vybak', '**/.veycord-backup-*']) assert.ok(lines.includes(pattern), `${pattern} must be ignored`);
   const lastExclusion = Math.max(...['.env', '.env.*', '**/.env', '**/.env.*'].map((pattern) => lines.lastIndexOf(pattern)));
   for (const example of ['!.env.example', '!**/.env.example']) assert.ok(lines.indexOf(example) > lastExclusion, `${example} must come after every env exclusion`);
   assert.deepEqual(lines.filter((line) => line.startsWith('!')).sort(), ['!**/.env.example', '!.env.example']);
