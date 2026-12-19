@@ -16,7 +16,7 @@ Audit entries contain allowlisted counts, IDs, statuses and change flags. The ru
 
 ## Retention and recovery
 
-`db/retention.ts` defaults to dry-run. Explicit apply deletes at most 5,000 events older than the server-received-time cutoff. Any event connected through a finding to an open or closed case is held. A shared lock prevents case-creation/retention races. Audit capacity is checked before deletion. No scheduler, privacy deletion/export or backup expiry is implemented.
+`db/retention.ts` defaults to dry-run. Explicit apply visits every workspace (installation directory plus self-service workspaces), each in its own transaction, and deletes at most 5,000 events per workspace older than that workspace's server-received-time cutoff; a workspace that fails is reported and the run exits non-zero. Any event connected through a finding to an open or closed case is held. A shared lock prevents case-creation/retention races. Audit capacity is checked before deletion. No scheduler, privacy deletion/export or backup expiry is implemented.
 
 Local full-database backups use PostgreSQL custom dumps and AES-256-GCM with a separate random key, authenticated metadata and fresh nonce. Output has a 256 MiB cap, private file permissions and no-overwrite publication. Restore authenticates before invoking PostgreSQL, requires a trusted archive and empty target, upgrades known older Sentinel migrations and reapplies restricted runtime grants. A later migration/check failure quarantines the target. Encryption does not make source SQL trustworthy. No offsite schedule, key escrow, RPO/RTO commitment or remote-database backup support is established.
 
