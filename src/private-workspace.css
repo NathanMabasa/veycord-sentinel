@@ -729,7 +729,7 @@
 
 /* Keep overview and workspace labels in sentence case. */
 .private-workspace__eyebrow { font-size:12px; font-weight:560; letter-spacing:.025em; text-transform:none; }
-.workspace-app__workspace-label > span,.workspace-app__nav-label { font-size:11px; font-weight:550; letter-spacing:.025em; text-transform:none; }
+.workspace-app__nav-label { font-size:11px; font-weight:550; letter-spacing:.025em; text-transform:none; }
 .workspace-app__eyebrow { font-size:12px; font-weight:550; letter-spacing:.04em; text-transform:none; }
 @media(max-width:900px) { .private-workspace__overview-priority,.private-workspace__overview-detail { grid-template-columns:minmax(0,1fr); } }
 @media(max-width:680px) {

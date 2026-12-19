@@ -70,7 +70,6 @@ export default function WorkspacePage() {
   return <main className="workspace-app">
     <aside ref={sidebar} className={`workspace-app__sidebar${navigationOpen?" is-open":""}`} role={navigationOpen?"dialog":undefined} aria-modal={navigationOpen?true:undefined} aria-label="Workspace navigation">
       <div className="workspace-app__brand"><Brand placement="site"/><button ref={closeButton} type="button" className="workspace-app__close" aria-label="Close navigation" onClick={closeNavigation}><X size={19}/></button></div>
-      <div className="workspace-app__workspace-label"><span>Private workspace</span><b>Security operations</b></div>
       <nav className="workspace-app__nav" aria-label="Main navigation">
         <span className="workspace-app__nav-label">Workspace</span>
         {links.map(([key,Icon,label])=><button key={key} type="button" aria-current={view===key?"page":undefined} onClick={()=>{setView(key);closeNavigation();}}><Icon size={18}/><span>{label}</span></button>)}

@@ -29,10 +29,8 @@
 .workspace-app__brand .brand-wordmark b { font-size: 25px; }
 .workspace-app__brand .brand-wordmark small { font-size: 8px; }
 .workspace-app__close { display: none; }
-.workspace-app__workspace-label { display: grid; gap: 6px; margin: 28px 4px 24px; padding: 13px 12px; border: 1px solid #2d3948; border-radius: 7px; background: #121b26; }
-.workspace-app__workspace-label > span, .workspace-app__nav-label { color: #77879a; font-size: 10px; font-weight: 700; letter-spacing: .11em; }
-.workspace-app__workspace-label b { color: #e7ebf0; font-size: 13px; font-weight: 620; }
-.workspace-app__nav { display: grid; align-content: start; gap: 4px; }
+.workspace-app__nav-label { color: #77879a; font-size: 10px; font-weight: 700; letter-spacing: .11em; }
+.workspace-app__nav { display: grid; align-content: start; gap: 4px; margin-top: 28px; }
 .workspace-app__nav-label { padding: 0 12px 7px; }
 .workspace-app__nav-label--manage { margin-top: 24px; }
 .workspace-app__nav button { display: flex; min-height: 44px; align-items: center; gap: 12px; padding: 9px 12px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #aab5c3; font: inherit; font-size: 14px; font-weight: 540; text-align: left; cursor: pointer; transition: color .16s ease, background .16s ease, border-color .16s ease; }
