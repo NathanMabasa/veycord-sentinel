@@ -306,7 +306,18 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         await settle()
         assert.equal(mailTo('owner@open.example.test',/^Confirm/).length,1,'confirmation mail to one address is throttled')
         assert.equal((await squatter.request('/api/auth/confirm-email',{token:ownerLink})).status,400,'the replaced browser cannot confirm')
-        assert.equal((await owner.request('/api/auth/confirm-email',{token:ownerLink})).status,200)
+        // Better Auth binds a confirmation link to the account it was issued for, so a link sent before the replacement
+        // confirms nothing, even in the owner's browser. The owner gets a working link once the send throttle allows one.
+        assert.equal((await owner.request('/api/auth/confirm-email',{token:ownerLink})).status,400,'a link for the replaced account is dead')
+        await admin.query("UPDATE sentinel_identity.verification_sends SET last_sent_at=last_sent_at-interval '6 minutes'")
+        await resetBudgets()
+        assert.equal((await signup(owner,'owner@open.example.test',{password:'owner-chosen-password-1'})).status,200)
+        await settle()
+        assert.equal(mailTo('owner@open.example.test',/^Confirm/).length,2)
+        const freshLink=await confirmationToken('owner@open.example.test')
+        assert.notEqual(freshLink,ownerLink)
+        assert.equal((await squatter.request('/api/auth/confirm-email',{token:freshLink})).status,400,'the replaced browser cannot use the fresh link either')
+        assert.equal((await owner.request('/api/auth/confirm-email',{token:freshLink})).status,200)
         // A duplicated sign-up cookie is treated as no cookie, even when both copies carry the right value.
         await resetBudgets();await admin.query('TRUNCATE sentinel_identity.open_signup_daily')
         const doubled=new Client(open)
@@ -661,6 +672,48 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         assert.equal((await admin.query('SELECT "ipAddress" FROM sentinel_identity.session s JOIN sentinel_identity."user" u ON u.id=s."userId" WHERE u.email=$1',['secure@example.test'])).rows[0].ipAddress,'')
       } finally{await secure.close()}
     })
+    await t.test('repeated denials from one viewer write at most one audit row per minute and keep the 403',async()=>{
+      const left=Number((await admin.query("SELECT extract(epoch FROM date_trunc('minute',now())+interval '1 minute'-now()) AS left")).rows[0].left);if(left<20)await new Promise(resolve=>setTimeout(resolve,left*1000+250))
+      // An earlier test deactivates the analyst; this test needs a second active non-admin member, so restore it and put it back afterwards.
+      const analystMembership=(await admin.query('SELECT role,active FROM sentinel_identity.memberships WHERE user_id=$1',[users.analyst.id])).rows[0]
+      await admin.query("UPDATE sentinel_identity.memberships SET role='analyst',active=true WHERE user_id=$1",[users.analyst.id])
+      try {
+      const viewer=await signIn('viewer'),analyst=await signIn('analyst')
+      const denials=async()=>Number((await admin.query("SELECT count(*) FROM sentinel_identity.security_audit WHERE action='workspace.denied' AND user_id=$1",[users.viewer.id])).rows[0].count)
+      const before=await denials()
+      for(let i=0;i<25;i++){
+        const denied=await viewer.request('/api/workspace/v1/operations')
+        assert.equal(denied.status,403);assert.deepEqual(await denied.json(),{error:{code:'ACCESS_DENIED',message:'Your workspace role does not allow this action'}})
+      }
+      assert.equal(await denials(),before+1)
+      const otherBefore=Number((await admin.query("SELECT count(*) FROM sentinel_identity.security_audit WHERE action='workspace.denied' AND user_id=$1",[users.analyst.id])).rows[0].count)
+      assert.equal((await analyst.request('/api/workspace/v1/operations')).status,403)
+      assert.equal(Number((await admin.query("SELECT count(*) FROM sentinel_identity.security_audit WHERE action='workspace.denied' AND user_id=$1",[users.analyst.id])).rows[0].count),otherBefore+1,'one user\'s throttle does not hide another user\'s denial')
+      } finally { await admin.query('UPDATE sentinel_identity.memberships SET role=$2,active=$3 WHERE user_id=$1',[users.analyst.id,analystMembership.role,analystMembership.active]) }
+    })
+    await t.test('a full security audit table raises a secret-free alert without blocking sign-in, MFA or denials',async()=>{
+      const auditCount=async()=>Number((await admin.query('SELECT count(*) FROM sentinel_identity.security_audit')).rows[0].count)
+      await admin.query('ALTER TABLE sentinel_identity.security_audit DISABLE TRIGGER identity_audit_capacity')
+      try {
+        await admin.query("INSERT INTO sentinel_identity.security_audit(action,user_id,success) SELECT 'synthetic.capacity_fill',NULL,true FROM generate_series(1,GREATEST(0,100000-(SELECT count(*) FROM sentinel_identity.security_audit)))")
+      } finally { await admin.query('ALTER TABLE sentinel_identity.security_audit ENABLE TRIGGER identity_audit_capacity') }
+      assert.equal(await auditCount(),100000)
+      const logged:string[]=[];const realError=console.error
+      console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '))}
+      try {
+        const client=await signIn('viewer')
+        const denied=await client.request('/api/workspace/v1/operations')
+        assert.equal(denied.status,403);assert.equal((await denied.json()).error.code,'ACCESS_DENIED')
+        assert.equal(await auditCount(),100000,'nothing was written past the cap')
+      } finally {
+        console.error=realError
+        await admin.query("DELETE FROM sentinel_identity.security_audit WHERE action='synthetic.capacity_fill'")
+      }
+      const alerts=logged.map(line=>{try{return JSON.parse(line) as Record<string,unknown>}catch{return null}}).filter(entry=>entry?.event==='security_audit.write_failed') as Record<string,unknown>[]
+      assert.deepEqual(new Set(alerts.map(alert=>alert.action)),new Set(['sign-in.email','mfa.verified','workspace.denied']))
+      for(const alert of alerts){assert.deepEqual(Object.keys(alert).sort(),['action','event','level','reason']);assert.equal(alert.level,'alert');assert.equal(alert.reason,'capacity')}
+      for(const line of logged)for(const secret of [users.viewer.id,users.viewer.email,users.viewer.password])assert.ok(!line.includes(secret),'alerts carry no user identifiers or credentials')
+    })
     await t.test('password changes and offline MFA recovery revoke sessions',async()=>{
       const a=await signIn('viewer'),b=await signIn('viewer');const user=users.viewer
       const next=randomBytes(24).toString('base64url')
@@ -675,19 +728,6 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       assert.equal((await admin.query('SELECT "twoFactorEnabled" FROM sentinel_identity."user" WHERE id=$1',[user.id])).rows[0].twoFactorEnabled,false)
       await resetBudgets();const fresh=new Client();assert.equal((await fresh.request('/api/auth/sign-in/email',{email:user.email,password:next})).status,200)
       assert.equal((await fresh.request('/api/workspace/v1/summary')).status,403)
-    })
-    await t.test('repeated denials from one viewer write at most one audit row per minute and keep the 403',async()=>{
-      const left=Number((await admin.query("SELECT extract(epoch FROM date_trunc('minute',now())+interval '1 minute'-now()) AS left")).rows[0].left);if(left<20)await new Promise(resolve=>setTimeout(resolve,left*1000+250))
-      const denials=async()=>Number((await admin.query("SELECT count(*) FROM sentinel_identity.security_audit WHERE action='workspace.denied' AND user_id=$1",[users.viewer.id])).rows[0].count)
-      const before=await denials()
-      for(let i=0;i<25;i++){
-        const denied=await users.viewer.client.request('/api/workspace/v1/operations')
-        assert.equal(denied.status,403);assert.deepEqual(await denied.json(),{error:{code:'ACCESS_DENIED',message:'Your workspace role does not allow this action'}})
-      }
-      assert.equal(await denials(),before+1)
-      const otherBefore=Number((await admin.query("SELECT count(*) FROM sentinel_identity.security_audit WHERE action='workspace.denied' AND user_id=$1",[users.analyst.id])).rows[0].count)
-      assert.equal((await users.analyst.client.request('/api/workspace/v1/operations')).status,403)
-      assert.equal(Number((await admin.query("SELECT count(*) FROM sentinel_identity.security_audit WHERE action='workspace.denied' AND user_id=$1",[users.analyst.id])).rows[0].count),otherBefore+1,'one user\'s throttle does not hide another user\'s denial')
     })
     await t.test('membership in a different workspace cannot unlock this installation',async()=>{
       const client=await signIn('admin');const other=randomUUID()
@@ -723,29 +763,6 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       const forged=(ip:string)=>new Client().request('/api/auth/sign-in/email',{email:`forged-${ip}@example.test`,password:'not-the-password-123'},{'cf-connecting-ip':ip})
       for(let i=0;i<30;i++)assert.equal((await forged(`192.0.2.${i+1}`)).status,401)
       assert.equal((await forged('192.0.2.200')).status,429,'without the trusted setting a forged header earns no separate allowance')
-    })
-    await t.test('a full security audit table raises a secret-free alert without blocking sign-in, MFA or denials',async()=>{
-      const auditCount=async()=>Number((await admin.query('SELECT count(*) FROM sentinel_identity.security_audit')).rows[0].count)
-      await admin.query('ALTER TABLE sentinel_identity.security_audit DISABLE TRIGGER identity_audit_capacity')
-      try {
-        await admin.query("INSERT INTO sentinel_identity.security_audit(action,user_id,success) SELECT 'synthetic.capacity_fill',NULL,true FROM generate_series(1,GREATEST(0,100000-(SELECT count(*) FROM sentinel_identity.security_audit)))")
-      } finally { await admin.query('ALTER TABLE sentinel_identity.security_audit ENABLE TRIGGER identity_audit_capacity') }
-      assert.equal(await auditCount(),100000)
-      const logged:string[]=[];const realError=console.error
-      console.error=(...args:unknown[])=>{logged.push(args.map(String).join(' '))}
-      try {
-        const client=await signIn('viewer')
-        const denied=await client.request('/api/workspace/v1/operations')
-        assert.equal(denied.status,403);assert.equal((await denied.json()).error.code,'ACCESS_DENIED')
-        assert.equal(await auditCount(),100000,'nothing was written past the cap')
-      } finally {
-        console.error=realError
-        await admin.query("DELETE FROM sentinel_identity.security_audit WHERE action='synthetic.capacity_fill'")
-      }
-      const alerts=logged.map(line=>{try{return JSON.parse(line) as Record<string,unknown>}catch{return null}}).filter(entry=>entry?.event==='security_audit.write_failed') as Record<string,unknown>[]
-      assert.deepEqual(new Set(alerts.map(alert=>alert.action)),new Set(['sign-in.email','mfa.verified','workspace.denied']))
-      for(const alert of alerts){assert.deepEqual(Object.keys(alert).sort(),['action','event','level','reason']);assert.equal(alert.level,'alert');assert.equal(alert.reason,'capacity')}
-      for(const line of logged)for(const secret of [users.viewer.id,users.viewer.email,users.viewer.password])assert.ok(!line.includes(secret),'alerts carry no user identifiers or credentials')
     })
     await t.test('shared auth budget rejects exhausted routes and security audit retains attribution',async()=>{
       const bucket=createHash('sha256').update('/sign-in/email').digest('hex')

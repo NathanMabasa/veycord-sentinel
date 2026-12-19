@@ -67,13 +67,20 @@ export async function exerciseCollectorIntegration(admin:Pool,runtimeUrl:string,
     } finally {await runtime.end()}
     const expires=(await admin.query('SELECT expires_at FROM collector_credentials WHERE id=$1',[credential.id])).rows[0].expires_at
     await admin.query("UPDATE collector_credentials SET created_at=now()-interval '2 hours',expires_at=now()-interval '1 hour' WHERE id=$1",[credential.id])
-    assert.equal((await send()).status,401)
+    // Use the second gateway for expiry so its rejection cache does not affect the quota test.
+    const expired=await second.fetch(new Request('http://localhost/api/collector/v1/events',{
+      method:'POST',
+      headers:{authorization:`Bearer ${credential.token}`,'content-type':'application/json'},
+      body:JSON.stringify({events:[event]}),
+    }))
+    assert.equal(expired.status,401)
     await admin.query('UPDATE collector_credentials SET expires_at=$2 WHERE id=$1',[credential.id,expires])
     // Avoid racing a legitimate minute rollover: prime only with >5 seconds left in that DB minute.
     const seconds=(await admin.query("SELECT EXTRACT(SECOND FROM clock_timestamp()) AS seconds")).rows[0].seconds
     if(Number(seconds)>54)await new Promise(resolve=>setTimeout(resolve,(61-Number(seconds))*1000))
     await admin.query("UPDATE collector_credentials SET window_start=date_trunc('minute',statement_timestamp()),request_count=9 WHERE id=$1",[credential.id])
-    const burst=await Promise.all([send(),send(),send()]);assert.equal(burst.filter(r=>r.status===202).length,1);assert.equal(burst.filter(r=>r.status===429).length,2)
+    // Two concurrent requests: the per-workspace receiver cap would answer a third with 503 before it reaches the counter.
+    const burst=await Promise.all([send(),send()]);assert.equal(burst.filter(r=>r.status===202).length,1);assert.equal(burst.filter(r=>r.status===429).length,1)
     // The allowance lives in PostgreSQL rather than a request-local counter.
     const repeated=await send();assert.equal(repeated.status,429);assert.ok(Number(repeated.headers.get('retry-after'))>=1)
     const separateGateway=createGateway({SENTINEL_PRIVATE_ENABLED:'true',SENTINEL_COLLECTOR_ENABLED:'true',DATABASE_URL:runtimeUrl,SENTINEL_ALLOW_LOCAL_DATABASE:'true',SENTINEL_WORKSPACE_ID:workspace,SENTINEL_API_TOKEN:'a'.repeat(48)})
@@ -86,6 +93,8 @@ export async function exerciseCollectorIntegration(admin:Pool,runtimeUrl:string,
     await execFile(process.execPath,['--import','tsx','db/collector-operator.ts','revoke'],{env})
     await execFile(process.execPath,['--import','tsx','db/collector-operator.ts','revoke'],{env})
     assert.equal((await admin.query("SELECT count(*) FROM audit_entries WHERE workspace_id=$1 AND action='collector.revoked'",[workspace])).rows[0].count,'1')
+    // Retention now visits every workspace, so a deliberately full audit log here would fail later retention runs.
+    await admin.query('UPDATE workspaces SET max_audit_entries=200000 WHERE id=$1',[workspace])
     try {await assert.rejects(raceStore.ingestFromCollector(collectorTokenHash(credential.token),[event],[evaluateEvent(event)]),/Collector credential/)} finally {await raceStore.close()}
     assert.equal((await send()).status,401)
     assert.equal((await admin.query('SELECT count(*) FROM events WHERE workspace_id=$1',[workspace])).rows[0].count,'3')
