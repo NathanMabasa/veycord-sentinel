@@ -50,14 +50,14 @@ async def main():
         await errorpage.unroute(re.compile(r'/src/App\.tsx(?:\?.*)?$'))
         await errorpage.get_by_role('button',name='Reload application').click()
         await errorpage.locator('.startup-screen').wait_for(state='hidden')
-        check('reload recovers after module failure',await errorpage.locator('.hero-editorial h1').is_visible())
+        check('reload recovers after module failure',await errorpage.locator('.vs-hero h1').is_visible())
         await failed.close()
 
         reduced=await browser.new_context(reduced_motion='reduce',viewport={'width':360,'height':800})
         reducedpage=await reduced.new_page()
         await reducedpage.goto(BASE,wait_until='networkidle')
         await reducedpage.locator('.startup-screen').wait_for(state='hidden')
-        check('reduced motion reaches visible content',await reducedpage.locator('.hero-editorial h1').is_visible())
+        check('reduced motion reaches visible content',await reducedpage.locator('.vs-hero h1').is_visible())
         await reduced.close()
 
         stalled=await browser.new_context(viewport={'width':390,'height':844})

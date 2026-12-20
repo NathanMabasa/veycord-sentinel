@@ -50,7 +50,7 @@ export function GetStartedPage() {
         <div className="onboarding-actions"><a href={`${appConfig.githubUrl}/blob/main/docs/PRIVATE-WORKSPACE.md`} target="_blank" rel="noreferrer"><BookOpen size={17} />Private setup guide <ExternalLink size={14} /></a><Link to="/integrations">Browse integrations <ArrowRight size={16} /></Link></div>
       </div><CommandBlock title="Run locally" value={localCommands} />
     </section>
-    <aside className="onboarding-boundary"><h2>Before using real security data</h2><p>Veycord is an early single-node service, not a managed multi-college SaaS. Account creation is invitation-only; an administrator issues each collector credential. <Link to="/security">Read the security status</Link> and <Link to="/roadmap">release roadmap</Link> before onboarding users.</p></aside>
+    <aside className="onboarding-boundary"><h2>Before using real security data</h2><p>Veycord is an early single-node service that you can use hosted or run yourself, and it is not yet production-ready. Each installation decides whether people can sign up or must be invited, and an administrator issues each collector credential. <Link to="/security">Read the security status</Link> and <Link to="/roadmap">release roadmap</Link> before onboarding users.</p></aside>
   </PageFrame>
 }
 
