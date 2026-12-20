@@ -12,32 +12,6 @@ const signUpUrl = "https://app.veycordsentinel.com/account?mode=signup";
 const signInUrl = "https://app.veycordsentinel.com/account";
 
 // The private application still renders this header around its account and workspace states.
-function SiteHeader() {
-  return (
-    <header className="site-header">
-      <Brand />
-      <nav aria-label="Main navigation">
-        <NavLink to="/workspace">Workspace</NavLink>
-        <NavLink to="/account">Account</NavLink>
-        <NavLink to="/integrations">Integrations</NavLink>
-      </nav>
-      <div className="site-actions">
-        <a href="https://veycordsentinel.com" className="button button-dark-outline">Veycord website <ExternalLink size={14} /></a>
-      </div>
-      <details className="mobile-site-nav">
-        <summary aria-label="Open navigation menu">
-          <Menu size={21} />
-        </summary>
-        <nav aria-label="Mobile navigation">
-          <NavLink to="/workspace">Workspace</NavLink>
-          <NavLink to="/account">Account</NavLink>
-          <NavLink to="/integrations">Integrations</NavLink>
-          <a href="https://veycordsentinel.com" className="button button-dark-outline">Veycord website <ExternalLink size={14} /></a>
-        </nav>
-      </details>
-    </header>
-  );
-}
 
 function PublicHeader() {
   return (
@@ -134,45 +108,6 @@ function GithubLink({ large = false }: { large?: boolean }) {
   );
 }
 
-function SiteFooter() {
-  return (
-    <footer className="site-footer">
-      <div className="footer-main">
-        <div>
-          <Brand placement="footer" />
-          <p>Open-source security for web app builders.</p>
-        </div>
-        <div className="footer-links">
-          <span>Platform</span>
-          <Link to="/product">Product</Link>
-          <Link to="/platform/data-pipelines">Data pipelines</Link>
-          <Link to="/platform/investigations">Investigations</Link>
-          <Link to="/platform/url-review">URL review</Link>
-          <Link to="/integrations">Integrations</Link>
-        </div>
-        <div className="footer-links">
-          <span>Resources</span>
-          <Link to="/docs">Documentation</Link>
-          <Link to="/blog">Field notes</Link>
-          <Link to="/threat-briefings">Threat briefings</Link>
-          <Link to="/roadmap">Roadmap</Link>
-          <Link to="/security">Security</Link>
-        </div>
-        <div className="footer-links">
-          <span>Veycord</span>
-          <Link to="/company">About Veycord</Link>
-          <Link to="/community">Community</Link>
-          <Link to="/demo">Try the demo</Link>
-          <GithubLink />
-        </div>
-      </div>
-      <div className="footer-bottom">
-        <span>Veycord Sentinel · Early development</span>
-        <span>Private workspaces · real event collection is configured by each workspace administrator.</span>
-      </div>
-    </footer>
-  );
-}
 
 function PublicFooter() {
   return (
@@ -353,6 +288,37 @@ export function ThreatBriefingsPage() {
   </PageFrame>;
 }
 
+function AppHeader() {
+  const links = [["/workspace", "Workspace"], ["/account", "Account"], ["/integrations", "Integrations"]];
+  return (
+    <header className="vs-header">
+      <Brand />
+      <nav className="vs-nav" aria-label="Main navigation">
+        {links.map(([to, label]) => <NavLink key={to} to={to}>{label}</NavLink>)}
+      </nav>
+      <div className="vs-header__actions">
+        <a href="https://veycordsentinel.com" className="vs-btn vs-btn--ghost">Veycord website <ExternalLink size={14} /></a>
+      </div>
+      <details className="vs-mobile-nav">
+        <summary aria-label="Open navigation menu"><Menu size={21} /></summary>
+        <nav aria-label="Mobile navigation">
+          {links.map(([to, label]) => <NavLink key={to} to={to}>{label}</NavLink>)}
+          <a href="https://veycordsentinel.com" className="vs-btn vs-btn--ghost">Veycord website <ExternalLink size={14} /></a>
+        </nav>
+      </details>
+    </header>
+  );
+}
+function AppFooter() {
+  return (
+    <footer className="vs-footer vs-footer--app">
+      <div className="vs-footer__bottom">
+        <span>Veycord Sentinel · Early development</span>
+        <span>Real event collection is configured by each workspace administrator.</span>
+      </div>
+    </footer>
+  );
+}
 export function PageFrame({
   eyebrow,
   title,
@@ -387,14 +353,13 @@ export function PageFrame({
     );
   }
   return (
-    <main className={`site-page${compact ? " site-page--workspace" : ""}`}>
-      <SiteHeader />
-      <section className={`inner-hero inner-hero--${routeClass}${visual ? " inner-hero--visual" : ""}`}>
-        <div className="inner-hero__copy"><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{lead}</p></div>
-        {visual && <div className="inner-hero__visual" aria-hidden="true">{visual}</div>}
+    <main className={`site-public site-app site-public--${routeClass}${compact ? " site-app--compact" : ""}`}>
+      <AppHeader />
+      <section className="vs-page-hero vs-page-hero--app">
+        <div className="vs-page-hero__copy"><h1>{title}</h1><p>{lead}</p></div>
       </section>
-      <div className={`inner-content inner-content--${routeClass}`}>{children}</div>
-      <SiteFooter />
+      <div className={`vs-page-content vs-page-content--${routeClass}`}>{children}</div>
+      <AppFooter />
     </main>
   );
 }

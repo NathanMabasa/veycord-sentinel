@@ -317,6 +317,12 @@ html:has(.site-public) { scroll-padding-top: 88px; }
 .site-public .vs-footer__links a:hover { color: var(--vs-text); }
 .site-public .vs-footer__bottom { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 24px; padding-top: 22px; border-top: 1px solid var(--vs-line); color: var(--vs-muted); font-size: 13px; }
 
+/* Signed-out application pages (account, workspace gates, operator) share the public frame. */
+.site-public .vs-page-hero--app { padding-block: clamp(40px, 6vw, 72px) clamp(28px, 4vw, 40px); }
+.site-public .vs-page-hero--app h1 { font-size: clamp(32px, 4vw, 48px); }
+.site-public .vs-footer--app { padding-top: 0; }
+.site-app--compact .vs-page-content { max-width: calc(1440px + 2 * var(--vs-gutter)); }
+
 /* Inner pages */
 .site-public .vs-page-hero { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: clamp(32px, 5vw, 64px); padding: clamp(56px, 8vw, 104px) var(--vs-edge) clamp(40px, 5vw, 64px); border-bottom: 1px solid var(--vs-line); }
 .site-public .vs-page-hero--visual { grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); }
