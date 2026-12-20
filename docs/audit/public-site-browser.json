@@ -9,71 +9,76 @@
         "scroll": 320,
         "offenders": [
           {
-            "tag": "SECTION",
-            "cls": "hero hero-editorial hero-panther",
-            "right": 320,
-            "client": 320,
-            "scroll": 409,
-            "text": "Open-source security for web app buildersUnderstand your web app\u2019s sec"
+            "tag": "B",
+            "cls": "",
+            "right": 220.078125,
+            "client": 109,
+            "scroll": 123,
+            "text": "user.role_changed"
           },
           {
-            "tag": "DIV",
-            "cls": "hero-panther__landscape",
-            "right": 408.82191467285156,
-            "client": 461,
-            "scroll": 461,
-            "text": ""
+            "tag": "SMALL",
+            "cls": "",
+            "right": 220.078125,
+            "client": 109,
+            "scroll": 219,
+            "text": "role=administrator \u00b7 user=guest-4"
           },
           {
-            "tag": "DIV",
-            "cls": "hero-wave",
-            "right": 329.59375,
-            "client": 339,
-            "scroll": 353,
-            "text": ""
+            "tag": "SMALL",
+            "cls": "",
+            "right": 262,
+            "client": 151,
+            "scroll": 185,
+            "text": "user=thabo \u00b7 reason=password"
           },
           {
-            "tag": "svg",
-            "cls": "svg",
-            "right": 343.15625,
-            "client": 353,
-            "scroll": 353,
-            "text": ""
+            "tag": "SMALL",
+            "cls": "",
+            "right": 262,
+            "client": 151,
+            "scroll": 205,
+            "text": "plugin=contact-form \u00b7 site=blog"
           },
           {
-            "tag": "path",
-            "cls": "svg",
-            "right": 343.15625,
-            "client": 0,
-            "scroll": 0,
-            "text": ""
+            "tag": "SMALL",
+            "cls": "",
+            "right": 262,
+            "client": 151,
+            "scroll": 159,
+            "text": "path=/admin \u00b7 status=403"
           },
           {
-            "tag": "path",
-            "cls": "svg",
-            "right": 351.9749937057495,
-            "client": 0,
-            "scroll": 0,
-            "text": ""
+            "tag": "SMALL",
+            "cls": "",
+            "right": 262,
+            "client": 151,
+            "scroll": 185,
+            "text": "user=amara \u00b7 source=shop-web"
           },
           {
-            "tag": "path",
-            "cls": "svg",
-            "right": 351.9749937057495,
-            "client": 0,
-            "scroll": 0,
-            "text": ""
+            "tag": "SPAN",
+            "cls": "vs-visually-hidden",
+            "right": 226.953125,
+            "client": 1,
+            "scroll": 121,
+            "text": " Send a check event"
           },
           {
-            "tag": "path",
-            "cls": "svg",
-            "right": 351.9749937057495,
-            "client": 0,
-            "scroll": 0,
-            "text": ""
+            "tag": "PRE",
+            "cls": "",
+            "right": 299,
+            "client": 278,
+            "scroll": 455,
+            "text": "curl -X POST \"$SENTINEL_URL/api/collector/v1/events\" \\\n  -H \"Authoriza"
           }
         ]
       }
+    },
+    {
+      "name": "/ automated accessibility at 320px",
+      "passed": true,
+      "detail": []
     },
     {
       "name": "/product renders at 320px without horizontal overflow",
@@ -82,48 +87,7 @@
         "status": 200,
         "width": 320,
         "scroll": 320,
-        "offenders": [
-          {
-            "tag": "DIV",
-            "cls": "preview-window",
-            "right": 294.40625,
-            "client": 272,
-            "scroll": 313,
-            "text": "Illustrative dashboard previewSynthetic workspaceOverviewSourcesEvents"
-          },
-          {
-            "tag": "DIV",
-            "cls": "preview-layout",
-            "right": 293.40625,
-            "client": 272,
-            "scroll": 313,
-            "text": "Synthetic workspaceOverviewSourcesEventsFindingsCasesRECENT ACTIVITYSi"
-          },
-          {
-            "tag": "DIV",
-            "cls": "preview-content",
-            "right": 293.40625,
-            "client": 272,
-            "scroll": 313,
-            "text": "RECENT ACTIVITYSignals, with context.Synthetic workspace preview \u00b7 not"
-          },
-          {
-            "tag": "DIV",
-            "cls": "preview-title",
-            "right": 283.40625,
-            "client": 252,
-            "scroll": 303,
-            "text": "RECENT ACTIVITYSignals, with context.Synthetic workspace preview \u00b7 not"
-          },
-          {
-            "tag": "SPAN",
-            "cls": "",
-            "right": 334.078125,
-            "client": 225,
-            "scroll": 225,
-            "text": "Synthetic workspace preview \u00b7 not live data"
-          }
-        ]
+        "offenders": []
       }
     },
     {
@@ -133,24 +97,7 @@
         "status": 200,
         "width": 320,
         "scroll": 320,
-        "offenders": [
-          {
-            "tag": "ASIDE",
-            "cls": "docs-toc",
-            "right": 300,
-            "client": 280,
-            "scroll": 344,
-            "text": "On this pageInstallConnect a sourceWordPressProduct limits"
-          },
-          {
-            "tag": "A",
-            "cls": "",
-            "right": 363.5625,
-            "client": 89,
-            "scroll": 89,
-            "text": "Product limits"
-          }
-        ]
+        "offenders": []
       }
     },
     {
@@ -170,7 +117,16 @@
         "status": 200,
         "width": 320,
         "scroll": 320,
-        "offenders": []
+        "offenders": [
+          {
+            "tag": "B",
+            "cls": "",
+            "right": 87.28125,
+            "client": 48,
+            "scroll": 79,
+            "text": "Application event collection"
+          }
+        ]
       }
     },
     {
@@ -363,71 +319,28 @@
         "scroll": 768,
         "offenders": [
           {
-            "tag": "SECTION",
-            "cls": "hero hero-editorial hero-panther",
-            "right": 768,
-            "client": 768,
-            "scroll": 899,
-            "text": "Open-source security for web app buildersUnderstand your web app\u2019s sec"
+            "tag": "SMALL",
+            "cls": "",
+            "right": 649.6875,
+            "client": 165,
+            "scroll": 219,
+            "text": "role=administrator \u00b7 user=guest-4"
           },
           {
-            "tag": "DIV",
-            "cls": "hero-panther__landscape",
-            "right": 856.77001953125,
-            "client": 876,
-            "scroll": 876,
-            "text": ""
-          },
-          {
-            "tag": "DIV",
-            "cls": "hero-wave",
-            "right": 791.03125,
-            "client": 814,
-            "scroll": 847,
-            "text": ""
-          },
-          {
-            "tag": "svg",
-            "cls": "svg",
-            "right": 823.59375,
-            "client": 847,
-            "scroll": 847,
-            "text": ""
-          },
-          {
-            "tag": "path",
-            "cls": "svg",
-            "right": 823.59375,
-            "client": 0,
-            "scroll": 0,
-            "text": ""
-          },
-          {
-            "tag": "path",
-            "cls": "svg",
-            "right": 844.7594108581543,
-            "client": 0,
-            "scroll": 0,
-            "text": ""
-          },
-          {
-            "tag": "path",
-            "cls": "svg",
-            "right": 844.7594108581543,
-            "client": 0,
-            "scroll": 0,
-            "text": ""
-          },
-          {
-            "tag": "path",
-            "cls": "svg",
-            "right": 844.7594108581543,
-            "client": 0,
-            "scroll": 0,
-            "text": ""
+            "tag": "SPAN",
+            "cls": "vs-visually-hidden",
+            "right": 656.5625,
+            "client": 1,
+            "scroll": 121,
+            "text": " Send a check event"
           }
         ]
       }
+    },
+    {
+      "name": "/ automated accessibility at 768px",
+      "passed": true,
+      "detail": []
     },
     {
       "name": "/product renders at 768px without horizontal overflow",
@@ -575,8 +488,8 @@
           {
             "tag": "TEXTAREA",
             "cls": "",
-            "right": 690.203125,
-            "client": 291,
+            "right": 728.609375,
+            "client": 330,
             "scroll": 684,
             "text": "git clone https://github.com/NathanMabasa/veycord-sentinel.git veycord"
           }
@@ -614,16 +527,16 @@
           {
             "tag": "TEXTAREA",
             "cls": "",
-            "right": 690.203125,
-            "client": 372,
+            "right": 728.609375,
+            "client": 449,
             "scroll": 608,
             "text": "# Run in Bash on your private machine. The key stays in this subshell."
           },
           {
             "tag": "TEXTAREA",
             "cls": "",
-            "right": 690.203125,
-            "client": 372,
+            "right": 728.609375,
+            "client": 449,
             "scroll": 608,
             "text": "# Run in Bash on your private machine. The key stays in this subshell."
           }
@@ -659,71 +572,28 @@
         "scroll": 1440,
         "offenders": [
           {
-            "tag": "SECTION",
-            "cls": "hero hero-editorial hero-panther",
-            "right": 1440,
-            "client": 1440,
-            "scroll": 1685,
-            "text": "Open-source security for web app buildersUnderstand your web app\u2019s sec"
+            "tag": "SMALL",
+            "cls": "",
+            "right": 687.703125,
+            "client": 201,
+            "scroll": 219,
+            "text": "role=administrator \u00b7 user=guest-4"
           },
           {
-            "tag": "DIV",
-            "cls": "hero-panther__landscape",
-            "right": 1606.4607543945312,
-            "client": 1642,
-            "scroll": 1642,
-            "text": ""
-          },
-          {
-            "tag": "DIV",
-            "cls": "hero-wave",
-            "right": 1483.1875,
-            "client": 1526,
-            "scroll": 1587,
-            "text": ""
-          },
-          {
-            "tag": "svg",
-            "cls": "svg",
-            "right": 1544.234375,
-            "client": 1587,
-            "scroll": 1587,
-            "text": ""
-          },
-          {
-            "tag": "path",
-            "cls": "svg",
-            "right": 1544.234375,
-            "client": 0,
-            "scroll": 0,
-            "text": ""
-          },
-          {
-            "tag": "path",
-            "cls": "svg",
-            "right": 1583.919921875,
-            "client": 0,
-            "scroll": 0,
-            "text": ""
-          },
-          {
-            "tag": "path",
-            "cls": "svg",
-            "right": 1583.919921875,
-            "client": 0,
-            "scroll": 0,
-            "text": ""
-          },
-          {
-            "tag": "path",
-            "cls": "svg",
-            "right": 1583.919921875,
-            "client": 0,
-            "scroll": 0,
-            "text": ""
+            "tag": "SPAN",
+            "cls": "vs-visually-hidden",
+            "right": 1246.953125,
+            "client": 1,
+            "scroll": 121,
+            "text": " Send a check event"
           }
         ]
       }
+    },
+    {
+      "name": "/ automated accessibility at 1440px",
+      "passed": true,
+      "detail": []
     },
     {
       "name": "/product renders at 1440px without horizontal overflow",
@@ -732,16 +602,7 @@
         "status": 200,
         "width": 1440,
         "scroll": 1440,
-        "offenders": [
-          {
-            "tag": "DIV",
-            "cls": "preview-title",
-            "right": 1288.40625,
-            "client": 296,
-            "scroll": 317,
-            "text": "RECENT ACTIVITYSignals, with context.Synthetic workspace preview \u00b7 not"
-          }
-        ]
+        "offenders": []
       }
     },
     {
@@ -848,8 +709,8 @@
           {
             "tag": "TEXTAREA",
             "cls": "",
-            "right": 1295,
-            "client": 551,
+            "right": 1319,
+            "client": 575,
             "scroll": 684,
             "text": "git clone https://github.com/NathanMabasa/veycord-sentinel.git veycord"
           }
@@ -912,6 +773,31 @@
       "detail": null
     },
     {
+      "name": "homepage primary action opens app sign-up",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "product tour tabs follow the arrow-key tab pattern",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "reduced motion keeps the synthetic preview static",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "preview updates when motion is allowed",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "pausing stops the preview updating (WCAG 2.2.2)",
+      "passed": true,
+      "detail": null
+    },
+    {
       "name": "public API explorer filters actual fixture responses",
       "passed": true,
       "detail": null
@@ -935,12 +821,12 @@
       "name": "homepage text link stays inside 320px with enlarged text without squashing its icon",
       "passed": true,
       "detail": {
-        "right": 169.578125,
+        "right": 164.859375,
         "width": 320,
         "scroll": 320,
         "iconWidth": 15,
         "iconSize": 15,
-        "iconRight": 169.578125
+        "iconRight": 164.859375
       }
     },
     {
@@ -948,7 +834,7 @@
       "passed": true,
       "detail": {
         "right": 279,
-        "textRight": 243.21875,
+        "textRight": 243.578125,
         "scroll": 320,
         "whiteSpace": "normal"
       }
