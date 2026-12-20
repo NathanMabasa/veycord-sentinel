@@ -2,6 +2,19 @@
 
 This document is the working visual and interaction standard for the public website and private application. Use SentinelOne as a reference for craft and page composition, while keeping Veycord’s identity, product scope, and South African origin distinct.
 
+## Public website direction (2026-12-20, supersedes the public-site rules below)
+
+The owner asked for a site that feels alive and product-led, in the spirit of the current Neon and Vercel sites: show the product instead of describing it. Use those sites for register and layout only; never copy their copy, logos, artwork or claims.
+
+- **Audience and action:** small teams and South African businesses that run web apps or WordPress sites. The single primary action is **Sign up** (app sign-up), filled in Veycord orange; **Try the demo** is the secondary action.
+- **Surfaces:** flat near-black canvas `#08090C`, panels `#0E1014` and `#14171C`, hairlines `#1E2229` and `#2B3039`. Text `#F4F5F7`, copy `#A3A9B4` (8.4:1), muted `#848B97` (5.6:1). No gradients, glows or background washes.
+- **Accent:** Veycord orange `#FF6A00` (6.9:1 on the canvas) for the primary button fill, live data, icons in links and focus rings. Green and amber appear only as data states inside product panels.
+- **Headings:** no label pills, eyebrows, dots or accent bars above or inside headings. Hierarchy comes from two tones: a bright lead sentence followed by a muted continuation. Mono type is for data, timestamps and code.
+- **Product rail:** under the home hero, four panels step down like a staircase on wide screens: a dot-matrix events chart, a live event feed that flags one event and explains it, a case checklist and a collector log. All values are synthetic and labelled. The rail updates every 1.8 seconds, has a visible Pause control (WCAG 2.2.2) and stays static when `prefers-reduced-motion` is set.
+- **Product tour:** an ARIA tabs pattern (Connect, Review, Follow up) with arrow-key, Home and End support. Connect shows the real collector request with a copy button; the request must match `docs/WEB-APP-INTEGRATION.md`.
+- **Logo:** the original lockup with `screen` blending on the dark canvas.
+- **Implementation:** public rules live in `src/features/site/site-public.css` under `.site-public`, which only the public build renders; the interactive pieces live in `src/features/site/HomeShowcase.tsx`. The private app keeps `.site-page` and its existing styles. No GSAP on the public site.
+
 ## Reference review
 
 Reviewed 12 December 2026:
@@ -99,7 +112,7 @@ Keep the existing task-based navigation and server authorization. Use a quiet ca
 
 ## Page-specific visual language
 
-- **Home:** original Veycord charcoal/orange signal landscape, visible but slow GSAP movement, one staggered entrance, and a wide placeholder beneath centered copy. Keep the placeholder typographic and clearly unfinished; do not draw a fake chart, skeleton controls, counts, or findings. Replace it with a real dashboard capture after the app overview is finished.
+- **Home (superseded 2026-12-20 for the public site, see above):** original Veycord charcoal/orange signal landscape, visible but slow GSAP movement, one staggered entrance, and a wide placeholder beneath centered copy. Keep the placeholder typographic and clearly unfinished; do not draw a fake chart, skeleton controls, counts, or findings. Replace it with a real dashboard capture after the app overview is finished.
 - **Data pipelines:** show a source, a bounded event path, and a workspace destination. Avoid a generic orbital graphic.
 - **Investigations:** show a finding linked to the event evidence and a case record. Avoid abstract network art without labeled meaning.
 - **URL review:** depict the URL text being inspected and the explanation returned. Do not portray a safety verdict or external scan.
@@ -109,7 +122,7 @@ Keep the existing task-based navigation and server authorization. Use a quiet ca
 
 ## Motion and interaction
 
-- Use the existing GSAP dependency only for the public hero’s signal artwork and its first entrance. Keep movement slow and behind readable content, but visible enough to give the hero a cinematic sense of depth.
+- Superseded 2026-12-20 for the public site (CSS entrance only, see above). Earlier rule: use the existing GSAP dependency only for the public hero’s signal artwork and its first entrance. Keep movement slow and behind readable content, but visible enough to give the hero a cinematic sense of depth.
 - Honor `prefers-reduced-motion`. Do not animate operational charts, tables, severity states, or background decoration in the private app.
 - Use movement to explain a relationship or confirm a user action. Avoid repeating fade-and-rise entrances on every section and avoid continuous floating cards.
 - Navigation, links, tabs, and controls must be keyboard accessible, visibly focused, and usable on touch screens. Provide a clear mobile navigation drawer.
