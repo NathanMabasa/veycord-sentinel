@@ -76,6 +76,7 @@ html:has(.site-public) { scroll-padding-top: 88px; }
 .site-public .vs-btn--large { min-height: 50px; padding: 13px 24px; font-size: 16px; }
 .site-public .vs-btn--primary, .site-public .button-primary { background: var(--vs-orange); color: var(--vs-bg); }
 .site-public .vs-btn--primary:hover, .site-public .button-primary:hover { background: var(--vs-orange-hover); }
+.site-public .vs-btn--primary svg, .site-public .button.button-primary svg { color: currentColor !important; }
 .site-public .vs-btn--ghost, .site-public .button-dark-outline, .site-public .button-outline { background: transparent; border-color: var(--vs-line-strong); color: var(--vs-text); }
 .site-public .vs-btn--ghost:hover, .site-public .button-dark-outline:hover, .site-public .button-outline:hover { border-color: var(--vs-muted); background: var(--vs-raised); }
 .site-public .vs-more,
