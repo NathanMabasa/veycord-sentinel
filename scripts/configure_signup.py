@@ -1,5 +1,5 @@
 """Ask for the sign-up settings and write them into a runtime file. Secrets are typed hidden and never printed."""
-import getpass, json, os, re, stat, sys, tempfile, urllib.parse, urllib.request
+import getpass, json, os, re, sys, tempfile, urllib.parse, urllib.request
 from pathlib import Path
 
 FIELDS = [
@@ -20,10 +20,9 @@ def merge(text, values):
     return '\n'.join(kept + [f"{name}='{value}'" for name, value in values.items()]) + '\n'
 
 def write(path, text):
-    metadata = path.stat()
     descriptor, temporary = tempfile.mkstemp(prefix=path.name + '.', dir=str(path.parent))
     try:
-        os.fchmod(descriptor, stat.S_IMODE(metadata.st_mode))
+        os.fchmod(descriptor, 0o600)
         with os.fdopen(descriptor, 'w') as output:
             output.write(text)
             output.flush()

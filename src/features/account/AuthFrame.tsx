@@ -4,7 +4,7 @@ import Brand from '../../components/Brand'
 
 /** Bright lead and muted continuation, the public site's heading pattern. */
 export function AuthHeading({ lead, rest }: { lead: string; rest?: string }) {
-  return <h1 className="auth-heading">{lead}{rest && <> <span>{rest}</span></>}</h1>
+  return <h1 className="auth-heading" tabIndex={-1}>{lead}{rest && <> <span>{rest}</span></>}</h1>
 }
 
 const STEPS = ['Account', 'Confirm email', 'Authenticator'] as const
@@ -80,6 +80,13 @@ function DotPicture({ step }: { step: AuthStep }) {
 export function AuthFrame({ step, children }: { step: AuthStep; children: ReactNode }) {
   const { title, caption } = PICTURES[step]
   useEffect(() => { document.title = `${title} | Veycord Sentinel` }, [title])
+  const shown = useRef(step)
+  useEffect(() => {
+    if (shown.current === step) return
+    shown.current = step
+    // The control that was focused is gone after a step change; a field that focused itself keeps focus.
+    if (!(document.activeElement instanceof HTMLInputElement)) document.querySelector<HTMLElement>('.auth-heading')?.focus()
+  }, [step])
   return <main className="site-public auth-page">
     <header className="auth-top">
       <Brand />

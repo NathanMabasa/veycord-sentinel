@@ -20,11 +20,11 @@ OPEN = {'signupEnabled': True, 'openSignup': True, 'passwordResetEnabled': True,
 CLOSED = {'signupEnabled': False, 'openSignup': False, 'passwordResetEnabled': False, 'termsVersion': 'synthetic', 'turnstileSiteKey': None}
 SESSION = {'name': 'Thandi', 'email': 'thandi@example.test', 'enrolled': False, 'mfa': False, 'role': None, 'workspaceId': None, 'workspaces': []}
 
-def open_page(browser, config, width=1440, height=900, motion='reduce', turnstile='ok'):
+def open_page(browser, config, width=1440, height=900, motion='reduce', turnstile='ok', fail=(), session=None):
     context = browser.new_context(viewport={'width': width, 'height': height}, reduced_motion=motion)
     page = context.new_page()
     page.on('pageerror', lambda error: errors.append(str(error)))
-    state = {'session': None, 'posts': []}
+    state = {'session': session, 'posts': []}
     def reply(route, data, status=200):
         route.fulfill(status=status, content_type='application/json', body=json.dumps(data))
     def auth(route):
@@ -34,6 +34,7 @@ def open_page(browser, config, width=1440, height=900, motion='reduce', turnstil
         if path == '/sign-in/email': state['session'] = SESSION
         if path == '/two-factor/enable':
             return reply(route, {'totpURI': 'otpauth://totp/Veycord%20Sentinel:thandi@example.test?secret=JBSWY3DPEHPK3PXP&issuer=Veycord%20Sentinel', 'backupCodes': [f'synth-code{n}' for n in range(8)]})
+        if path in fail: return reply(route, {'error': {'message': 'This link has expired.'}}, 400)
         reply(route, {'ok': True})
     page.route('**/api/auth/**', auth)
     page.route('**/api/session/v1*', lambda route: reply(route, {'data': state['session']}))
@@ -63,14 +64,13 @@ with sync_playwright() as p:
     check('the bot check is bound to sign-up', page.evaluate('window.__turnstile.action') == 'signup')
     create.click()
     expect(page.get_by_role('heading', level=1, name='Check your inbox. Confirm your email to continue.', exact=True)).to_be_visible()
+    check('focus moves to the new step', page.evaluate("document.activeElement.classList.contains('auth-heading')"))
     path, body = state['posts'][-1]
     check('sign-up sends the bot-check token', path == '/sign-up/email' and body['turnstileToken'] == 'synthetic-token')
     check('sign-up sends the accepted Terms version', body['acceptedTerms'] == 'synthetic')
     check('an empty team name gets a sensible default', body['workspaceName'] == "Thandi's workspace")
     page.screenshot(path=str(output / 'inbox-1440.png'))
 
-    page.goto(origin + '/account#confirm-email=synthetic-token', wait_until='networkidle')
-    page.reload(wait_until='networkidle')
     page.goto(origin + '/account', wait_until='networkidle')
     page.get_by_label('Email address', exact=True).fill('thandi@example.test')
     page.get_by_label('Password', exact=True).fill(PASSWORD)
@@ -92,6 +92,37 @@ with sync_playwright() as p:
             page.screenshot(path=str(output / f'{mode}-{width}.png'), full_page=True)
             page.context.close()
 
+    page, state = open_page(browser, OPEN)
+    page.goto(origin + '/account#invite=' + 'A' * 43, wait_until='networkidle')
+    page.get_by_label('Your name', exact=True).fill('Thandi')
+    page.get_by_label('Invited email address', exact=True).fill('thandi@example.test')
+    page.get_by_label('Create a password', exact=True).fill(PASSWORD)
+    page.get_by_role('button', name='Accept invitation', exact=True).click()
+    expect(page.get_by_role('heading', level=1, name='Check your inbox. Confirm your email to continue.', exact=True)).to_be_visible()
+    check('an invited person also sees what to do next', state['posts'][-1][1]['inviteToken'] == 'A' * 43)
+    page.context.close()
+
+    page, _ = open_page(browser, OPEN, fail=('/confirm-email',))
+    page.goto(origin + '/account#confirm-email=synthetic-token', wait_until='networkidle')
+    page.get_by_role('button', name='Confirm email', exact=True).click()
+    expect(page.get_by_role('alert')).to_contain_text('expired')
+    page.get_by_role('button', name='Sign up again', exact=True).click()
+    expect(page.get_by_label('Work email address', exact=True)).to_be_visible()
+    check('an expired confirmation link has a way out', True)
+    page.context.close()
+
+    member = {**SESSION, 'enrolled': True, 'mfa': True}
+    page, _ = open_page(browser, OPEN, fail=('/reset-password',), session=member)
+    page.goto(origin + '/account#reset-password=synthetic-token', wait_until='networkidle')
+    page.get_by_label('New password', exact=True).fill(PASSWORD)
+    check('a reset link opens even while signed in', True)
+    page.get_by_role('button', name='Set new password', exact=True).click()
+    expect(page.get_by_role('alert')).to_contain_text('expired')
+    page.get_by_role('button', name='sign in', exact=True).click()
+    expect(page.get_by_label('New password', exact=True)).to_have_count(0)
+    check('an expired reset link has a way out', True)
+    page.context.close()
+
     page, _ = open_page(browser, CLOSED)
     page.goto(origin + '/account?mode=signup', wait_until='networkidle')
     expect(page.get_by_role('heading', level=1, name='Sign-up is closed. For now.', exact=True)).to_be_visible()
@@ -104,6 +135,10 @@ with sync_playwright() as p:
     page.goto(origin + '/account?mode=signup', wait_until='networkidle')
     expect(page.get_by_role('alert')).to_contain_text('The security check could not load.')
     check('a blocked bot check explains itself and cannot be skipped', page.locator('form button.button-primary').first.is_disabled())
+    page.get_by_role('button', name='Sign in', exact=True).click()
+    page.get_by_role('button', name='Create an account', exact=True).click()
+    expect(page.get_by_role('alert')).to_contain_text('The security check could not load.')
+    check('returning to the form retries the bot check', True)
     page.context.close()
 
     page, _ = open_page(browser, OPEN, motion='no-preference')

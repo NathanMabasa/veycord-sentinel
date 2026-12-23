@@ -14,11 +14,11 @@ class ConfigureSignup(unittest.TestCase):
             self.assertFalse(setup.validate('SENTINEL_TURNSTILE_SECRET', bad))
         self.assertTrue(setup.validate('SENTINEL_TURNSTILE_SECRET', '0x' + 'a' * 33))
 
-    def test_write_keeps_private_permissions(self):
+    def test_write_makes_the_file_private(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'runtime'
             path.write_text('A=1\n')
-            path.chmod(0o600)
+            path.chmod(0o644)
             setup.write(path, 'A=2\n')
             self.assertEqual((path.read_text(), path.stat().st_mode & 0o777, os.listdir(folder)), ('A=2\n', 0o600, ['runtime']))
 
