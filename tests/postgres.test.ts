@@ -478,10 +478,13 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       }
       await admin.query("UPDATE events SET received_at = now() - interval '31 days' WHERE workspace_id = ANY($1::uuid[])", [[selfServiceWorkspaceId, fullAuditWorkspaceId]])
       await admin.query('UPDATE workspaces SET max_audit_entries = (SELECT count(*) FROM audit_entries WHERE workspace_id = $1) WHERE id = $1', [fullAuditWorkspaceId])
+      // More than one batch, so the run has to continue until nothing is left.
+      await admin.query(`INSERT INTO events (id, workspace_id, event_id, timestamp, event, source, host, severity, attributes, quota_bytes, received_at)
+        SELECT gen_random_uuid(), $1, 'old-' || n, now() - interval '40 days', 'old.event', 'synthetic', 'synthetic', 'low', '{}'::jsonb, 100, now() - interval '40 days' FROM generate_series(1, 5200) n`, [selfServiceWorkspaceId])
       const allWorkspacesRun = await execFile(process.execPath, ['--import', 'tsx', 'db/retention.ts', '--apply'], { cwd: process.cwd(), env: retentionEnv })
         .then(() => assert.fail('a refused workspace must make the run exit non-zero'), (error: { stdout: string }) => JSON.parse(error.stdout) as RetentionRun)
       assert.equal(allWorkspacesRun.failedWorkspaces, 1)
-      assert.equal(retentionFor(allWorkspacesRun, selfServiceWorkspaceId).deletedEvents, 1)
+      assert.equal(retentionFor(allWorkspacesRun, selfServiceWorkspaceId).deletedEvents, 5201)
       assert.match(String((allWorkspacesRun.workspaces.find((entry) => entry.workspaceId === fullAuditWorkspaceId) as { error?: string }).error), /^Audit capacity reached/)
       assert.ok(retentionFor(allWorkspacesRun, workspaceId))
       for (const [id, events, audited] of [[selfServiceWorkspaceId, 0, true], [fullAuditWorkspaceId, 1, false]] as const) {
@@ -491,6 +494,15 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
           assert.equal((await tenantStore.listAudit(100)).some((entry) => entry.action === 'retention.applied'), audited)
         } finally { await tenantStore.close() }
       }
+      // Room for one more log entry: the first batch is deleted, the second is refused, and the report must say so.
+      await admin.query('UPDATE workspaces SET max_audit_entries = (SELECT count(*) + 1 FROM audit_entries WHERE workspace_id = $1) WHERE id = $1', [fullAuditWorkspaceId])
+      await admin.query(`INSERT INTO events (id, workspace_id, event_id, timestamp, event, source, host, severity, attributes, quota_bytes, received_at)
+        SELECT gen_random_uuid(), $1, 'old-' || n, now() - interval '40 days', 'old.event', 'synthetic', 'synthetic', 'low', '{}'::jsonb, 100, now() - interval '40 days' FROM generate_series(1, 5200) n`, [fullAuditWorkspaceId])
+      const partialRun = await execFile(process.execPath, ['--import', 'tsx', 'db/retention.ts', '--apply'], { cwd: process.cwd(), env: retentionEnv })
+        .then(() => assert.fail('a run that stopped halfway must exit non-zero'), (error: { stdout: string }) => JSON.parse(error.stdout) as RetentionRun)
+      const partial = partialRun.workspaces.find((entry) => entry.workspaceId === fullAuditWorkspaceId) as { error?: string; deletedEvents?: number }
+      assert.match(String(partial.error), /^Audit capacity reached/)
+      assert.equal(partial.deletedEvents, 5000)
       await admin.query('UPDATE workspaces SET max_audit_entries = 200000 WHERE id = $1', [fullAuditWorkspaceId])
 
       const retentionRaceStore = new PostgresStore({ connectionString: runtimeUrl, workspaceId: retentionRaceWorkspaceId, allowLocalInsecure: true })
