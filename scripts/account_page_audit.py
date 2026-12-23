@@ -1,0 +1,157 @@
+"""Sign-in and sign-up page checks. The identity API and Turnstile are simulated; nothing leaves this machine."""
+import json, os
+from pathlib import Path
+from urllib.parse import urlparse
+from playwright.sync_api import sync_playwright, expect
+
+origin = os.environ.get('VEYCORD_APP_AUDIT_URL', 'http://127.0.0.1:5173')
+if urlparse(origin).hostname not in ('127.0.0.1', 'localhost'):
+    raise SystemExit('The account page audit runs against a local app only')
+output = Path(os.environ.get('VEYCORD_ACCOUNT_EVIDENCE', '.data/account-page'))
+output.mkdir(parents=True, exist_ok=True)
+checks, errors = [], []
+def check(name, passed):
+    checks.append(name)
+    assert passed, name
+
+PASSWORD = 'synthetic words for this test'
+TURNSTILE = '''window.turnstile={render:(el,o)=>{window.__turnstile={action:o.action,appearance:o.appearance};setTimeout(()=>o.callback('synthetic-token'),60);return 'w'},remove:()=>{}}'''
+OPEN = {'signupEnabled': True, 'openSignup': True, 'passwordResetEnabled': True, 'termsVersion': 'synthetic', 'turnstileSiteKey': 'synthetic-site-key-0000'}
+CLOSED = {'signupEnabled': False, 'openSignup': False, 'passwordResetEnabled': False, 'termsVersion': 'synthetic', 'turnstileSiteKey': None}
+SESSION = {'name': 'Thandi', 'email': 'thandi@example.test', 'enrolled': False, 'mfa': False, 'role': None, 'workspaceId': None, 'workspaces': []}
+
+def open_page(browser, config, width=1440, height=900, motion='reduce', turnstile='ok', fail=(), session=None):
+    context = browser.new_context(viewport={'width': width, 'height': height}, reduced_motion=motion)
+    page = context.new_page()
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    state = {'session': session, 'posts': []}
+    def reply(route, data, status=200):
+        route.fulfill(status=status, content_type='application/json', body=json.dumps(data))
+    def auth(route):
+        path = urlparse(route.request.url).path.removeprefix('/api/auth')
+        if path == '/config': return reply(route, {'data': config})
+        state['posts'].append((path, route.request.post_data_json))
+        if path == '/sign-in/email': state['session'] = SESSION
+        if path == '/two-factor/enable':
+            return reply(route, {'totpURI': 'otpauth://totp/Veycord%20Sentinel:thandi@example.test?secret=JBSWY3DPEHPK3PXP&issuer=Veycord%20Sentinel', 'backupCodes': [f'synth-code{n}' for n in range(8)]})
+        if path in fail: return reply(route, {'error': {'message': 'This link has expired.'}}, 400)
+        reply(route, {'ok': True})
+    page.route('**/api/auth/**', auth)
+    page.route('**/api/session/v1*', lambda route: reply(route, {'data': state['session']}))
+    page.route('https://challenges.cloudflare.com/**', lambda route: route.abort() if turnstile == 'blocked' else route.fulfill(content_type='text/javascript', body=TURNSTILE))
+    return page, state
+
+def fits(page, width):
+    return page.evaluate('document.documentElement.scrollWidth') <= width + 1
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(headless=True)
+
+    page, state = open_page(browser, OPEN)
+    page.goto(origin + '/account', wait_until='networkidle')
+    expect(page.get_by_role('heading', level=1, name='Welcome back. Sign in to your workspace.', exact=True)).to_be_visible()
+    check('no sample findings on the sign-in page', 'VC-002' not in page.locator('body').inner_text())
+    page.screenshot(path=str(output / 'login-1440.png'))
+    page.get_by_role('button', name='Create an account', exact=True).click()
+    page.get_by_label('Your name', exact=True).fill('Thandi')
+    page.get_by_label('Work email address', exact=True).fill('thandi@example.test')
+    page.get_by_label('Create a password', exact=True).fill(PASSWORD)
+    page.get_by_role('checkbox').check()
+    create = page.get_by_role('button', name='Create account', exact=True)
+    expect(create).to_be_enabled()
+    page.screenshot(path=str(output / 'signup-1440.png'))
+    check('the bot check stays hidden unless it needs a person', page.evaluate('window.__turnstile.appearance') == 'interaction-only')
+    check('the bot check is bound to sign-up', page.evaluate('window.__turnstile.action') == 'signup')
+    create.click()
+    expect(page.get_by_role('heading', level=1, name='Check your inbox. Confirm your email to continue.', exact=True)).to_be_visible()
+    check('focus moves to the new step', page.evaluate("document.activeElement.classList.contains('auth-heading')"))
+    path, body = state['posts'][-1]
+    check('sign-up sends the bot-check token', path == '/sign-up/email' and body['turnstileToken'] == 'synthetic-token')
+    check('sign-up sends the accepted Terms version', body['acceptedTerms'] == 'synthetic')
+    check('an empty team name gets a sensible default', body['workspaceName'] == "Thandi's workspace")
+    page.screenshot(path=str(output / 'inbox-1440.png'))
+
+    page.goto(origin + '/account', wait_until='networkidle')
+    page.get_by_label('Email address', exact=True).fill('thandi@example.test')
+    page.get_by_label('Password', exact=True).fill(PASSWORD)
+    page.keyboard.press('Enter')
+    expect(page.get_by_role('img', name='Authenticator setup code', exact=True)).to_be_visible()
+    check('authenticator setup reuses the password just entered', state['posts'][-1][0] == '/two-factor/enable' and state['posts'][-1][1]['password'] == PASSWORD)
+    verify = page.get_by_role('button', name='Verify authenticator', exact=True)
+    check('recovery codes must be saved first', verify.is_disabled())
+    page.get_by_label('I have saved these recovery codes privately').check()
+    check('saving the codes unlocks verification', verify.is_enabled())
+    page.screenshot(path=str(output / 'authenticator-1440.png'), full_page=True)
+    page.context.close()
+
+    for width in (1024, 768, 390, 320):
+        for mode in ('login', 'signup'):
+            page, _ = open_page(browser, OPEN, width, 844)
+            page.goto(f'{origin}/account?mode={mode}', wait_until='networkidle')
+            check(f'{mode} fits {width}px', fits(page, width))
+            page.screenshot(path=str(output / f'{mode}-{width}.png'), full_page=True)
+            page.context.close()
+
+    page, state = open_page(browser, OPEN)
+    page.goto(origin + '/account#invite=' + 'A' * 43, wait_until='networkidle')
+    page.get_by_label('Your name', exact=True).fill('Thandi')
+    page.get_by_label('Invited email address', exact=True).fill('thandi@example.test')
+    page.get_by_label('Create a password', exact=True).fill(PASSWORD)
+    page.get_by_role('button', name='Accept invitation', exact=True).click()
+    expect(page.get_by_role('heading', level=1, name='Check your inbox. Confirm your email to continue.', exact=True)).to_be_visible()
+    check('an invited person also sees what to do next', state['posts'][-1][1]['inviteToken'] == 'A' * 43)
+    page.context.close()
+
+    page, _ = open_page(browser, OPEN, fail=('/confirm-email',))
+    page.goto(origin + '/account#confirm-email=synthetic-token', wait_until='networkidle')
+    page.get_by_role('button', name='Confirm email', exact=True).click()
+    expect(page.get_by_role('alert')).to_contain_text('expired')
+    page.get_by_role('button', name='Sign up again', exact=True).click()
+    expect(page.get_by_label('Work email address', exact=True)).to_be_visible()
+    check('an expired confirmation link has a way out', True)
+    page.context.close()
+
+    member = {**SESSION, 'enrolled': True, 'mfa': True}
+    page, _ = open_page(browser, OPEN, fail=('/reset-password',), session=member)
+    page.goto(origin + '/account#reset-password=synthetic-token', wait_until='networkidle')
+    page.get_by_label('New password', exact=True).fill(PASSWORD)
+    check('a reset link opens even while signed in', True)
+    page.get_by_role('button', name='Set new password', exact=True).click()
+    expect(page.get_by_role('alert')).to_contain_text('expired')
+    page.get_by_role('button', name='sign in', exact=True).click()
+    expect(page.get_by_label('New password', exact=True)).to_have_count(0)
+    check('an expired reset link has a way out', True)
+    page.context.close()
+
+    page, _ = open_page(browser, CLOSED)
+    page.goto(origin + '/account?mode=signup', wait_until='networkidle')
+    expect(page.get_by_role('heading', level=1, name='Sign-up is closed. For now.', exact=True)).to_be_visible()
+    page.get_by_role('button', name='Sign in', exact=True).click()
+    expect(page.get_by_label('Password', exact=True)).to_be_visible()
+    check('closed sign-up still leads to sign-in', True)
+    page.context.close()
+
+    page, _ = open_page(browser, OPEN, turnstile='blocked')
+    page.goto(origin + '/account?mode=signup', wait_until='networkidle')
+    expect(page.get_by_role('alert')).to_contain_text('The security check could not load.')
+    check('a blocked bot check explains itself and cannot be skipped', page.locator('form button.button-primary').first.is_disabled())
+    page.get_by_role('button', name='Sign in', exact=True).click()
+    page.get_by_role('button', name='Create an account', exact=True).click()
+    expect(page.get_by_role('alert')).to_contain_text('The security check could not load.')
+    check('returning to the form retries the bot check', True)
+    page.context.close()
+
+    page, _ = open_page(browser, OPEN, motion='no-preference')
+    page.goto(origin + '/account', wait_until='networkidle')
+    check('no animation loops', page.evaluate("document.getAnimations().every(a=>Number.isFinite(a.effect.getComputedTiming().endTime))"))
+    page.get_by_role('button', name='Create an account', exact=True).click()
+    check('the picture rearranges when the step changes', page.evaluate("document.getAnimations().some(a=>a.animationName==='auth-dot-lit')"))
+    page.context.close()
+    page, _ = open_page(browser, OPEN)
+    page.goto(origin + '/account', wait_until='networkidle')
+    page.get_by_role('button', name='Create an account', exact=True).click()
+    check('reduced motion stops the picture moving', page.evaluate("document.getAnimations().filter(a=>(a.animationName||'').startsWith('auth-dot')).length") == 0)
+    page.context.close()
+    check('no browser errors', not errors)
+    browser.close()
+print(json.dumps({'passed': True, 'checks': len(checks)}))

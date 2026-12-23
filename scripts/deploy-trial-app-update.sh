@@ -140,16 +140,21 @@ if [[ "$state" != healthy ]]; then
 fi
 
 login_status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://app.veycordsentinel.com/account)
+# Sign-up must come back exactly as the settings file says: never open by accident, never silently closed.
+expected_signup=false
+grep -Eq "^SENTINEL_OPEN_SIGNUP=['\"]?true['\"]?$" .env.runtime && expected_signup=true
 auth_config=$(curl -sS --max-time 20 https://app.veycordsentinel.com/api/auth/config)
 favicon_headers=$(curl -sS -D - -o /dev/null --max-time 20 "https://app.veycordsentinel.com/favicon.svg?deploy_check=$(date +%s)")
 favicon_type=$(printf '%s\n' "$favicon_headers" | awk 'tolower($1) == "content-type:" { print tolower($2); exit }')
-if [[ "$login_status" != 200 || "$favicon_type" != image/svg+xml* ]] || ! AUTH_CONFIG="$auth_config" python3 - <<'PY'
+if [[ "$login_status" != 200 || "$favicon_type" != image/svg+xml* ]] || ! AUTH_CONFIG="$auth_config" EXPECTED_SIGNUP="$expected_signup" python3 - <<'PY'
 import json
 import os
 try:
     config = json.loads(os.environ['AUTH_CONFIG'])['data']
     assert isinstance(config, dict)
-    assert config.get('openSignup') is False
+    expected = os.environ['EXPECTED_SIGNUP'] == 'true'
+    assert config.get('openSignup') is expected
+    assert not expected or config.get('turnstileSiteKey')
 except (KeyError, TypeError, ValueError, AssertionError):
     raise SystemExit(1)
 PY
@@ -161,4 +166,4 @@ fi
 deploy_ok=1
 printf 'Private app deployment healthy. Login HTTP %s; favicon type %s. Private pre-migration backup: %s\n' \
   "$login_status" "$favicon_type" "$backup_file"
-echo "Collector intake is enabled with the existing per-credential limits. Keep access invitation-only and use synthetic data for the trial."
+echo "Collector intake is enabled with the existing per-credential limits. Open sign-up: $expected_signup. Use synthetic data for the trial."
