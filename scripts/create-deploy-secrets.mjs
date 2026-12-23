@@ -10,6 +10,7 @@ const invitationDir = resolve(root, '.data/invitations');
 const adminPassword = randomBytes(48).toString('base64url');
 const appPassword = randomBytes(48).toString('base64url');
 const identityPassword = randomBytes(48).toString('base64url');
+const endpointPassword = randomBytes(48).toString('base64url');
 const apiToken = randomBytes(48).toString('base64url');
 const authSecret = randomBytes(48).toString('base64url');
 const workspaceId = randomUUID();
@@ -24,6 +25,7 @@ const files = new Map([
     'SENTINEL_ALLOW_LOCAL_DATABASE=true',
     `SENTINEL_APP_PASSWORD=${appPassword}`,
     `SENTINEL_AUTH_RUNTIME_PASSWORD=${identityPassword}`,
+    `SENTINEL_ENDPOINT_DB_PASSWORD=${endpointPassword}`,
     'SENTINEL_PRIVATE_ENABLED=true',
     'SENTINEL_OPERATOR_API_ENABLED=false',
     'SENTINEL_AUTH_ENABLED=true',
@@ -36,11 +38,18 @@ const files = new Map([
     'SENTINEL_INVITE_OUTPUT=/ops/invitations/college-link.json',
     '',
   ].join('\n')],
+  [resolve(root, '.env.endpoint'), [
+    '# Endpoint receiver only. Its database login can call four functions and read no table.',
+    `SENTINEL_ENDPOINT_DATABASE_URL=${databaseUrl('sentinel_endpoint', endpointPassword)}`,
+    'SENTINEL_ALLOW_LOCAL_DATABASE=true',
+    '',
+  ].join('\n')],
   [resolve(root, '.env.runtime'), [
     '# Runtime-only credentials. The application never receives database administrator or migration credentials.',
     'SENTINEL_PRIVATE_ENABLED=true',
     'SENTINEL_OPERATOR_API_ENABLED=false',
     'SENTINEL_COLLECTOR_ENABLED=false',
+    'SENTINEL_ENDPOINTS_ENABLED=false',
     `SENTINEL_WORKSPACE_ID=${workspaceId}`,
     `SENTINEL_API_TOKEN=${apiToken}`,
     `DATABASE_URL=${databaseUrl('sentinel_app', appPassword)}`,

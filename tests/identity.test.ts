@@ -5,6 +5,7 @@ import { execFile, spawn } from 'node:child_process'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Pool } from 'pg'
 import { createGateway } from '../server/gateway.js'
 import { createIdentityService } from '../server/identity/service.js'
@@ -28,7 +29,8 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
   const fixture=await identityFixture();const {admin,env,operator}=fixture;const origin=env.SENTINEL_AUTH_ORIGIN
   const gateway=createGateway(env)
   // Each scenario starts with fresh limiter state in this disposable test database.
-  const resetBudgets=()=>admin.query('TRUNCATE sentinel_identity."rateLimit",sentinel_identity.request_budget')
+  // Clearing used authenticator codes stands in for waiting for the next 30-second step, as budgets do for the next minute.
+  const resetBudgets=()=>admin.query('TRUNCATE sentinel_identity."rateLimit",sentinel_identity.request_budget,sentinel_identity.totp_codes_used')
   // Budgets are per database-clock minute, so a test that counts to a limit must not straddle a minute boundary.
   const freshMinute=async()=>{const left=Number((await admin.query("SELECT extract(epoch FROM date_trunc('minute',now())+interval '1 minute'-now()) AS left")).rows[0].left);if(left<20)await new Promise(resolve=>setTimeout(resolve,left*1000+250))}
   t.beforeEach(async()=>{await resetBudgets();await admin.query('TRUNCATE sentinel_identity.workspace_budget')})
@@ -45,12 +47,12 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
   async function signIn(role:string){await resetBudgets();const user=users[role];const client=new Client();const login=await client.request('/api/auth/sign-in/email',{email:user.email,password:user.password,trustDevice:true});assert.equal(login.status,200);assert.equal((await login.json()).twoFactorRedirect,true);assert.equal((await client.request('/api/workspace/v1/summary')).status,401);assert.equal((await client.request('/api/auth/two-factor/verify-totp',{code:totp(user.secret),trustDevice:true})).status,200);return client}
   try {
     await t.test('identity schema upgrades from version one, is idempotent and rejects unknown versions',async()=>{
-      await admin.query('DROP FUNCTION IF EXISTS sentinel_identity.signup_invite_valid(text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.issue_signup_invite(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.reserve_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_reserved_signup_invite(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_open_signup_slot(integer);DROP FUNCTION IF EXISTS sentinel_identity.release_open_signup_slot();DROP FUNCTION IF EXISTS sentinel_identity.release_unconfirmed_open_signup(text);DROP FUNCTION IF EXISTS sentinel_identity.open_signup_confirmation_allowed(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_verification_send(text);DROP FUNCTION IF EXISTS sentinel_identity.claim_password_reset_send(text);DROP FUNCTION IF EXISTS sentinel_identity.record_open_signup(text,text,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.provision_open_signup_workspace(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_expired_open_signups();DROP FUNCTION IF EXISTS sentinel_identity.claim_existing_account_notice(text);DROP TABLE IF EXISTS sentinel_identity.open_signups,sentinel_identity.open_signup_daily,sentinel_identity.existing_account_notices,sentinel_identity.verification_sends,sentinel_identity.password_reset_sends;DROP TABLE IF EXISTS sentinel_identity.signup_invites CASCADE;DROP TABLE IF EXISTS sentinel_identity.workspace_directory CASCADE;DROP TABLE sentinel_identity.workspace_budget');await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version>1')
+      await admin.query('DROP FUNCTION IF EXISTS sentinel_identity.signup_invite_valid(text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.issue_signup_invite(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.reserve_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_reserved_signup_invite(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_open_signup_slot(integer);DROP FUNCTION IF EXISTS sentinel_identity.release_open_signup_slot();DROP FUNCTION IF EXISTS sentinel_identity.release_unconfirmed_open_signup(text);DROP FUNCTION IF EXISTS sentinel_identity.open_signup_confirmation_allowed(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_verification_send(text);DROP FUNCTION IF EXISTS sentinel_identity.claim_password_reset_send(text);DROP FUNCTION IF EXISTS sentinel_identity.record_open_signup(text,text,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.provision_open_signup_workspace(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_expired_open_signups();DROP FUNCTION IF EXISTS sentinel_identity.claim_existing_account_notice(text);DROP TABLE IF EXISTS sentinel_identity.open_signups,sentinel_identity.open_signup_daily,sentinel_identity.existing_account_notices,sentinel_identity.verification_sends,sentinel_identity.password_reset_sends,sentinel_identity.totp_codes_used;DROP FUNCTION IF EXISTS sentinel_identity.claim_totp_code(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_identity_retention();DROP FUNCTION IF EXISTS sentinel_identity.record_auth_failure(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.workspace_auth_failure_origins(text,uuid,integer);DROP FUNCTION IF EXISTS sentinel_identity.installation_auth_failure_origins(integer);DROP FUNCTION IF EXISTS sentinel_identity.submit_bug_report(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.list_bug_reports(integer);DROP FUNCTION IF EXISTS sentinel_identity.purge_dashboard_retention();DROP TABLE IF EXISTS sentinel_identity.auth_failure_origins,sentinel_identity.bug_reports;DROP TABLE IF EXISTS sentinel_identity.signup_invites CASCADE;DROP TABLE IF EXISTS sentinel_identity.workspace_directory CASCADE;DROP TABLE sentinel_identity.workspace_budget');await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version>1')
       await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)
       await fixture.setup();await fixture.setup()
-      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8,9])
-      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (10)')
-      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=10')}
+      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8,9,10,11])
+      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (12)')
+      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=12')}
     })
     await t.test('anonymous, alternative routes, origin, content type and body bounds fail closed',async()=>{
       const client=new Client();assert.equal((await client.request('/api/workspace/v1/summary')).status,401)
@@ -82,6 +84,10 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       const verified=await client.request('/api/auth/two-factor/verify-totp',{code:totp(secret)});assert.equal(verified.status,200)
       assert.ok(verified.headers.getSetCookie().some(cookie=>/session_token=/.test(cookie)&&/HttpOnly/i.test(cookie)&&/SameSite=Lax/i.test(cookie)))
       assert.equal((await client.request('/api/workspace/v1/summary')).status,200)
+      assert.equal((await client.request('/api/workspace/v1/endpoints')).status,200)
+      // 404 means the role passed and the device is unknown; viewers never reach process activity.
+      assert.equal((await client.request('/api/workspace/v1/endpoints/11111111-1111-4111-8111-111111111111/processes')).status,role==='viewer'?403:404)
+      if(role!=='admin')assert.equal((await client.request('/api/workspace/v1/endpoints/11111111-1111-4111-8111-111111111111/revoke',{})).status,403)
       const metadata=await (await client.request('/api/session/v1')).json();assert.equal(metadata.data.role,role);assert.equal(metadata.data.mfa,true);assert.ok(!JSON.stringify(metadata).includes('token'))
       users[role]={email,password,id,secret,codes:setup.backupCodes,client}
     })
@@ -130,6 +136,9 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       assert.notEqual((await defaultView.json()).data.eventCount,2)
       const outsider=await users.viewer.client.request('/api/workspace/v1/summary',undefined,{'x-veycord-workspace-id':alternate})
       assert.equal(outsider.status,403)
+      const unknownFinding=`/api/workspace/v1/findings/${randomUUID()}`
+      assert.equal((await users.viewer.client.request(unknownFinding,{status:'resolved'},{},'PATCH')).status,403,'viewers cannot triage findings')
+      assert.equal((await users.analyst.client.request(unknownFinding,{status:'resolved'},{},'PATCH')).status,404,'analysts reach the triage route')
       assert.equal((await users.admin.client.request('/api/workspace/v1/summary',undefined,{'x-veycord-workspace-id':'not-a-uuid'})).status,400)
       const collectorToken='vsc_'+randomBytes(32).toString('base64url')
       await admin.query("INSERT INTO public.collector_credentials(id,workspace_id,source,token_hash,expires_at) VALUES($1,$2,'college-app',$3,now()+interval '1 day')",[randomUUID(),alternate,collectorTokenHash(collectorToken)])
@@ -220,6 +229,13 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         const signUpWith=async(inviteToken:string,address:string)=>{const response=await new Client(signupGateway).request('/api/auth/sign-up/email',{inviteToken,email:address,name:'Synthetic invitee',password:randomBytes(24).toString('base64url'),turnstileToken:'synthetic-pass'});return {status:response.status,body:await response.json() as unknown}}
         const existingResult=await signUpWith(existingToken,users.viewer.email),newResult=await signUpWith(newToken,newAddress)
         assert.deepEqual(existingResult,newResult,'an invitation to an address that already has an account answers exactly like one to a new address')
+        const pending=Number((await admin.query('SELECT count(*) FROM sentinel_identity.signup_invites WHERE workspace_id=$1 AND redeemed_at IS NULL AND expires_at>now()',[workspace])).rows[0].count)
+        const filler=Array.from({length:50-pending},()=>randomBytes(32).toString('hex'))
+        await admin.query("INSERT INTO sentinel_identity.signup_invites(token_hash,email,workspace_id,role,expires_at) SELECT h,'filler@college.example.test',$1,'viewer',now()+interval '1 day' FROM unnest($2::text[]) h",[workspace,filler])
+        try{
+          const capped=await client.request('/api/workspace/v1/invitations',{email:'one-too-many@college.example.test',role:'viewer'},{'x-veycord-workspace-id':workspace})
+          assert.equal(capped.status,429,'one workspace cannot hold more than 50 pending invitations');assert.equal((await capped.json()).error.code,'INVITATION_LIMIT')
+        } finally { await admin.query('DELETE FROM sentinel_identity.signup_invites WHERE token_hash=ANY($1::text[])',[filler]) }
         assert.equal(newResult.status,200)
         const existingInvite=(await admin.query('SELECT reserved_user_id,redeemed_at FROM sentinel_identity.signup_invites WHERE token_hash=$1',[createHash('sha256').update(existingToken).digest('hex')])).rows[0]
         assert.deepEqual(existingInvite,{reserved_user_id:null,redeemed_at:null},'the invitation for an existing account is not consumed')
@@ -466,6 +482,7 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       try{
         const enabledAdmin=new Client(enabledGateway)
         const adminUser=users.admin
+        await resetBudgets()
         const login=await enabledAdmin.request('/api/auth/sign-in/email',{email:adminUser.email,password:adminUser.password})
         assert.equal(login.status,200)
         const verify=await enabledAdmin.request('/api/auth/two-factor/verify-totp',{code:totp(adminUser.secret)})
@@ -499,6 +516,7 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         assert.equal(revoked.status,403,'stale MFA must also block revocation')
         assert.equal((await admin.query('SELECT revoked_at FROM public.collector_credentials WHERE workspace_id=$1 AND id=$2',[fixture.workspaceId,issuedBody.data.id])).rows[0].revoked_at,null)
         const freshAdmin=new Client(enabledGateway)
+        await resetBudgets()
         assert.equal((await freshAdmin.request('/api/auth/sign-in/email',{email:adminUser.email,password:adminUser.password})).status,200)
         assert.equal((await freshAdmin.request('/api/auth/two-factor/verify-totp',{code:totp(adminUser.secret)})).status,200)
         const revoke=await freshAdmin.request(`/api/workspace/v1/sources/${issuedBody.data.id}`,undefined,{origin},'DELETE')
@@ -744,6 +762,127 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       } finally {
         await admin.query('UPDATE sentinel_identity."twoFactor" SET "failedVerificationCount"=0,"lockedUntil"=NULL WHERE "userId"=$1',[user.id])
         await resetBudgets()
+      }
+    })
+    await t.test('an authenticator code is accepted once per account',async()=>{
+      await resetBudgets()
+      const user=users.analyst,code=totp(user.secret)
+      const first=new Client();assert.equal((await first.request('/api/auth/sign-in/email',{email:user.email,password:user.password})).status,200)
+      assert.equal((await first.request('/api/auth/two-factor/verify-totp',{code})).status,200)
+      const before=Number((await admin.query('SELECT count(*) FROM sentinel_identity.session WHERE "userId"=$1',[user.id])).rows[0].count)
+      const second=new Client();assert.equal((await second.request('/api/auth/sign-in/email',{email:user.email,password:user.password})).status,200)
+      const replay=await second.request('/api/auth/two-factor/verify-totp',{code})
+      assert.equal(replay.status,401,'a code that already signed someone in is refused');assert.equal((await replay.json()).error.code,'AUTH_REJECTED')
+      assert.deepEqual(replay.headers.getSetCookie().filter(cookie=>/session_token=[^;]/.test(cookie)),[],'a refused replay sets no session cookie')
+      assert.equal((await admin.query('SELECT "failedVerificationCount" AS failed FROM sentinel_identity."twoFactor" WHERE "userId"=$1',[user.id])).rows[0].failed,1,'a reused code counts as a failed attempt instead of clearing the lockout count')
+      await admin.query('UPDATE sentinel_identity."twoFactor" SET "failedVerificationCount"=0 WHERE "userId"=$1',[user.id])
+      assert.equal((await second.request('/api/workspace/v1/summary')).status,401)
+      assert.equal(Number((await admin.query('SELECT count(*) FROM sentinel_identity.session WHERE "userId"=$1',[user.id])).rows[0].count),before,'the replayed sign-in leaves no session behind')
+      assert.equal((await admin.query("SELECT count(*)::int AS count FROM sentinel_identity.security_audit WHERE action='mfa.code_reused' AND user_id=$1",[user.id])).rows[0].count,1)
+      await resetBudgets()
+    })
+    await t.test('identity retention removes only rows past their window',async()=>{
+      const marker=randomUUID()
+      const oldOrphan=`orphan-${marker}`,youngOrphan=`young-${marker}`,expiredInvite=randomBytes(32).toString('hex'),liveInvite=randomBytes(32).toString('hex')
+      await admin.query(`INSERT INTO sentinel_identity.security_audit(action,user_id,success,occurred_at) VALUES ('retention.test',$1,true,now()-interval '366 days'),('retention.test',$1,true,now()-interval '364 days')`,[marker])
+      await admin.query(`INSERT INTO sentinel_identity."user"(id,name,email,"emailVerified","createdAt","updatedAt") VALUES ($1,'Synthetic orphan',$1||'@example.test',false,now()-interval '9 days',now()),($2,'Synthetic young',$2||'@example.test',false,now()-interval '2 days',now())`,[oldOrphan,youngOrphan])
+      await admin.query(`INSERT INTO sentinel_identity.signup_invites(token_hash,email,workspace_id,role,created_at,expires_at) VALUES ($1,'expired@example.test',$3,'viewer',now()-interval '9 days',now()-interval '2 days'),($2,'live@example.test',$3,'viewer',now(),now()+interval '1 day')`,[expiredInvite,liveInvite,fixture.workspaceId])
+      try{
+        assert.equal((await admin.query("SELECT has_function_privilege('sentinel_identity_app','sentinel_identity.purge_identity_retention()','EXECUTE') AS ok")).rows[0].ok,true)
+        assert.equal((await admin.query("SELECT has_function_privilege('sentinel_identity_app','sentinel_identity.claim_totp_code(text,text)','EXECUTE') AS ok")).rows[0].ok,true)
+        assert.ok((await admin.query('SELECT sentinel_identity.purge_identity_retention() AS removed')).rows[0].removed>=3)
+        assert.deepEqual((await admin.query("SELECT occurred_at>now()-interval '365 days' AS recent FROM sentinel_identity.security_audit WHERE user_id=$1",[marker])).rows,[{recent:true}],'audit older than a year goes, younger stays')
+        assert.deepEqual((await admin.query('SELECT id FROM sentinel_identity."user" WHERE id=ANY($1) ORDER BY id',[[oldOrphan,youngOrphan]])).rows,[{id:youngOrphan}],'only unconfirmed accounts past the invitation lifetime go')
+        assert.deepEqual((await admin.query('SELECT token_hash FROM sentinel_identity.signup_invites WHERE token_hash=ANY($1)',[[expiredInvite,liveInvite]])).rows.map(row=>row.token_hash.trim()),[liveInvite])
+        for(const role of Object.keys(users))assert.equal((await admin.query('SELECT 1 FROM sentinel_identity."user" WHERE id=$1',[users[role].id])).rowCount,1,'confirmed members are never purged')
+      } finally {
+        await admin.query('DELETE FROM sentinel_identity.security_audit WHERE user_id=$1',[marker])
+        await admin.query('DELETE FROM sentinel_identity."user" WHERE id=ANY($1)',[[oldOrphan,youngOrphan]])
+        await admin.query('DELETE FROM sentinel_identity.signup_invites WHERE token_hash=ANY($1)',[[expiredInvite,liveInvite]])
+      }
+    })
+    await t.test('refused sign-ins are counted by country per targeted workspace, never by address',async()=>{
+      const geoFile=fileURLToPath(new URL('./fixtures/geo-country-synthetic.csv',import.meta.url))
+      const geoGateway=createGateway({...env,SENTINEL_TRUSTED_IP_HEADER:'cf-connecting-ip',SENTINEL_GEO_COUNTRY_DB:geoFile,SENTINEL_INSTALLATION_OWNER_ID:users.admin.id})
+      const other=randomUUID()
+      // The membership revocation test leaves the analyst inactive; this test needs an active non-owner member.
+      const analystMembership=(await admin.query('SELECT role,active FROM sentinel_identity.memberships WHERE user_id=$1',[users.analyst.id])).rows[0]
+      await admin.query("UPDATE sentinel_identity.memberships SET role='analyst',active=true WHERE user_id=$1",[users.analyst.id])
+      try{
+        await admin.query('TRUNCATE sentinel_identity.auth_failure_origins')
+        const owner=new Client(geoGateway);owner.cookies=(await signIn('admin')).cookies
+        const analyst=new Client(geoGateway);analyst.cookies=(await signIn('analyst')).cookies
+        let ready=false
+        for(let attempt=0;attempt<60&&!ready;attempt++){await resetBudgets();ready=(await (await owner.request('/api/workspace/v1/attack-origins')).json()).data?.lookupConfigured===true;if(!ready)await new Promise(resolve=>setTimeout(resolve,50))}
+        assert.equal(ready,true,'synthetic country data loads in the background')
+        const attacker=new Client(geoGateway)
+        for(let i=0;i<3;i++){await resetBudgets();assert.equal((await attacker.request('/api/auth/sign-in/email',{email:users.viewer.email,password:'wrong-password-for-test'},{'cf-connecting-ip':'192.0.2.10'})).status,401)}
+        for(let i=0;i<2;i++){await resetBudgets();assert.equal((await attacker.request('/api/auth/sign-in/email',{email:`unknown-${i}@example.test`,password:'wrong-password-for-test'},{'cf-connecting-ip':'198.51.100.7'})).status,401)}
+        await admin.query("INSERT INTO sentinel_identity.auth_failure_origins(day,workspace_id,country,failures) VALUES (current_date,$1,'BR',50)",[other])
+        assert.deepEqual((await admin.query("SELECT column_name FROM information_schema.columns WHERE table_schema='sentinel_identity' AND table_name='auth_failure_origins' ORDER BY ordinal_position")).rows.map(row=>row.column_name),['day','workspace_id','country','failures'],'no address column exists')
+        assert.deepEqual((await admin.query("SELECT workspace_id,country,failures FROM sentinel_identity.auth_failure_origins WHERE workspace_id IS DISTINCT FROM $1 ORDER BY country",[other])).rows,[{workspace_id:fixture.workspaceId,country:'ZA',failures:3}],'attempts against unknown accounts belong to no workspace and are not stored')
+        assert.equal((await admin.query("SELECT has_table_privilege('sentinel_identity_app','sentinel_identity.auth_failure_origins','SELECT,INSERT,UPDATE,DELETE') AS ok")).rows[0].ok,false,'the runtime reaches the counts only through fixed functions')
+        await resetBudgets()
+        const memberResponse=await analyst.request('/api/workspace/v1/attack-origins');const memberBody=await memberResponse.text()
+        assert.equal(memberResponse.status,200,`analyst attack origins: ${memberResponse.status} ${memberBody.slice(0,300)}`)
+        const member=JSON.parse(memberBody).data
+        assert.equal(member.signInScope,'workspace')
+        assert.deepEqual(member.countries.filter((row:{signInFailures:number})=>row.signInFailures>0),[{country:'ZA',sourceEvents:0,signInFailures:3}])
+        assert.doesNotMatch(JSON.stringify(member),/BR|198\.51|192\.0/,'another workspace and raw addresses never appear')
+        await resetBudgets()
+        const ownerResponse=await owner.request('/api/workspace/v1/attack-origins');const ownerBody=await ownerResponse.text()
+        assert.equal(ownerResponse.status,200,`owner attack origins: ${ownerResponse.status} ${ownerBody.slice(0,300)}`)
+        const ownerView=JSON.parse(ownerBody).data
+        assert.equal(ownerView.signInScope,'workspace','the owner sees workspace counts here, so a workspace report never carries other tenants')
+        assert.deepEqual(ownerView.countries.filter((row:{signInFailures:number})=>row.signInFailures>0),[{country:'ZA',sourceEvents:0,signInFailures:3}])
+        assert.doesNotMatch(JSON.stringify(ownerView),/BR/,'another workspace never appears, even for the owner')
+      } finally {
+        await admin.query('UPDATE sentinel_identity.memberships SET role=$2,active=$3 WHERE user_id=$1',[users.analyst.id,analystMembership.role,analystMembership.active])
+        await admin.query('TRUNCATE sentinel_identity.auth_failure_origins')
+        await geoGateway.close()
+      }
+    })
+    await t.test('every member can report a bug and only the installation owner can read reports',async()=>{
+      const ownerGateway=createGateway({...env,SENTINEL_INSTALLATION_OWNER_ID:users.admin.id})
+      try{
+        await admin.query('TRUNCATE sentinel_identity.bug_reports')
+        const report={page:'overview',summary:'<script>alert(1)</script> chart is empty',details:'Opened Overview.\nThe chart stayed empty.'}
+        assert.equal((await new Client(ownerGateway).request('/api/feedback/v1/bug-reports',report)).status,401)
+        const viewer=new Client(ownerGateway);viewer.cookies=(await signIn('viewer')).cookies
+        assert.equal((await viewer.request('/api/feedback/v1/bug-reports',report,{origin:'https://attacker.example'})).status,403)
+        assert.equal((await viewer.request('/api/feedback/v1/bug-reports',{...report,details:'token='+'A'.repeat(43)})).status,400)
+        assert.equal((await viewer.request('/api/feedback/v1/bug-reports',{...report,details:'x'.repeat(5000)})).status,413)
+        assert.equal((await viewer.request('/api/feedback/v1/bug-reports',report)).status,201)
+        assert.equal((await viewer.request('/api/installation/v1/bug-reports')).status,403)
+        assert.equal((await viewer.request('/api/installation/v1/bug-reports',undefined,{},'GET')).status,403)
+        assert.equal((await admin.query("SELECT has_table_privilege('sentinel_identity_app','sentinel_identity.bug_reports','SELECT,INSERT,UPDATE,DELETE') AS ok")).rows[0].ok,false)
+        assert.equal((await admin.query("SELECT confdeltype FROM pg_constraint WHERE conrelid='sentinel_identity.bug_reports'::regclass AND contype='f'")).rows[0].confdeltype,'c','a deleted account takes its reports with it')
+        await admin.query("INSERT INTO sentinel_identity.bug_reports(user_id,page,summary,details) SELECT $1,'other','Synthetic cap filler','' FROM generate_series(1,4)",[users.viewer.id])
+        await resetBudgets()
+        const capped=await viewer.request('/api/feedback/v1/bug-reports',report)
+        assert.equal(capped.status,429);assert.equal((await capped.json()).error.code,'BUG_REPORT_LIMIT')
+        const owner=new Client(ownerGateway);owner.cookies=(await signIn('admin')).cookies
+        const listed=await owner.request('/api/installation/v1/bug-reports')
+        assert.equal(listed.status,200);assert.equal(listed.headers.get('cache-control'),'no-store')
+        const rows=(await listed.json()).data
+        assert.equal(rows.length,5)
+        const mine=rows.find((row:{page:string})=>row.page==='overview')
+        assert.equal(mine.summary,report.summary,'stored as plain text; the browser escapes it')
+        assert.equal(mine.reporterEmail,users.viewer.email)
+        assert.equal(mine.workspaceId,fixture.workspaceId)
+        await resetBudgets()
+        assert.equal((await owner.request('/api/installation/v1/bug-reports')).status,200)
+        const defaultOwner=new Client();defaultOwner.cookies=owner.cookies
+        assert.equal((await defaultOwner.request('/api/installation/v1/bug-reports')).status,404,'no owner configured means no owner route')
+        await admin.query(`UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now()-interval '6 minutes' WHERE "userId"=$1`,[users.admin.id])
+        const stale=await owner.request('/api/installation/v1/bug-reports')
+        assert.equal(stale.status,403);assert.equal((await stale.json()).error.code,'FRESH_MFA_REQUIRED')
+        await admin.query("UPDATE sentinel_identity.bug_reports SET created_at=now()-interval '181 days' WHERE page='other'")
+        assert.ok((await admin.query('SELECT sentinel_identity.purge_dashboard_retention() AS removed')).rows[0].removed>=4)
+        assert.equal((await admin.query('SELECT count(*)::int AS count FROM sentinel_identity.bug_reports')).rows[0].count,1)
+      } finally {
+        await admin.query('TRUNCATE sentinel_identity.bug_reports')
+        await ownerGateway.close()
       }
     })
     await t.test('password changes and offline MFA recovery revoke sessions',async()=>{

@@ -84,6 +84,7 @@ BEGIN
   EXECUTE 'GRANT SELECT ON workspaces TO sentinel_app';
   EXECUTE 'GRANT SELECT, INSERT ON events, findings, audit_entries TO sentinel_app';
   EXECUTE 'GRANT SELECT, INSERT, UPDATE ON cases TO sentinel_app';
+  EXECUTE 'GRANT UPDATE (status) ON findings TO sentinel_app';
   IF to_regclass('public.case_activity') IS NOT NULL THEN
     IF NOT EXISTS (SELECT 1 FROM pg_class WHERE oid='public.case_activity'::regclass AND relrowsecurity AND relforcerowsecurity) THEN
       RAISE EXCEPTION 'case activity requires forced row security';
@@ -99,6 +100,16 @@ BEGIN
     -- Restoring an old snapshot must not resurrect a credential revoked after that snapshot.
     EXECUTE 'UPDATE collector_credentials SET revoked_at=COALESCE(revoked_at,now())';
   END IF;
+  IF to_regclass('public.endpoints') IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM pg_class WHERE oid IN ('public.endpoints'::regclass,'public.endpoint_enrolments'::regclass,'public.endpoint_credentials'::regclass,'public.endpoint_processes'::regclass)
+                AND NOT (relrowsecurity AND relforcerowsecurity)) THEN
+      RAISE EXCEPTION 'endpoint tables require forced row security';
+    END IF;
+    EXECUTE 'GRANT SELECT ON endpoints, endpoint_processes TO sentinel_app';
+    -- As above: devices revoked, and codes used, after the snapshot must stay unusable. Devices enrol again.
+    EXECUTE 'UPDATE endpoints SET status=''revoked'', revoked_at=COALESCE(revoked_at,now())';
+    EXECUTE 'UPDATE endpoint_enrolments SET used_at=COALESCE(used_at,now())';
+  END IF;
   -- --no-acl drops every REVOKE ... FROM PUBLIC, so restored functions fall back to PUBLIC EXECUTE.
   FOR fn IN
     SELECT p.oid::regprocedure AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -106,11 +117,22 @@ BEGIN
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', fn.signature);
   END LOOP;
-  FOREACH fn_name IN ARRAY ARRAY['public.resolve_collector_workspace(text)', 'public.issue_collector_credential(uuid,text,text,integer,text)', 'public.revoke_collector_credential(uuid,text)'] LOOP
+  FOREACH fn_name IN ARRAY ARRAY['public.resolve_collector_workspace(text)', 'public.issue_collector_credential(uuid,text,text,integer,text)', 'public.revoke_collector_credential(uuid,text)', 'public.issue_endpoint_enrolment(uuid,text,text)', 'public.approve_endpoint(uuid,text)', 'public.revoke_endpoint(uuid,text)'] LOOP
     IF to_regprocedure(fn_name) IS NOT NULL THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO sentinel_app', to_regprocedure(fn_name));
     END IF;
   END LOOP;
+  -- A database-level privilege, so the archive does not carry it. See migration 012.
+  EXECUTE 'REVOKE TEMPORARY ON DATABASE ' || quote_ident(current_database()) || ' FROM PUBLIC';
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sentinel_endpoint') THEN
+    EXECUTE 'GRANT CONNECT ON DATABASE ' || quote_ident(current_database()) || ' TO sentinel_endpoint';
+    EXECUTE 'GRANT USAGE ON SCHEMA public TO sentinel_endpoint';
+    FOREACH fn_name IN ARRAY ARRAY['public.enroll_endpoint(text,uuid,text,text,text,text,text)', 'public.authorize_endpoint(text)', 'public.ingest_endpoint_processes(text,jsonb,integer)', 'public.report_endpoint_health(text,text)'] LOOP
+      IF to_regprocedure(fn_name) IS NOT NULL THEN
+        EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO sentinel_endpoint', to_regprocedure(fn_name));
+      END IF;
+    END LOOP;
+  END IF;
   IF to_regnamespace('sentinel_identity') IS NOT NULL THEN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sentinel_identity_app') THEN
       FOREACH fn_name IN ARRAY ARRAY[
@@ -118,9 +140,11 @@ BEGIN
         'sentinel_identity.reserve_signup_invite(text,text,text)', 'sentinel_identity.redeem_reserved_signup_invite(text,text)',
         'sentinel_identity.claim_open_signup_slot(integer)', 'sentinel_identity.release_open_signup_slot()',
         'sentinel_identity.release_unconfirmed_open_signup(text)', 'sentinel_identity.open_signup_confirmation_allowed(text,text)',
-        'sentinel_identity.claim_verification_send(text)', 'sentinel_identity.claim_password_reset_send(text)', 'sentinel_identity.record_open_signup(text,text,text,text,text)',
+        'sentinel_identity.claim_verification_send(text)', 'sentinel_identity.claim_password_reset_send(text)', 'sentinel_identity.claim_totp_code(text,text)', 'sentinel_identity.purge_identity_retention()', 'sentinel_identity.record_open_signup(text,text,text,text,text)',
         'sentinel_identity.provision_open_signup_workspace(text,text)', 'sentinel_identity.purge_expired_open_signups()',
-        'sentinel_identity.claim_existing_account_notice(text)'
+        'sentinel_identity.claim_existing_account_notice(text)', 'sentinel_identity.record_auth_failure(text,text,text)',
+        'sentinel_identity.workspace_auth_failure_origins(text,uuid,integer)',
+        'sentinel_identity.submit_bug_report(text,uuid,text,text,text)', 'sentinel_identity.list_bug_reports(integer)', 'sentinel_identity.purge_dashboard_retention()'
       ] LOOP
         IF to_regprocedure(fn_name) IS NOT NULL THEN
           EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO sentinel_identity_app', to_regprocedure(fn_name));

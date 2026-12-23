@@ -24,8 +24,13 @@ import type {
   CaseReport,
   WorkspaceMember,
   CollectorSource,
+  Endpoint,
+  EndpointProcess,
+  EndpointProcessQuery,
+  EndpointStore,
 } from '../data-model.js'
 import { COLLECTOR_SOURCE_PATTERN } from '../collector-contract.js'
+import { endpointCondition } from '../endpoint/condition.js'
 
 const MAX_BATCH = 200
 const MAX_BATCH_BYTES = 1_048_576
@@ -35,7 +40,7 @@ const SEVERITIES = new Set<SeverityLevel>(['high', 'medium', 'low'])
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 // Heavy tenant reads release a shared pool connection well before the pool-wide 5 s limit.
 const HEAVY_READ_STATEMENT_TIMEOUT = '1500ms'
-const DATA_TABLES = ['workspaces', 'events', 'findings', 'cases', 'audit_entries', 'collector_credentials', 'case_activity']
+const DATA_TABLES = ['workspaces', 'events', 'findings', 'cases', 'audit_entries', 'collector_credentials', 'case_activity', 'endpoints', 'endpoint_enrolments', 'endpoint_credentials', 'endpoint_processes']
 
 export class StoreInputError extends Error {
   constructor(message = 'Storage input is invalid') {
@@ -259,7 +264,7 @@ function caseFromRow(row: PgCaseRow): StoredCase {
   }
 }
 
-function makePoolOptions(connectionString: string, allowLocalInsecure: boolean) {
+export function makePoolOptions(connectionString: string, allowLocalInsecure: boolean) {
   let parsed: URL
   try {
     parsed = new URL(connectionString)
@@ -296,10 +301,11 @@ function makePoolOptions(connectionString: string, allowLocalInsecure: boolean) 
   }
 }
 
-export class PostgresStore implements DataStore {
+export class PostgresStore implements DataStore, EndpointStore {
   private readonly pool: Pool
   private readonly defaultWorkspaceId: string
   private readonly identityEnabled: boolean
+  private readonly countryOf: (address: string) => string | null
 
   private readonly actorContext = new AsyncLocalStorage<string>()
   private get workspaceId(): string { return currentWorkspace(this.defaultWorkspaceId) }
@@ -310,12 +316,13 @@ export class PostgresStore implements DataStore {
     if (!userId || userId.length > 128) throw new StoreInputError('Actor is invalid')
     return this.actorContext.run(userId, operation)
   }
-  constructor(options: { connectionString: string; workspaceId: string; allowLocalInsecure?: boolean; identityEnabled?: boolean }) {
+  constructor(options: { connectionString: string; workspaceId: string; allowLocalInsecure?: boolean; identityEnabled?: boolean; countryOf?: (address: string) => string | null }) {
     if (!options || typeof options.connectionString !== 'string' || !isUuid(options.workspaceId)) {
       throw new Error('Storage configuration is invalid')
     }
     this.defaultWorkspaceId = options.workspaceId
     this.identityEnabled = options.identityEnabled === true
+    this.countryOf = options.countryOf ?? (() => null)
     try {
       this.pool = new Pool(makePoolOptions(options.connectionString, options.allowLocalInsecure === true))
       this.pool.on('error', () => {})
@@ -507,8 +514,8 @@ export class PostgresStore implements DataStore {
       for (let index = 0; index < events.length; index += 1) {
         const input = events[index]
         const inserted = await client.query<{ id: string; quota_bytes: string }>(
-          `INSERT INTO events (id, workspace_id, event_id, timestamp, event, source, host, event_user, src_ip, severity, outcome, attributes, raw, quota_bytes)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13,
+          `INSERT INTO events (id, workspace_id, event_id, timestamp, event, source, host, event_user, src_ip, severity, outcome, attributes, raw, src_country, quota_bytes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14,
              octet_length(jsonb_build_object(
                'eventId', $3::varchar,
                'timestamp', to_char($4 AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
@@ -519,7 +526,7 @@ export class PostgresStore implements DataStore {
            RETURNING id, quota_bytes`,
           [randomUUID(), this.workspaceId, input.eventId, input.timestamp, input.event, input.source, input.host,
             input.user ?? null, input.srcIp ?? null, input.severity, input.outcome ?? null,
-            JSON.stringify(input.attributes ?? {}), input.raw ?? null],
+            JSON.stringify(input.attributes ?? {}), input.raw ?? null, this.resolveCountry(input.srcIp)],
         )
         if (inserted.rowCount === 0) {
           duplicates += 1
@@ -609,6 +616,29 @@ export class PostgresStore implements DataStore {
     })
   }
 
+  async updateFindingStatus(id: string, status: StoredFinding['status']): Promise<StoredFinding | null> {
+    if (!isUuid(id) || !['new', 'investigating', 'resolved'].includes(status)) throw new StoreInputError()
+    return this.withWorkspace(async (client) => {
+      await this.lockWorkspaceWrites(client)
+      const current = await client.query<{ status: StoredFinding['status'] }>(
+        'SELECT status FROM findings WHERE workspace_id = $1 AND id = $2 FOR UPDATE', [this.workspaceId, id],
+      )
+      if (!current.rows[0]) return null
+      if (current.rows[0].status !== status) {
+        await client.query('UPDATE findings SET status = $3 WHERE workspace_id = $1 AND id = $2', [this.workspaceId, id, status])
+        await this.appendAudit(client, 'finding.triaged', 'operator-service', id, { from: current.rows[0].status, to: status })
+      }
+      const result = await client.query<PgFindingRow>(
+        `SELECT f.id, f.rule_id, f.rule_version, f.name, f.severity, f.technique_id, f.reason, f.evidence, f.status,
+                e.event_id, e.timestamp, e.host
+           FROM findings f JOIN events e ON e.workspace_id = f.workspace_id AND e.id = f.event_uuid
+          WHERE f.workspace_id = $1 AND f.id = $2`,
+        [this.workspaceId, id],
+      )
+      return result.rows[0] ? findingFromRow(result.rows[0]) : null
+    })
+  }
+
   async listCases(limit: number): Promise<StoredCase[]> {
     this.validateLimit(limit)
     return this.withWorkspace(async (client) => {
@@ -678,6 +708,36 @@ export class PostgresStore implements DataStore {
         sources: sources.rows.map((row) => ({ source: row.source, count: Number(row.count) })),
         severities: severities.rows.map((row) => ({ severity: row.severity, count: Number(row.count) })),
       }
+    })
+  }
+
+  private resolveCountry(address: string | undefined): string | null {
+    if (!address) return null
+    try {
+      const country = this.countryOf(address)
+      return country && /^[A-Z]{2}$/.test(country) ? country : null
+    } catch { return null }
+  }
+
+  async attackOrigins(): Promise<{ country: string; count: number }[]> {
+    return this.withWorkspace(async (client) => {
+      await this.limitHeavyRead(client)
+      // "Attack-like" is deliberately narrow and explainable: a source rated it high or medium, or reported a
+      // refused outcome. Bounded by the partial index, the 7-day window and the workspace event cap.
+      const result = await client.query<{ country: string; count: string }>(
+        `SELECT src_country AS country, count(*) AS count
+           FROM events
+          WHERE workspace_id = $1
+            AND src_country IS NOT NULL
+            AND received_at >= statement_timestamp() - interval '7 days'
+            AND (severity IN ('high', 'medium')
+                 OR lower(outcome) IN ('denied', 'failure', 'failed', 'blocked', 'rejected', 'refused'))
+          GROUP BY src_country
+          ORDER BY count(*) DESC, src_country
+          LIMIT 250`,
+        [this.workspaceId],
+      )
+      return result.rows.map(row => ({ country: row.country, count: Number(row.count) }))
     })
   }
 
@@ -832,6 +892,71 @@ export class PostgresStore implements DataStore {
       )
       return result.rows[0]?.revoke_collector_credential ?? false
     })
+  }
+
+  async listEndpoints(): Promise<Endpoint[]> {
+    return this.withWorkspace(async client => {
+      await this.limitHeavyRead(client)
+      const result = await client.query<{ id: string; host_name: string; platform: Endpoint['platform']; os_version: string; agent_version: string; status: Endpoint['status']; enrolled_at: Date; approved_at: Date | null; revoked_at: Date | null; last_seen_at: Date | null; dropped_events: string; health_reason: Endpoint['cause']; health_reported_at: Date | null; last_record_at: Date | null; last_started_at: Date | null; records_last_day: number }>(
+        `SELECT d.id,host_name,platform,os_version,agent_version,status,enrolled_at,approved_at,revoked_at,last_seen_at,dropped_events,health_reason,health_reported_at,
+                newest.received_at AS last_record_at, newest.started_at AS last_started_at,
+                (SELECT count(*)::int FROM (SELECT 1 FROM endpoint_processes p WHERE p.workspace_id=d.workspace_id AND p.endpoint_id=d.id AND p.started_at > now() - interval '1 day' LIMIT 10001) r) AS records_last_day
+           FROM endpoints d LEFT JOIN LATERAL (SELECT p.received_at, p.started_at FROM endpoint_processes p WHERE p.workspace_id=d.workspace_id AND p.endpoint_id=d.id ORDER BY p.started_at DESC, p.id DESC LIMIT 1) newest ON true
+          WHERE d.workspace_id=$1 ORDER BY (status='revoked'), enrolled_at DESC, id LIMIT 500`, [this.workspaceId])
+      const now = Date.now()
+      return result.rows.map(row => {
+        const facts = { status: row.status, approvedAt: row.approved_at?.toISOString() ?? null, lastSeenAt: row.last_seen_at?.toISOString() ?? null, lastRecordAt: row.last_record_at?.toISOString() ?? null }
+        return {
+          ...facts, id: row.id, hostName: row.host_name, platform: row.platform, osVersion: row.os_version, agentVersion: row.agent_version,
+          enrolledAt: row.enrolled_at.toISOString(), revokedAt: row.revoked_at?.toISOString() ?? null, recordsLastDay: row.records_last_day, droppedEvents: Number(row.dropped_events),
+          ...endpointCondition({ ...facts, lastStartedAt: row.last_started_at?.toISOString() ?? null, healthReason: row.health_reason, healthReportedAt: row.health_reported_at?.toISOString() ?? null }, now),
+        }
+      })
+    })
+  }
+
+  async listEndpointProcesses(id: string, query: EndpointProcessQuery): Promise<PageResult<EndpointProcess>> {
+    if (!isUuid(id) || !validateInstant(query.from) || !validateInstant(query.to) || Date.parse(query.from) > Date.parse(query.to) ||
+      !Number.isInteger(query.limit) || query.limit < 1 || query.limit > MAX_PAGE) throw new StoreInputError()
+    const fingerprint = createHash('sha256').update(JSON.stringify({ id, from: query.from, to: query.to })).digest('base64url')
+    const cursor = decodeCursor(query.cursor, fingerprint)
+    return this.withWorkspace(async client => {
+      const known = await client.query('SELECT 1 FROM endpoints WHERE workspace_id=$1 AND id=$2', [this.workspaceId, id])
+      if (!known.rowCount) throw new StoreNotFoundError()
+      const result = await client.query<{ id: string; started_at: Date; received_at: Date; pid: string; parent_pid: string | null; path: string; command_line: string; redacted: boolean; user_name: string | null; signing_id: string | null; code_directory_hash: string | null }>(
+        `SELECT id,started_at,received_at,pid,parent_pid,path,command_line,redacted,user_name,signing_id,code_directory_hash
+           FROM endpoint_processes
+          WHERE workspace_id=$1 AND endpoint_id=$2 AND started_at >= $3::timestamptz AND started_at <= $4::timestamptz
+            AND received_at > now() - interval '14 days'
+            AND ($5::timestamptz IS NULL OR (started_at,id) < ($5::timestamptz,$6::uuid))
+          ORDER BY started_at DESC, id DESC LIMIT $7`,
+        [this.workspaceId, id, query.from, query.to, cursor?.timestamp ?? null, cursor?.id ?? null, query.limit + 1])
+      const rows = result.rows.slice(0, query.limit)
+      const last = rows.at(-1)
+      return {
+        data: rows.map(row => ({
+          id: row.id, startedAt: row.started_at.toISOString(), receivedAt: row.received_at.toISOString(), pid: Number(row.pid), parentPid: row.parent_pid === null ? null : Number(row.parent_pid),
+          path: row.path, commandLine: row.command_line, redacted: row.redacted, userName: row.user_name, signingId: row.signing_id, codeDirectoryHash: row.code_directory_hash,
+        })),
+        nextCursor: result.rows.length > query.limit && last ? encodeCursor(last.started_at, last.id, fingerprint) : null,
+      }
+    })
+  }
+
+  async issueEndpointEnrolment(input: { id: string; codeHash: string }): Promise<{ expiresAt: string } | null> {
+    if (!isUuid(input.id) || !/^[a-f0-9]{64}$/.test(input.codeHash)) throw new StoreInputError()
+    return this.withWorkspace(async client => {
+      const result = await client.query<{ expires_at: Date | null }>('SELECT public.issue_endpoint_enrolment($1,$2,$3) AS expires_at', [input.id, input.codeHash, this.actorContext.getStore() ?? null])
+      const expires = result.rows[0]?.expires_at
+      return expires ? { expiresAt: expires.toISOString() } : null
+    })
+  }
+
+  approveEndpoint(id: string): Promise<boolean> { return this.changeEndpoint('approve_endpoint', id) }
+  revokeEndpoint(id: string): Promise<boolean> { return this.changeEndpoint('revoke_endpoint', id) }
+  private async changeEndpoint(operation: 'approve_endpoint' | 'revoke_endpoint', id: string): Promise<boolean> {
+    if (!isUuid(id)) throw new StoreInputError()
+    return this.withWorkspace(async client => (await client.query<{ changed: boolean }>(`SELECT public.${operation}($1,$2) AS changed`, [id, this.actorContext.getStore() ?? null])).rows[0].changed)
   }
 
   async caseReport(id: string): Promise<CaseReport | null> {

@@ -41,6 +41,7 @@ export interface DataStore {
   ingest(events: EventInput[], matches: DetectionMatch[][]): Promise<{ accepted: number; duplicates: number; findings: number }>
   listEvents(query: EventQuery): Promise<PageResult<StoredEvent>>
   listFindings(limit: number): Promise<StoredFinding[]>
+  updateFindingStatus(id: string, status: StoredFinding['status']): Promise<StoredFinding | null>
   listCases(limit: number): Promise<StoredCase[]>
   listMembers(): Promise<WorkspaceMember[]>
   listCollectorSources(): Promise<CollectorSource[]>
@@ -51,9 +52,36 @@ export interface DataStore {
   updateCase(id: string, patch: { note?: string; status?: 'open' | 'closed'; disposition?: CaseDisposition; assigneeId?: string | null; version: number }, actorId?: string): Promise<StoredCase | null>
   caseReport(id: string): Promise<CaseReport | null>
   analytics(): Promise<WorkspaceAnalytics>
+  /** Attack-like events in the last 7 days by resolved source country. Never returns addresses. */
+  attackOrigins(): Promise<{ country: string; count: number }[]>
   operations(): Promise<OperationsStatus>
   listAudit(limit: number): Promise<AuditEntry[]>
   close(): Promise<void>
+}
+
+/** What an administrator should make of a device now. Worked out by the server so every reader agrees. */
+export type EndpointCause = 'full_disk_access' | 'daily_limit'
+export type EndpointCondition = 'waiting' | 'starting' | 'reporting' | 'no_records' | 'quiet' | 'revoked'
+export type Endpoint = {
+  id: string; hostName: string; platform: 'macos' | 'windows' | 'linux'; osVersion: string; agentVersion: string
+  status: 'pending' | 'active' | 'revoked'; enrolledAt: string; approvedAt: string | null; revokedAt: string | null
+  lastSeenAt: string | null; lastRecordAt: string | null; 
+  /** Counting stops at 10,001. */
+  recordsLastDay: number; droppedEvents: number
+  condition: EndpointCondition; cause: EndpointCause | null
+}
+export type EndpointProcess = {
+  id: string; startedAt: string; receivedAt: string; pid: number; parentPid: number | null; path: string; commandLine: string
+  redacted: boolean; userName: string | null; signingId: string | null; codeDirectoryHash: string | null
+}
+export type EndpointProcessQuery = { from: string; to: string; limit: number; cursor?: string }
+export interface EndpointStore {
+  listEndpoints(): Promise<Endpoint[]>
+  listEndpointProcesses(id: string, query: EndpointProcessQuery): Promise<PageResult<EndpointProcess>>
+  /** Null when the caller is not an administrator or a workspace limit is reached. */
+  issueEndpointEnrolment(input: { id: string; codeHash: string }): Promise<{ expiresAt: string } | null>
+  approveEndpoint(id: string): Promise<boolean>
+  revokeEndpoint(id: string): Promise<boolean>
 }
 
 export type WorkspaceLimits = { maxEvents: number; maxEventBytes: number; maxCases: number; maxAuditEntries: number; retentionDays: number }
@@ -65,8 +93,8 @@ export type OperationsStatus = {
 export type AuditEntry = {
   id: string
   occurredAt: string
-  action: 'events.ingested' | 'case.created' | 'case.updated' | 'case.reported' | 'retention.applied' | 'limits.updated' | 'collector.issued' | 'collector.revoked'
-  actor: 'operator-service' | 'maintenance' | 'user' | 'collector'
+  action: 'events.ingested' | 'case.created' | 'case.updated' | 'case.reported' | 'retention.applied' | 'limits.updated' | 'collector.issued' | 'collector.revoked' | 'finding.triaged' | 'endpoint.code_issued' | 'endpoint.enrolled' | 'endpoint.approved' | 'endpoint.revoked'
+  actor: 'operator-service' | 'maintenance' | 'user' | 'collector' | 'endpoint'
   resourceId: string | null
   details: Record<string, string | number | boolean | null>
 }

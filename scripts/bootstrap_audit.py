@@ -5,6 +5,7 @@ import os
 import re
 from pathlib import Path
 from playwright.async_api import async_playwright
+from audit_session import synthetic_session
 
 BASE = os.environ.get('VEYCORD_AUDIT_URL', 'http://127.0.0.1:5173')
 # The workspace lives in the private application build, which can differ from the public site under test.
@@ -63,6 +64,9 @@ async def main():
         stalled=await browser.new_context(viewport={'width':390,'height':844})
         stalledpage=await stalled.new_page()
         await stalledpage.add_init_script('window.requestAnimationFrame = () => 1; window.cancelAnimationFrame = () => {}')
+        # The page needs a session to open. Its data stays unavailable, which must not stop the page from appearing.
+        await stalledpage.route('**/api/session/v1',lambda route: route.fulfill(status=200,json={'data':synthetic_session()}))
+        await stalledpage.route('**/api/workspace/v1/**',lambda route: route.fulfill(status=503,json={'error':{'code':'UNAVAILABLE','message':'Synthetic outage'}}))
         await stalledpage.goto(APP_BASE+'/workspace',wait_until='networkidle')
         await stalledpage.locator('.startup-screen').wait_for(state='hidden')
         check('stalled animation frames cannot block a loaded workspace',await stalledpage.get_by_role('heading',level=1,name='Overview',exact=True).is_visible() and await stalledpage.locator('.application-root').evaluate('(el)=>!el.inert'))

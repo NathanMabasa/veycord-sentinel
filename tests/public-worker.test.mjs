@@ -26,6 +26,8 @@ test('SPA deep links and hashed assets have correct types and caching', async ()
   assert.equal(page.status, 200)
   assert.match(page.headers.get('content-type'), /text\/html/)
   assert.equal(page.headers.get('cache-control'), 'no-cache')
+  assert.equal(page.headers.get('x-robots-tag'), 'noindex, nofollow', 'the demo dashboard stays out of search results')
+  assert.equal((await request('/')).headers.get('x-robots-tag'), null, 'the marketing site stays searchable')
   const html = await page.text()
   const script = html.match(/src="(\/assets\/[^" ]+\.js)"/)[1]
   const asset = await request(script)

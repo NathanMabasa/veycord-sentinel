@@ -4,6 +4,12 @@ Project-authored source is Apache-2.0. Dependencies and assets retain their own 
 
 GSAP uses its separate [Standard no-charge license](https://gsap.com/standard-license). Development-only axe-core uses MPL-2.0 and is not shipped in the application bundle. This checkout does not vendor node_modules; package managers fetch libraries under their own terms. Review those terms before redistribution.
 
+## Data and reference content
+
+- **DB-IP IP to Country Lite** is not bundled. Operators who enable the attack origin map download it themselves and point `SENTINEL_GEO_COUNTRY_DB` at it. It is licensed under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/); the attribution "IP geolocation by DB-IP" with a link to https://db-ip.com must accompany any display of its results.
+- **Natural Earth** 1:110m admin-0 country shapes, simplified into `src/features/workspace/overview/world-map-data.ts` by `scripts/generate-world-map.mjs`, are in the [public domain](https://www.naturalearthdata.com/about/terms-of-use/).
+- **MITRE ATT&CK®** technique identifiers and names in `src/features/workspace/overview/mitre.ts` are used under the [ATT&CK terms of use](https://attack.mitre.org/resources/legal-and-branding/terms-of-use/). © The MITRE Corporation. ATT&CK® is a registered trademark of The MITRE Corporation.
+
 | Package | Version | Declared license | Scope |
 |---|---|---|---|
 | @babel/code-frame | 7.29.7 | MIT | Development |

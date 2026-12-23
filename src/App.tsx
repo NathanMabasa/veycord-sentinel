@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Landing, PageFrame, ProductPage, DocsPage, RoadmapPage, SecurityPage, CommunityPage, SolutionsPage, BlogPage, BlogArticlePage, CompanyPage, ThreatBriefingsPage, PlatformTopicPage } from "./features/site/SitePages";
-import PrivateWorkspace from "./PrivateWorkspace";
 import WorkspacePage from "./features/workspace/WorkspacePage";
 import ApiExplorer from "./ApiExplorer";
 import { appConfig } from "./config";
@@ -62,7 +61,6 @@ function App() {
     <Route path="/login" element={<Navigate to="/account" replace />} />
     <Route path="/account" element={<Suspense fallback={<p role="status">Loading account access…</p>}><AccountPage/></Suspense>} />
     <Route path="/integrations" element={<ConnectionsPage />} />
-    <Route path="/operator" element={<PageFrame compact title="Operator workspace" eyebrow="Private workspace" lead="Service-key access for the configured local operator."><PrivateWorkspace/></PageFrame>} />
     <Route path="/workspace" element={<WorkspacePage />} />
     <Route path="*" element={<Navigate to="/account" replace />} />
   </Routes>}</BrowserRouter>;

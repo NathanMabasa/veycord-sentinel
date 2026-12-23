@@ -130,6 +130,19 @@ class FakeStore implements DataStore {
     if (this.fail) throw new Error("database secret");
     return [];
   }
+  triaged: { id: string; status: StoredFinding["status"] }[] = [];
+  async updateFindingStatus(id: string, status: StoredFinding["status"]): Promise<StoredFinding | null> {
+    this.calls += 1;
+    if (this.fail) throw new Error("database secret");
+    if (id !== FINDING_ID) return null;
+    this.triaged.push({ id, status });
+    return { id, eventId: "evt-1", ruleId: "VC-002", ruleVersion: "1.0.0", name: "Synthetic finding", severity: "medium", techniqueId: "T1110", reason: "Synthetic", evidence: [], timestamp: "2026-01-01T00:00:00.000Z", host: "host.example.test", status };
+  }
+  async attackOrigins(): Promise<{ country: string; count: number }[]> {
+    this.calls += 1;
+    if (this.fail) throw new Error("database secret");
+    return [{ country: "NL", count: 4 }, { country: "BR", count: 1 }];
+  }
   async listSourceHealth(): Promise<SourceHealth[]> {
     this.calls += 1;
     if (this.fail) throw new Error("database secret");
@@ -630,4 +643,48 @@ test('budget failures deny data operations rather than falling back to memory', 
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error.code, 'BUDGET_UNAVAILABLE');
   assert.equal(store.calls, 0);
+});
+
+test("attack origins return country aggregates only, fold small counts and reject filters", async () => {
+  const store = new FakeStore();
+  const api = createPrivateApi({ store, token: TOKEN, geoConfigured: () => true });
+  const response = await api.fetch(request("/api/private/v1/attack-origins", { headers: auth }));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.data.windowDays, 7);
+  assert.equal(body.data.lookupConfigured, true);
+  assert.equal(body.data.signInScope, "unavailable");
+  assert.deepEqual(body.data.countries, [{ country: "NL", sourceEvents: 4, signInFailures: 0 }]);
+  assert.deepEqual(body.data.other, { sourceEvents: 1, signInFailures: 0, countries: 1 });
+  assert.doesNotMatch(JSON.stringify(body), /\d+\.\d+\.\d+\.\d+/);
+  const filtered = await api.fetch(request("/api/private/v1/attack-origins?days=30", { headers: auth }));
+  assert.equal(filtered.status, 400);
+  store.fail = true;
+  const failed = await api.fetch(request("/api/private/v1/attack-origins", { headers: auth }));
+  assert.equal(failed.status, 503);
+  assert.doesNotMatch(await failed.text(), /database secret/);
+});
+
+test("findings can be triaged with a status-only body and nothing else", async () => {
+  const store = new FakeStore();
+  const api = createPrivateApi({ store, token: TOKEN });
+  const patch = (id: string, body: unknown, extra: RequestInit = {}) => api.fetch(request(`/api/private/v1/findings/${id}`, { ...json(body), method: "PATCH", ...extra }));
+  const ok = await patch(FINDING_ID, { status: "investigating" });
+  assert.equal(ok.status, 200);
+  assert.equal(((await ok.json()) as { data: StoredFinding }).data.status, "investigating");
+  assert.deepEqual(store.triaged, [{ id: FINDING_ID, status: "investigating" }]);
+  for (const body of [{}, { status: "closed" }, { status: "resolved", severity: "low" }, { status: "resolved", workspaceId: "foreign" }, "resolved", null]) {
+    assert.equal((await patch(FINDING_ID, body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await patch("not-a-uuid", { status: "resolved" })).status, 400);
+  const missing = await patch("00000000-0000-4000-8000-0000000000ff", { status: "resolved" });
+  assert.equal(missing.status, 404);
+  const wrongMethod = await api.fetch(request(`/api/private/v1/findings/${FINDING_ID}`, { headers: auth }));
+  assert.equal(wrongMethod.status, 405);
+  assert.equal(wrongMethod.headers.get("allow"), "PATCH");
+  store.fail = true;
+  const failed = await patch(FINDING_ID, { status: "resolved" });
+  assert.equal(failed.status, 503);
+  assert.doesNotMatch(await failed.text(), /database secret/);
+  assert.equal(store.triaged.length, 1);
 });

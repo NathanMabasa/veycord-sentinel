@@ -67,6 +67,7 @@ jobs:
           PY
           python scripts/browser_audit.py
           python scripts/bootstrap_audit.py
+          python scripts/devices_audit.py
           python scripts/dashboard_accessibility.py
           python scripts/navigation_audit.py
       - run: npm audit --audit-level=high

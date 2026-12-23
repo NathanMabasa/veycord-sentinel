@@ -3,9 +3,10 @@ import type { BudgetDecision, WorkspaceBudgetKind } from "./workspace-budget.js"
 import { HTTPException } from "hono/http-exception";
 import { bearerAuth } from "hono/bearer-auth";
 import { bodyLimit } from "hono/body-limit";
-import type { DataStore } from "./data-model.js";
+import type { DataStore, EndpointStore } from "./data-model.js";
 import { randomUUID } from 'node:crypto'
 import { collectorTokenHash, newCollectorToken } from './collector-contract.js'
+import { enrolmentCodeHash, newEnrolmentCode } from './endpoint/contract.js'
 import {
   StoreInputError,
   StoreNotFoundError,
@@ -13,12 +14,15 @@ import {
   CaseConflictError,
 } from "./storage/postgres-store.js";
 import { listRuleCatalog } from "./detections.js";
+import { combineAttackOrigins, type CountryCount } from "./attack-origins.js";
 import { evaluateIngestBatch } from "./web-detections.js";
 import {
   isUuid,
   MAX_BODY_BYTES,
   parseCaseCreate,
   parseCasePatch,
+  parseFindingPatch,
+  parseEndpointProcessQuery,
   parseEventBatch,
   parseEventQuery,
   ValidationError,
@@ -87,17 +91,26 @@ export function createPrivateApi({
   issueInvitation,
   manageCollector,
   collectorEnabled = false,
+  endpoints,
+  signInOrigins,
+  geoConfigured = () => false,
 }: {
   store: DataStore;
   token: string;
   prefix?: "/api/private/v1" | "/api/workspace/v1";
   authenticate?: MiddlewareHandler;
-  issueInvitation?: (request:Request,input:{email:string;role:'admin'|'analyst'|'viewer'})=>Promise<{workspaceName:string;workspaceId:string;expiresAt:string;signupUrl:string}|null>;
+  issueInvitation?: (request:Request,input:{email:string;role:'admin'|'analyst'|'viewer'})=>Promise<{workspaceName:string;workspaceId:string;expiresAt:string;signupUrl:string}|'limit'|null>;
   manageCollector?: (request: Request) => Promise<boolean>
   collectorEnabled?: boolean
+  endpoints?: { store: EndpointStore; enabled: boolean }
+  /** Refused sign-in attempts by country for the request's verified workspace (or installation, for the owner). */
+  signInOrigins?: (request: Request) => Promise<{ scope: 'workspace'; countries: { country: string; failures: number }[] }>
+  geoConfigured?: () => boolean
   consumeBudget?: (kind: WorkspaceBudgetKind, context: Context) => Promise<BudgetDecision>;
 }): Hono {
   const PREFIX = prefix;
+  const ENDPOINT_PROCESSES = new RegExp(`^${PREFIX}/endpoints/[^/]+/processes$`);
+  const ENDPOINT_WRITES = new RegExp(`^${PREFIX}/endpoints/(?:enrolments|[^/]+/(?:approve|revoke))$`);
   if (!TOKEN_PATTERN.test(token))
     throw new Error("Private API requires a strong base64url service token");
 
@@ -129,7 +142,7 @@ export function createPrivateApi({
       params.has("token") ||
       params.has("access_token") ||
       params.has("authorization") ||
-      (params.size > 0 && !eventSearch)
+      (params.size > 0 && !eventSearch && !(c.req.method === "GET" && ENDPOINT_PROCESSES.test(path)))
     ) {
       return errorResponse(
         c,
@@ -250,6 +263,21 @@ export function createPrivateApi({
     return result instanceof Response ? result : c.json({ data: result });
   });
 
+  app.get(`${PREFIX}/attack-origins`, rateLimit("read"), async (c) => {
+    const sourceEvents = await withStore(c, () => store.attackOrigins());
+    if (sourceEvents instanceof Response) return sourceEvents;
+    let signIn: { scope: 'workspace'; countries: CountryCount[] } | null = null;
+    if (signInOrigins) {
+      try {
+        const result = await signInOrigins(c.req.raw);
+        signIn = { scope: result.scope, countries: result.countries.map(row => ({ country: row.country, count: row.failures })) };
+      } catch {
+        signIn = null;
+      }
+    }
+    return c.json({ data: combineAttackOrigins({ sourceEvents, signInFailures: signIn?.countries ?? null, signInScope: signIn?.scope ?? "unavailable", lookupConfigured: geoConfigured() }) });
+  });
+
   app.get(`${PREFIX}/operations`, rateLimit("read"), async (c) => {
     if (new URL(c.req.url).search) throw new ValidationError();
     const result = await withStore(c, () => store.operations());
@@ -345,6 +373,40 @@ export function createPrivateApi({
     })
   }
 
+  if (manageCollector && endpoints) {
+    const freshAdmin = (action: string): MiddlewareHandler => async (c, next) => {
+      if (!(await manageCollector(c.req.raw))) return errorResponse(c, 403, 'FRESH_MFA_REQUIRED', `An administrator must confirm a current authenticator code before ${action}`)
+      await next()
+    }
+    app.get(`${PREFIX}/endpoints`, rateLimit('read'), async c => {
+      const result = await withStore(c, () => endpoints.store.listEndpoints())
+      return result instanceof Response ? result : c.json({ data: { enabled: endpoints.enabled, endpoints: result } })
+    })
+    app.get(`${PREFIX}/endpoints/:id/processes`, rateLimit('read'), async c => {
+      const id = c.req.param('id')
+      if (!isUuid(id)) throw new ValidationError()
+      const query = parseEndpointProcessQuery(new URL(c.req.url).searchParams)
+      const result = await withStore(c, () => endpoints.store.listEndpointProcesses(id, query))
+      return result instanceof Response ? result : c.json({ data: result.data, page: { nextCursor: result.nextCursor, from: query.from, to: query.to } })
+    })
+    app.post(`${PREFIX}/endpoints/enrolments`, sameOriginMutation, rateLimit('case-write'), freshAdmin('adding a device'), async c => {
+      if (!endpoints.enabled) return errorResponse(c, 503, 'ENDPOINTS_DISABLED', 'Device collection is not enabled on this installation yet')
+      const code = newEnrolmentCode()
+      const result = await withStore(c, () => endpoints.store.issueEndpointEnrolment({ id: randomUUID(), codeHash: enrolmentCodeHash(code)! }))
+      if (result instanceof Response) return result
+      return result ? c.json({ data: { code, expiresAt: result.expiresAt } }, 201) : errorResponse(c, 409, 'ENDPOINT_LIMIT', 'Could not create an enrolment code. Check workspace limits and administrator access.')
+    })
+    // Revoking stays available while collection is switched off: containment must not depend on a feature flag.
+    app.post(`${PREFIX}/endpoints/:id/:action{approve|revoke}`, sameOriginMutation, rateLimit('case-write'), freshAdmin('changing a device'), async c => {
+      const id = c.req.param('id')
+      if (!isUuid(id)) throw new ValidationError()
+      const approve = c.req.param('action') === 'approve'
+      const result = await withStore(c, () => approve ? endpoints.store.approveEndpoint(id) : endpoints.store.revokeEndpoint(id))
+      if (result instanceof Response) return result
+      return result ? c.json({ data: { status: approve ? 'active' : 'revoked' } }) : errorResponse(c, 404, 'NOT_FOUND', approve ? 'No device is waiting for approval with that ID' : 'Device not found')
+    })
+  }
+
   if(issueInvitation)app.post(`${PREFIX}/invitations`,sameOriginMutation,rateLimit("case-write"),validateContentLength,bodyLimitMiddleware,async c=>{
     if(new URL(c.req.url).search)throw new ValidationError()
     const value=await parseJson(c)
@@ -353,6 +415,7 @@ export function createPrivateApi({
     if(Object.keys(body).some(key=>!['email','role'].includes(key))||typeof body.email!=='string'||body.email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)||!['admin','analyst','viewer'].includes(String(body.role)))throw new ValidationError()
     const result=await issueInvitation(c.req.raw,{email:body.email.trim().toLowerCase(),role:body.role as 'admin'|'analyst'|'viewer'})
     if(!result)return errorResponse(c,403,'ACCESS_DENIED','A workspace administrator must verify their authenticator before creating invitations')
+    if(result==='limit')return errorResponse(c,429,'INVITATION_LIMIT','This workspace has 50 pending invitations. Wait for some to be used or expire.')
     return c.json({data:result},201)
   })
 
@@ -379,6 +442,24 @@ export function createPrivateApi({
       return result instanceof Response
         ? result
         : c.json({ data: result }, 201);
+    },
+  );
+
+  app.patch(
+    `${PREFIX}/findings/:id`,
+    sameOriginMutation,
+    rateLimit("case-write"),
+    validateContentLength,
+    bodyLimitMiddleware,
+    async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) throw new ValidationError();
+      const { status } = parseFindingPatch(await parseJson(c));
+      const result = await withStore(c, () => store.updateFindingStatus(id, status));
+      if (result instanceof Response) return result;
+      return result
+        ? c.json({ data: result })
+        : errorResponse(c, 404, "NOT_FOUND", "Finding not found");
     },
   );
 
@@ -410,6 +491,7 @@ export function createPrivateApi({
       path === `${PREFIX}/summary` ||
       path === `${PREFIX}/rules` ||
       path === `${PREFIX}/analytics` ||
+      path === `${PREFIX}/attack-origins` ||
       path === `${PREFIX}/operations` ||
       path === `${PREFIX}/audit` ||
       path === `${PREFIX}/events` ||
@@ -418,8 +500,10 @@ export function createPrivateApi({
       path === `${PREFIX}/cases` ||
       path === `${PREFIX}/members` ||
       (manageCollector && (path === `${PREFIX}/sources` || new RegExp(`^${PREFIX}/sources/[^/]+$`).test(path))) ||
+      (manageCollector && endpoints && (path === `${PREFIX}/endpoints` || ENDPOINT_PROCESSES.test(path) || ENDPOINT_WRITES.test(path))) ||
       (issueInvitation && path === `${PREFIX}/invitations`) ||
       new RegExp(`^${PREFIX}/cases/[^/]+/report$`).test(path) ||
+      new RegExp(`^${PREFIX}/findings/[^/]+$`).test(path) ||
       new RegExp(`^${PREFIX}/cases/[^/]+$`).test(path);
     if (!known)
       return errorResponse(c, 404, "NOT_FOUND", "API route not found");
@@ -431,12 +515,14 @@ export function createPrivateApi({
           ? "GET, HEAD, POST"
           : new RegExp(`^${PREFIX}/cases/[^/]+/report$`).test(path)
             ? "GET, HEAD"
-            : path === `${PREFIX}/invitations`
+            : ENDPOINT_WRITES.test(path) || path === `${PREFIX}/invitations`
               ? "POST"
               : path === `${PREFIX}/sources`
                 ? "GET, HEAD, POST"
                 : new RegExp(`^${PREFIX}/sources/[^/]+$`).test(path)
                   ? "DELETE"
+            : path.startsWith(`${PREFIX}/findings/`)
+              ? "PATCH"
             : path.startsWith(`${PREFIX}/cases/`)
               ? "GET, HEAD, PATCH"
               : "GET, HEAD",

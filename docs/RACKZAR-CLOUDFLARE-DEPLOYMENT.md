@@ -47,7 +47,7 @@ This compose file is Linux-specific because it uses host networking. Do not expo
    npm run deploy:secrets
    ```
 
-   It creates `.data/secrets/postgres_admin_password`, `.env.ops`, `.env.runtime`, `.data/tls/` and `.data/invitations/`. Secrets use independent URL-safe values. Review that the generated auth origin is `https://app.veycordsentinel.com` without copying file contents into chat. Keep the database admin secret backed up only through the approved secret recovery process. Never replace an initialized database's admin password by editing the Compose secret file alone.
+   It creates `.data/secrets/postgres_admin_password`, `.env.ops`, `.env.runtime`, `.env.endpoint`, `.data/tls/` and `.data/invitations/`. Secrets use independent URL-safe values. Review that the generated auth origin is `https://app.veycordsentinel.com` without copying file contents into chat. Keep the database admin secret backed up only through the approved secret recovery process. Never replace an initialized database's admin password by editing the Compose secret file alone.
 4. Keep `.env.ops` restricted to the deployment operator. It contains the separate admin URL, role passwords, identity secret, app origin and invitation file paths. The deploy helper generated `.env.runtime` separately without database administrator or identity-migration credentials. Both files must use `SENTINEL_AUTH_ORIGIN=https://app.veycordsentinel.com`. `SENTINEL_ALLOW_LOCAL_DATABASE=true` permits only the loopback PostgreSQL connection to use local plaintext; keep `SENTINEL_AUTH_ALLOW_LOCAL=false` so this does not permit HTTP localhost auth origins. Do not pass `.env.ops` to the app container.
 5. Start PostgreSQL and apply the schema and restricted roles:
 
