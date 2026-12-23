@@ -28,9 +28,20 @@ import type {
   EndpointProcess,
   EndpointProcessQuery,
   EndpointStore,
+  UptimeAdded,
+  UptimeAlert,
+  UptimeCheck,
+  UptimeEmail,
+  UptimeOutage,
+  UptimeOverview,
+  UptimeSchedule,
+  UptimeState,
+  UptimeStore,
 } from '../data-model.js'
 import { COLLECTOR_SOURCE_PATTERN } from '../collector-contract.js'
 import { endpointCondition } from '../endpoint/condition.js'
+import type { CheckResult } from '../uptime/checker.js'
+import { isCheckReason } from '../uptime/reasons.js'
 
 const MAX_BATCH = 200
 const MAX_BATCH_BYTES = 1_048_576
@@ -40,7 +51,7 @@ const SEVERITIES = new Set<SeverityLevel>(['high', 'medium', 'low'])
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 // Heavy tenant reads release a shared pool connection well before the pool-wide 5 s limit.
 const HEAVY_READ_STATEMENT_TIMEOUT = '1500ms'
-const DATA_TABLES = ['workspaces', 'events', 'findings', 'cases', 'audit_entries', 'collector_credentials', 'case_activity', 'endpoints', 'endpoint_enrolments', 'endpoint_credentials', 'endpoint_processes']
+const DATA_TABLES = ['workspaces', 'events', 'findings', 'cases', 'audit_entries', 'collector_credentials', 'case_activity', 'endpoints', 'endpoint_enrolments', 'endpoint_credentials', 'endpoint_processes', 'uptime_monitors', 'uptime_days', 'uptime_outages', 'uptime_alerts', 'uptime_reads', 'uptime_email_days']
 
 export class StoreInputError extends Error {
   constructor(message = 'Storage input is invalid') {
@@ -118,6 +129,9 @@ type PgCaseRow = {
   created_at: Date
   updated_at: Date
 }
+
+type PgOutage = { started_at: Date; ended_at: Date | null; reason: string; status_code: number | null }
+const toOutage = (row: PgOutage): UptimeOutage => ({ startedAt: row.started_at.toISOString(), endedAt: row.ended_at?.toISOString() ?? null, reason: isCheckReason(row.reason) ? row.reason : 'connection', status: row.status_code })
 
 function isUuid(value: string): boolean {
   return UUID_PATTERN.test(value)
@@ -301,7 +315,7 @@ export function makePoolOptions(connectionString: string, allowLocalInsecure: bo
   }
 }
 
-export class PostgresStore implements DataStore, EndpointStore {
+export class PostgresStore implements DataStore, EndpointStore, UptimeStore, UptimeSchedule {
   private readonly pool: Pool
   private readonly defaultWorkspaceId: string
   private readonly identityEnabled: boolean
@@ -957,6 +971,72 @@ export class PostgresStore implements DataStore, EndpointStore {
   private async changeEndpoint(operation: 'approve_endpoint' | 'revoke_endpoint', id: string): Promise<boolean> {
     if (!isUuid(id)) throw new StoreInputError()
     return this.withWorkspace(async client => (await client.query<{ changed: boolean }>(`SELECT public.${operation}($1,$2) AS changed`, [id, this.actorContext.getStore() ?? null])).rows[0].changed)
+  }
+
+  async uptimeOverview(): Promise<UptimeOverview> {
+    return this.withWorkspace(async client => {
+      const monitors = (await client.query<{ id: string; url: string; host: string; state: UptimeState; created_at: Date; last_checked_at: Date | null; last_ms: number | null; certificate_expires_at: Date | null }>(
+        'SELECT id,url,host,state,created_at,last_checked_at,last_ms,certificate_expires_at FROM uptime_monitors WHERE workspace_id=$1 ORDER BY host,url', [this.workspaceId])).rows
+      const days = (await client.query<{ monitor_id: string; day: string; checks: number; down_checks: number }>(
+        "SELECT monitor_id,to_char(day,'YYYY-MM-DD') AS day,checks,down_checks FROM uptime_days WHERE workspace_id=$1 AND day > (now() AT TIME ZONE 'UTC')::date - 30 ORDER BY day", [this.workspaceId])).rows
+      const outages = (await client.query<PgOutage & { monitor_id: string }>(
+        `SELECT o.monitor_id,o.started_at,o.ended_at,o.reason,o.status_code FROM uptime_monitors m CROSS JOIN LATERAL (
+           SELECT * FROM uptime_outages x WHERE x.workspace_id=m.workspace_id AND x.monitor_id=m.id ORDER BY x.started_at DESC LIMIT 5) o WHERE m.workspace_id=$1 ORDER BY o.started_at DESC`, [this.workspaceId])).rows
+      // Compared inside the database: a JavaScript date drops the microseconds, which would leave a read alert new.
+      const alerts = (await client.query<{ id: string; monitor_id: string; host: string; kind: UptimeAlert['kind']; created_at: Date; unread: boolean; certificate_expires_at: Date | null; emailed_at: Date | null; email_count: number; started_at: Date | null; ended_at: Date | null; reason: string; status_code: number | null }>(
+        `SELECT a.id,a.monitor_id,m.host,a.kind,a.created_at,a.created_at > COALESCE((SELECT r.read_at FROM uptime_reads r WHERE r.workspace_id=$1 AND r.user_id=$2),'-infinity') AS unread,a.certificate_expires_at,a.emailed_at,a.email_count,o.started_at,o.ended_at,o.reason,o.status_code
+           FROM uptime_alerts a JOIN uptime_monitors m ON m.workspace_id=a.workspace_id AND m.id=a.monitor_id
+           LEFT JOIN uptime_outages o ON o.workspace_id=a.workspace_id AND o.id=a.outage_id
+          WHERE a.workspace_id=$1 ORDER BY a.created_at DESC,a.id LIMIT 30`, [this.workspaceId, this.actorContext.getStore() ?? ''])).rows
+      return {
+        monitors: monitors.map(row => ({
+          id: row.id, url: row.url, host: row.host, state: row.state, createdAt: row.created_at.toISOString(), lastCheckedAt: row.last_checked_at?.toISOString() ?? null, lastMs: row.last_ms,
+          certificateExpiresAt: row.certificate_expires_at?.toISOString() ?? null,
+          days: days.filter(day => day.monitor_id === row.id).map(day => ({ day: day.day, checks: day.checks, downChecks: day.down_checks })),
+          outages: outages.filter(outage => outage.monitor_id === row.id).map(toOutage),
+        })),
+        alerts: alerts.map(row => ({
+          id: row.id, monitorId: row.monitor_id, host: row.host, kind: row.kind, createdAt: row.created_at.toISOString(), unread: row.unread,
+          outage: row.started_at ? toOutage({ ...row, started_at: row.started_at }) : null, certificateExpiresAt: row.certificate_expires_at?.toISOString() ?? null,
+          emailedAt: row.emailed_at?.toISOString() ?? null, emailCount: row.email_count,
+        })),
+        unread: alerts.filter(row => row.unread).length,
+      }
+    })
+  }
+
+  async addUptimeMonitor(input: { id: string; url: string; host: string }): Promise<UptimeAdded> {
+    if (!isUuid(input.id)) throw new StoreInputError()
+    return this.withWorkspace(async client => (await client.query<{ result: UptimeAdded }>('SELECT public.add_uptime_monitor($1,$2,$3,$4) AS result', [input.id, input.url, input.host, this.actorContext.getStore() ?? null])).rows[0].result)
+  }
+  async removeUptimeMonitor(id: string): Promise<boolean> {
+    if (!isUuid(id)) throw new StoreInputError()
+    return this.withWorkspace(async client => (await client.query<{ removed: boolean }>('SELECT public.remove_uptime_monitor($1,$2) AS removed', [id, this.actorContext.getStore() ?? null])).rows[0].removed)
+  }
+  async readUptimeAlerts(newest: string): Promise<boolean> {
+    if (!isUuid(newest)) throw new StoreInputError()
+    return this.withWorkspace(async client => (await client.query<{ done: boolean }>('SELECT public.read_uptime_alerts($1,$2) AS done', [this.actorContext.getStore() ?? null, newest])).rows[0].done)
+  }
+
+  async claimUptimeChecks(limit: number): Promise<UptimeCheck[]> {
+    return this.withWorkspace(async client => (await client.query<{ workspace_key: string; monitor_id: string; check_url: string; check_lease: string }>('SELECT * FROM public.claim_uptime_checks($1)', [limit])).rows
+      .map(row => ({ workspaceId: row.workspace_key, monitorId: row.monitor_id, url: row.check_url, lease: row.check_lease })))
+  }
+  async recordUptimeCheck(check: UptimeCheck, result: CheckResult): Promise<void> {
+    // An address we refuse to visit is shown as an outage with its own explanation, so nobody is left thinking it is watched.
+    const outcome = result.outcome === 'blocked' ? 'down' : result.outcome
+    await this.withWorkspace(client => client.query('SELECT public.record_uptime_check($1,$2,$3,$4,$5,$6,$7,$8)', [check.workspaceId, check.monitorId, check.lease, outcome,
+      result.outcome === 'up' ? result.ms : null, 'status' in result ? result.status : null, 'reason' in result ? result.reason : null, 'certificateExpiresAt' in result ? result.certificateExpiresAt : null]))
+  }
+  async claimUptimeEmails(limit: number): Promise<UptimeEmail[]> {
+    return this.withWorkspace(async client => (await client.query<{ workspace_key: string; alert_id: string; alert_kind: UptimeAlert['kind']; monitor_host: string; outage_started: Date | null; outage_ended: Date | null; outage_reason: string; outage_status: number | null; certificate_expires: Date | null }>('SELECT * FROM public.claim_uptime_emails($1)', [limit])).rows
+      .map(row => ({
+        workspaceId: row.workspace_key, id: row.alert_id, kind: row.alert_kind, host: row.monitor_host, certificateExpiresAt: row.certificate_expires?.toISOString() ?? null,
+        outage: row.outage_started ? toOutage({ started_at: row.outage_started, ended_at: row.outage_ended, reason: row.outage_reason, status_code: row.outage_status }) : null,
+      })))
+  }
+  async finishUptimeEmail(email: UptimeEmail, sent: number): Promise<void> {
+    await this.withWorkspace(client => client.query('SELECT public.finish_uptime_email($1,$2,$3)', [email.workspaceId, email.id, sent]))
   }
 
   async caseReport(id: string): Promise<CaseReport | null> {

@@ -68,6 +68,7 @@ jobs:
           python scripts/browser_audit.py
           python scripts/bootstrap_audit.py
           python scripts/devices_audit.py
+          python scripts/uptime_audit.py
           python scripts/dashboard_accessibility.py
           python scripts/navigation_audit.py
           python scripts/account_page_audit.py

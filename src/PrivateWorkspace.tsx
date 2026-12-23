@@ -842,5 +842,7 @@ function auditActionLabel(action: AuditEntry["action"]): string {
     case "endpoint.enrolled": return "Device enrolled";
     case "endpoint.approved": return "Device approved";
     case "endpoint.revoked": return "Device access revoked";
+    case "uptime.added": return "Website added to uptime checks";
+    case "uptime.removed": return "Website removed from uptime checks";
   }
 }

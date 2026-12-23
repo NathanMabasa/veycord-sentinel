@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Activity, AlertTriangle, BookOpen, BriefcaseBusiness, Bug, FileText, ChevronRight, Database, Globe2, Laptop, LayoutDashboard, LockKeyhole, Menu, Settings, Settings2, X } from "lucide-react";
+import { Activity, AlertTriangle, BookOpen, BriefcaseBusiness, Bug, FileText, ChevronRight, Database, Globe2, HeartPulse, Laptop, LayoutDashboard, LockKeyhole, Menu, Settings, Settings2, X } from "lucide-react";
 import { Link, Navigate } from "react-router-dom";
 import { PageFrame } from "../site/SitePages";
 import Brand from "../../components/Brand";
@@ -10,13 +10,15 @@ import BugReportDialog from "./BugReportDialog";
 import BugReports from "./BugReports";
 import DevicesView from "./DevicesView";
 import { needsAttention, useDevices } from "./devices";
+import UptimeView, { AlertBell } from "./UptimeView";
+import { useUptime } from "./uptime";
 import SettingsView from "./SettingsView";
 import { searchScopeFor, setSearchScope } from "./preferences";
 import "./workspace-app.css";
 
 type Session = { name:string; email?:string; role:"admin"|"analyst"|"viewer"|null; workspaceId:string|null; workspaces:{workspaceId:string;workspaceName:string}[]; mfa:boolean; installationOwner?:boolean };
 type Access = { mode:"loading" } | { mode:"setup" } | { mode:"unavailable" } | { mode:"account"; session?:Session };
-type WorkspaceView = "overview" | "url" | "devices" | "sources" | "events" | "findings" | "cases" | "reporting" | "operations" | "reports" | "settings";
+type WorkspaceView = "overview" | "url" | "devices" | "uptime" | "sources" | "events" | "findings" | "cases" | "reporting" | "operations" | "reports" | "settings";
 
 export default function WorkspacePage() {
   const [access,setAccess]=useState<Access>({mode:"loading"});
@@ -27,8 +29,8 @@ export default function WorkspacePage() {
   const menuButton=useRef<HTMLButtonElement>(null);
   const closeButton=useRef<HTMLButtonElement>(null);
   const drawerWasOpen=useRef(false);
-  const otherPage=view==="url"||view==="devices"||view==="reports"||view==="settings";
-  const lastWorkspaceView=useRef<Exclude<WorkspaceView,"url"|"devices"|"reports"|"settings">>("overview");
+  const otherPage=view==="url"||view==="devices"||view==="uptime"||view==="reports"||view==="settings";
+  const lastWorkspaceView=useRef<Exclude<WorkspaceView,"url"|"devices"|"uptime"|"reports"|"settings">>("overview");
   if(!otherPage)lastWorkspaceView.current=view;
   useEffect(()=>{
     if(navigationOpen) closeButton.current?.focus();
@@ -36,7 +38,7 @@ export default function WorkspacePage() {
     drawerWasOpen.current=navigationOpen;
   },[navigationOpen]);
   useEffect(()=>{
-    const title:Record<WorkspaceView,string>={overview:"Overview",url:"Review a URL",devices:"Devices",sources:"Sources",events:"Events",findings:"Findings",cases:"Cases",reporting:"Reports",operations:"Operations",reports:"Bug reports",settings:"Settings"};
+    const title:Record<WorkspaceView,string>={overview:"Overview",url:"Review a URL",devices:"Devices",uptime:"Uptime",sources:"Sources",events:"Events",findings:"Findings",cases:"Cases",reporting:"Reports",operations:"Operations",reports:"Bug reports",settings:"Settings"};
     document.title=`${title[view]} | Veycord Sentinel`;
   },[view]);
   useEffect(()=>{
@@ -71,6 +73,7 @@ export default function WorkspacePage() {
 
   const memberOf=access.mode==="account"&&access.session?.mfa&&access.session.role?access.session.workspaceId:null;
   const {list:deviceList,refresh:refreshDevices}=useDevices(memberOf,view==="devices");
+  const uptime=useUptime(memberOf,view==="uptime");
 
   if(access.mode==="loading")return <PageFrame compact eyebrow="Private workspace" title="Loading your workspace" lead="Checking secure account access."><p role="status">Checking access…</p></PageFrame>;
   if(access.mode==="setup")return <PageFrame compact eyebrow="Private workspace" title="Turn on accounts to open this workspace" lead="This installation has no accounts yet. The person who installed Veycord can create the first one from the server."><p><a className="button button-primary" href="https://github.com/NathanMabasa/veycord-sentinel/blob/main/docs/IDENTITY.md" target="_blank" rel="noreferrer">Read the account setup guide</a></p></PageFrame>;
@@ -79,19 +82,21 @@ export default function WorkspacePage() {
   if(!access.session.workspaceId)return <PageFrame compact eyebrow="Private workspace" title="Workspace access is not available" lead="Your account needs an assigned workspace role before you can review security data."><p><Link to="/account">Open account settings</Link></p></PageFrame>;
 
   const session=access.session;
-  const pageTitles:Record<WorkspaceView,string>={overview:"Overview",url:"Review a URL",devices:"Devices",sources:"Sources",events:"Events",findings:"Findings",cases:"Cases",reporting:"Reports",operations:"Operations",reports:"Bug reports",settings:"Settings"};
-  const pageDescriptions:Record<WorkspaceView,string>={overview:"Last 24 hours across your sources.",url:"Inspect a web address without visiting it.",devices:"",sources:"Apps and tools sending events.",events:"Search stored events.",findings:"Detection results. A finding is a reason to check, not proof of an attack.",cases:"Notes and evidence for ongoing investigations.",reporting:"A summary of this workspace to print, save as PDF or export.",operations:"Storage, limits, backups and audit records.",reports:"Bug reports from people using this installation.",settings:"Your account and preferences for this browser."};
-  const links:[WorkspaceView,typeof LayoutDashboard,string][]=[["overview",LayoutDashboard,"Overview"],["url",Globe2,"Review a URL"],["devices",Laptop,"Devices"],["sources",Database,"Sources"],["events",Activity,"Events"],["findings",AlertTriangle,"Findings"],["cases",BriefcaseBusiness,"Cases"],["reporting",FileText,"Reports"]];
+  const pageTitles:Record<WorkspaceView,string>={overview:"Overview",url:"Review a URL",devices:"Devices",uptime:"Uptime",sources:"Sources",events:"Events",findings:"Findings",cases:"Cases",reporting:"Reports",operations:"Operations",reports:"Bug reports",settings:"Settings"};
+  const pageDescriptions:Record<WorkspaceView,string>={overview:"Last 24 hours across your sources.",url:"Inspect a web address without visiting it.",devices:"",uptime:"",sources:"Apps and tools sending events.",events:"Search stored events.",findings:"Detection results. A finding is a reason to check, not proof of an attack.",cases:"Notes and evidence for ongoing investigations.",reporting:"A summary of this workspace to print, save as PDF or export.",operations:"Storage, limits, backups and audit records.",reports:"Bug reports from people using this installation.",settings:"Your account and preferences for this browser."};
+  const links:[WorkspaceView,typeof LayoutDashboard,string][]=[["overview",LayoutDashboard,"Overview"],["url",Globe2,"Review a URL"],["devices",Laptop,"Devices"],["uptime",HeartPulse,"Uptime"],["sources",Database,"Sources"],["events",Activity,"Events"],["findings",AlertTriangle,"Findings"],["cases",BriefcaseBusiness,"Cases"],["reporting",FileText,"Reports"]];
   const canSeeOperations=session.role==="admin";
   const canSeeReports=session?.installationOwner===true;
   const attention=session.role==="admin"?deviceList.devices.filter(needsAttention).length:0;
+  const sitesDown=uptime.data?.monitors.filter(monitor=>monitor.state==="down").length??0;
+  const counts:Partial<Record<WorkspaceView,[number,string]>>={devices:[attention,attention===1?"needs attention":"need attention"],uptime:[sitesDown,"down"]};
   const closeNavigation=()=>setNavigationOpen(false);
   return <main className="workspace-app">
     <aside ref={sidebar} className={`workspace-app__sidebar${navigationOpen?" is-open":""}`} role={navigationOpen?"dialog":undefined} aria-modal={navigationOpen?true:undefined} aria-label="Workspace navigation">
       <div className="workspace-app__brand"><Brand placement="site"/><button ref={closeButton} type="button" className="workspace-app__close" aria-label="Close navigation" onClick={closeNavigation}><X size={19}/></button></div>
       <nav className="workspace-app__nav" aria-label="Main navigation">
         <span className="workspace-app__nav-label">Workspace</span>
-        {links.map(([key,Icon,label])=><button key={key} type="button" aria-label={key==="devices"&&attention>0?`Devices, ${attention} ${attention===1?"needs":"need"} attention`:undefined} aria-current={view===key?"page":undefined} onClick={()=>{setView(key);closeNavigation();}}><Icon size={18}/><span>{label}</span>{key==="devices"&&attention>0&&<b className="workspace-app__nav-count" aria-hidden="true">{attention}</b>}</button>)}
+        {links.map(([key,Icon,label])=>{const [count,meaning]=counts[key]??[0,""];return <button key={key} type="button" aria-label={count>0?`${label}, ${count} ${meaning}`:undefined} aria-current={view===key?"page":undefined} onClick={()=>{setView(key);closeNavigation();}}><Icon size={18}/><span>{label}</span>{count>0&&<b className="workspace-app__nav-count" aria-hidden="true">{count}</b>}</button>;})}
         {(canSeeOperations||canSeeReports)&&<span className="workspace-app__nav-label workspace-app__nav-label--manage">Manage</span>}
         {canSeeOperations&&<button type="button" aria-current={view==="operations"?"page":undefined} onClick={()=>{setView("operations");closeNavigation();}}><Settings2 size={18}/><span>Operations</span></button>}
         {canSeeReports&&<button type="button" aria-current={view==="reports"?"page":undefined} onClick={()=>{setView("reports");closeNavigation();}}><Bug size={18}/><span>Bug reports</span></button>}
@@ -100,10 +105,10 @@ export default function WorkspacePage() {
     </aside>
     {navigationOpen&&<button className="workspace-app__scrim" type="button" aria-label="Close navigation" onClick={closeNavigation}/>}
     <div className="workspace-app__main" inert={navigationOpen}>
-      <header className="workspace-app__topbar"><div className="workspace-app__mobile-brand"><button ref={menuButton} type="button" aria-label="Open navigation" aria-expanded={navigationOpen} onClick={()=>setNavigationOpen(true)}><Menu size={20}/></button><Brand placement="site"/></div><span className="workspace-app__crumb">{session.workspaces.find(item=>item.workspaceId===session.workspaceId)?.workspaceName??"Workspace"} <ChevronRight size={14}/><b>{pageTitles[view]}</b></span><div className="workspace-app__identity">{session&&<BugReportDialog page={view==="reports"||view==="settings"||view==="reporting"||view==="devices"?"other":view} workspaceId={session.workspaceId} openRequest={bugRequest}/>}{session&&<><span>{session.name}</span><b>{session.role}</b></>}<Link to="/account" aria-label="Account settings">Account</Link></div></header>
-      {view!=="devices"&&<section className="workspace-app__page-heading"><div><h1>{pageTitles[view]}</h1><p>{pageDescriptions[view]}</p></div>{view!=="url"&&view!=="reports"&&view!=="settings"&&view!=="reporting"&&<button className="workspace-app__action" type="button" onClick={()=>setView("url")}><Globe2 size={16}/>Review a URL</button>}</section>}
+      <header className="workspace-app__topbar"><div className="workspace-app__mobile-brand"><button ref={menuButton} type="button" aria-label="Open navigation" aria-expanded={navigationOpen} onClick={()=>setNavigationOpen(true)}><Menu size={20}/></button><Brand placement="site"/></div><span className="workspace-app__crumb">{session.workspaces.find(item=>item.workspaceId===session.workspaceId)?.workspaceName??"Workspace"} <ChevronRight size={14}/><b>{pageTitles[view]}</b></span><div className="workspace-app__identity"><AlertBell uptime={uptime} workspaceId={session.workspaceId} onOpen={()=>setView("uptime")}/>{session&&<BugReportDialog page={view==="reports"||view==="settings"||view==="reporting"||view==="devices"||view==="uptime"?"other":view} workspaceId={session.workspaceId} openRequest={bugRequest}/>}{session&&<><span>{session.name}</span><b>{session.role}</b></>}<Link to="/account" aria-label="Account settings">Account</Link></div></header>
+      {view!=="devices"&&view!=="uptime"&&<section className="workspace-app__page-heading"><div><h1>{pageTitles[view]}</h1><p>{pageDescriptions[view]}</p></div>{view!=="url"&&view!=="reports"&&view!=="settings"&&view!=="reporting"&&<button className="workspace-app__action" type="button" onClick={()=>setView("url")}><Globe2 size={16}/>Review a URL</button>}</section>}
       <div className="workspace-app__content">
-        {view==="url"?<UrlReview/>:view==="devices"?<DevicesView list={deviceList} refresh={refreshDevices} role={session.role!} workspaceId={session.workspaceId!}/>:view==="settings"?<SettingsView role={session?.role??null} onReportBug={session?()=>setBugRequest(value=>value+1):undefined}/>:view==="reports"?(canSeeReports&&<BugReports/>):null}
+        {view==="url"?<UrlReview/>:view==="devices"?<DevicesView list={deviceList} refresh={refreshDevices} role={session.role!} workspaceId={session.workspaceId!}/>:view==="uptime"?<UptimeView uptime={uptime} role={session.role!} workspaceId={session.workspaceId!}/>:view==="settings"?<SettingsView role={session?.role??null} onReportBug={session?()=>setBugRequest(value=>value+1):undefined}/>:view==="reports"?(canSeeReports&&<BugReports/>):null}
         {/* Kept mounted while another page is open, so live refresh and loaded data survive a visit to Settings. */}
         <div hidden={otherPage}>
           <PrivateWorkspace sessionAccess={{name:session.name,role:session.role!,workspaceId:session.workspaceId??undefined}} view={lastWorkspaceView.current} onNavigate={setView}/>

@@ -110,6 +110,13 @@ BEGIN
     EXECUTE 'UPDATE endpoints SET status=''revoked'', revoked_at=COALESCE(revoked_at,now())';
     EXECUTE 'UPDATE endpoint_enrolments SET used_at=COALESCE(used_at,now())';
   END IF;
+  IF to_regclass('public.uptime_monitors') IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM pg_class WHERE oid IN ('public.uptime_monitors'::regclass,'public.uptime_days'::regclass,'public.uptime_outages'::regclass,'public.uptime_alerts'::regclass,'public.uptime_reads'::regclass,'public.uptime_email_days'::regclass)
+                AND NOT (relrowsecurity AND relforcerowsecurity)) THEN
+      RAISE EXCEPTION 'uptime tables require forced row security';
+    END IF;
+    EXECUTE 'GRANT SELECT ON uptime_monitors, uptime_days, uptime_outages, uptime_alerts, uptime_reads TO sentinel_app';
+  END IF;
   -- --no-acl drops every REVOKE ... FROM PUBLIC, so restored functions fall back to PUBLIC EXECUTE.
   FOR fn IN
     SELECT p.oid::regprocedure AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -117,7 +124,7 @@ BEGIN
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', fn.signature);
   END LOOP;
-  FOREACH fn_name IN ARRAY ARRAY['public.resolve_collector_workspace(text)', 'public.issue_collector_credential(uuid,text,text,integer,text)', 'public.revoke_collector_credential(uuid,text)', 'public.issue_endpoint_enrolment(uuid,text,text)', 'public.approve_endpoint(uuid,text)', 'public.revoke_endpoint(uuid,text)'] LOOP
+  FOREACH fn_name IN ARRAY ARRAY['public.resolve_collector_workspace(text)', 'public.issue_collector_credential(uuid,text,text,integer,text)', 'public.revoke_collector_credential(uuid,text)', 'public.issue_endpoint_enrolment(uuid,text,text)', 'public.approve_endpoint(uuid,text)', 'public.revoke_endpoint(uuid,text)', 'public.add_uptime_monitor(uuid,text,text,text)', 'public.remove_uptime_monitor(uuid,text)', 'public.read_uptime_alerts(text,uuid)', 'public.claim_uptime_checks(integer)', 'public.record_uptime_check(uuid,uuid,uuid,text,integer,integer,text,timestamptz)', 'public.claim_uptime_emails(integer)', 'public.finish_uptime_email(uuid,uuid,integer)'] LOOP
     IF to_regprocedure(fn_name) IS NOT NULL THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO sentinel_app', to_regprocedure(fn_name));
     END IF;

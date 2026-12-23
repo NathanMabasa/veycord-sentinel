@@ -3,7 +3,10 @@ import type { BudgetDecision, WorkspaceBudgetKind } from "./workspace-budget.js"
 import { HTTPException } from "hono/http-exception";
 import { bearerAuth } from "hono/bearer-auth";
 import { bodyLimit } from "hono/body-limit";
-import type { DataStore, EndpointStore } from "./data-model.js";
+import type { DataStore, EndpointStore, UptimeStore } from "./data-model.js";
+import type { CheckResult } from './uptime/checker.js'
+import { monitorUrl } from './uptime/address.js'
+import { CHECK_REASONS } from './uptime/reasons.js'
 import { randomUUID } from 'node:crypto'
 import { collectorTokenHash, newCollectorToken } from './collector-contract.js'
 import { enrolmentCodeHash, newEnrolmentCode } from './endpoint/contract.js'
@@ -92,6 +95,7 @@ export function createPrivateApi({
   manageCollector,
   collectorEnabled = false,
   endpoints,
+  uptime,
   signInOrigins,
   geoConfigured = () => false,
 }: {
@@ -103,6 +107,8 @@ export function createPrivateApi({
   manageCollector?: (request: Request) => Promise<boolean>
   collectorEnabled?: boolean
   endpoints?: { store: EndpointStore; enabled: boolean }
+  /** Without a checker the page explains how to switch monitoring on. */
+  uptime?: { store: UptimeStore; check: ((url: string, trial: boolean) => Promise<CheckResult | null>) | null; emailAlerts: boolean }
   /** Refused sign-in attempts by country for the request's verified workspace (or installation, for the owner). */
   signInOrigins?: (request: Request) => Promise<{ scope: 'workspace'; countries: { country: string; failures: number }[] }>
   geoConfigured?: () => boolean
@@ -110,6 +116,8 @@ export function createPrivateApi({
 }): Hono {
   const PREFIX = prefix;
   const ENDPOINT_PROCESSES = new RegExp(`^${PREFIX}/endpoints/[^/]+/processes$`);
+  const UPTIME_WRITES = new RegExp(`^${PREFIX}/uptime/(?:monitors|alerts/read)$`);
+  const UPTIME_MONITOR = new RegExp(`^${PREFIX}/uptime/monitors/[^/]+$`);
   const ENDPOINT_WRITES = new RegExp(`^${PREFIX}/endpoints/(?:enrolments|[^/]+/(?:approve|revoke))$`);
   if (!TOKEN_PATTERN.test(token))
     throw new Error("Private API requires a strong base64url service token");
@@ -407,6 +415,58 @@ export function createPrivateApi({
     })
   }
 
+  if (uptime) {
+    const adding = new Set<string>()
+    const refused = (c: Context, why: 'duplicate' | 'limit' | 'host_limit') => errorResponse(c, 409, 'UPTIME_LIMIT', { duplicate: 'This website is already in the list', limit: 'This workspace has reached its limit. Remove a website to add another.', host_limit: 'This website is already being checked as often as we allow' }[why])
+    app.get(`${PREFIX}/uptime`, rateLimit('read'), async c => {
+      const result = await withStore(c, () => uptime.store.uptimeOverview())
+      return result instanceof Response ? result : c.json({ data: { enabled: uptime.check !== null, emailAlerts: uptime.emailAlerts, ...result } })
+    })
+    app.post(`${PREFIX}/uptime/monitors`, sameOriginMutation, rateLimit('case-write'), validateContentLength, bodyLimitMiddleware, async c => {
+      if (new URL(c.req.url).search) throw new ValidationError()
+      if (!uptime.check) return errorResponse(c, 503, 'UPTIME_DISABLED', 'Website monitoring is not switched on for this installation yet')
+      const body = await parseJson(c) as Record<string, unknown> | null
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).join() !== 'url') throw new ValidationError()
+      const url = monitorUrl(body.url)
+      if (!url) return errorResponse(c, 400, 'ADDRESS_NOT_ALLOWED', 'Enter a public website address that starts with https:// or http://, without a port, username or password')
+      const list = await withStore(c, () => uptime.store.uptimeOverview())
+      if (list instanceof Response) return list
+      // Saving enforces the limits again. Here they stop a full workspace from still causing visits.
+      if (list.monitors.some(monitor => monitor.url === url.href)) return refused(c, 'duplicate')
+      if (list.monitors.length >= 10) return refused(c, 'limit')
+      const workspace = c.req.header('x-veycord-workspace-id')?.toLowerCase() ?? ''
+      if (adding.has(workspace) || adding.size >= 4) return errorResponse(c, 503, 'CHECKER_UNAVAILABLE', 'Another website is being added right now. Try again in a moment.')
+      adding.add(workspace)
+      // Checked before saving, so an address we will never visit is explained now instead of looking like an outage later.
+      const first = await uptime.check(url.href, true).finally(() => adding.delete(workspace))
+      if (!first || first.outcome === 'unknown') return errorResponse(c, 503, 'CHECKER_UNAVAILABLE', 'The website could not be checked right now. Try again in a minute.')
+      if (first.outcome === 'blocked') return errorResponse(c, 400, 'ADDRESS_NOT_ALLOWED', `This website cannot be monitored: ${CHECK_REASONS[first.reason]}.`)
+      const id = randomUUID()
+      const result = await withStore(c, () => uptime.store.addUptimeMonitor({ id, url: url.href, host: url.hostname }))
+      if (result instanceof Response) return result
+      if (result === 'added') return c.json({ data: { id, url: url.href } }, 201)
+      if (result === 'denied') return errorResponse(c, 403, 'ACCESS_DENIED', 'Only administrators can add a website')
+      return refused(c, result)
+    })
+    app.delete(`${PREFIX}/uptime/monitors/:id`, sameOriginMutation, rateLimit('case-write'), async c => {
+      if (new URL(c.req.url).search) throw new ValidationError()
+      const id = c.req.param('id')
+      if (!isUuid(id)) throw new ValidationError()
+      const result = await withStore(c, () => uptime.store.removeUptimeMonitor(id))
+      if (result instanceof Response) return result
+      return result ? c.json({ data: { removed: true } }) : errorResponse(c, 404, 'NOT_FOUND', 'Website not found')
+    })
+    app.post(`${PREFIX}/uptime/alerts/read`, sameOriginMutation, rateLimit('read'), validateContentLength, bodyLimitMiddleware, async c => {
+      if (new URL(c.req.url).search) throw new ValidationError()
+      const body = await parseJson(c) as Record<string, unknown> | null
+      if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'newest' || typeof body.newest !== 'string' || !isUuid(body.newest)) throw new ValidationError()
+      const newest = body.newest
+      const result = await withStore(c, () => uptime.store.readUptimeAlerts(newest))
+      if (result instanceof Response) return result
+      return result ? c.json({ data: { read: true } }) : errorResponse(c, 403, 'ACCESS_DENIED', 'Workspace membership is required')
+    })
+  }
+
   if(issueInvitation)app.post(`${PREFIX}/invitations`,sameOriginMutation,rateLimit("case-write"),validateContentLength,bodyLimitMiddleware,async c=>{
     if(new URL(c.req.url).search)throw new ValidationError()
     const value=await parseJson(c)
@@ -501,6 +561,7 @@ export function createPrivateApi({
       path === `${PREFIX}/members` ||
       (manageCollector && (path === `${PREFIX}/sources` || new RegExp(`^${PREFIX}/sources/[^/]+$`).test(path))) ||
       (manageCollector && endpoints && (path === `${PREFIX}/endpoints` || ENDPOINT_PROCESSES.test(path) || ENDPOINT_WRITES.test(path))) ||
+      (uptime && (path === `${PREFIX}/uptime` || UPTIME_WRITES.test(path) || UPTIME_MONITOR.test(path))) ||
       (issueInvitation && path === `${PREFIX}/invitations`) ||
       new RegExp(`^${PREFIX}/cases/[^/]+/report$`).test(path) ||
       new RegExp(`^${PREFIX}/findings/[^/]+$`).test(path) ||
@@ -515,7 +576,9 @@ export function createPrivateApi({
           ? "GET, HEAD, POST"
           : new RegExp(`^${PREFIX}/cases/[^/]+/report$`).test(path)
             ? "GET, HEAD"
-            : ENDPOINT_WRITES.test(path) || path === `${PREFIX}/invitations`
+            : UPTIME_MONITOR.test(path)
+              ? "DELETE"
+            : UPTIME_WRITES.test(path) || ENDPOINT_WRITES.test(path) || path === `${PREFIX}/invitations`
               ? "POST"
               : path === `${PREFIX}/sources`
                 ? "GET, HEAD, POST"

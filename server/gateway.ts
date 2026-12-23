@@ -8,6 +8,7 @@ import { PostgresStore } from './storage/postgres-store.js'
 import { createCollectorApi } from './collector-api.js'
 import { COLLECTOR_PREFIX } from './collector-contract.js'
 import { KevCatalog } from './kev-catalog.js'
+import { checkerUrl, createCheckerClient, createUptimeSchedule, operatorAlerts } from './uptime/schedule.js'
 import { geoLookupFromEnvironment } from './geo/country-lookup.js'
 
 export type ServerEnvironment = Record<string,string | undefined>
@@ -30,6 +31,9 @@ export function createGateway(env: ServerEnvironment = process.env) {
   let privateApp: ReturnType<typeof createPrivateApi> | undefined
   let collectorApp: ReturnType<typeof createCollectorApi> | undefined
   let stopKevRefresh: (() => void) | undefined
+  let stopUptime: (() => Promise<void>) | undefined
+  const uptimeChecker = checkerUrl(env.SENTINEL_UPTIME_CHECKER_URL)
+  if (uptimeChecker && (!identity || env.SENTINEL_PRIVATE_ENABLED !== 'true')) throw new Error('Uptime monitoring requires accounts and the private workspace')
   if (env.SENTINEL_COLLECTOR_ENABLED !== undefined && !['true','false'].includes(env.SENTINEL_COLLECTOR_ENABLED)) throw new Error('Collector configuration is invalid')
   if (env.SENTINEL_ENDPOINTS_ENABLED !== undefined && !['true','false'].includes(env.SENTINEL_ENDPOINTS_ENABLED)) throw new Error('Endpoint configuration is invalid')
   if (env.SENTINEL_COLLECTOR_ENABLED === 'true' && env.SENTINEL_PRIVATE_ENABLED !== 'true') throw new Error('Collector requires the private workspace')
@@ -48,6 +52,8 @@ export function createGateway(env: ServerEnvironment = process.env) {
       collectorApp = createCollectorApi(store, kevCatalog, trustedIpHeader ? { clientNetworks: request => clientNetworks(request.headers.get(trustedIpHeader)) } : {})
     }
     const dataStore = store
+    const checkWebsite = uptimeChecker ? createCheckerClient(uptimeChecker) : null
+    if (checkWebsite) stopUptime = createUptimeSchedule({ store, check: checkWebsite, alert: operatorAlerts(), notify: identity?.email ? async email => (await getIdentity()).sendUptimeAlert(email) : null }).start()
     if (identity) workspaceApp = createPrivateApi({store,token,prefix:'/api/workspace/v1',authenticate:async(c,next)=>{
       try {
         const authorization = await (await getIdentity()).authorize(c.req.raw)
@@ -55,7 +61,7 @@ export function createGateway(env: ServerEnvironment = process.env) {
         c.set('workspaceBudget', authorization.consumeBudget)
         await dataStore.runInWorkspace(authorization.workspaceId, async()=>dataStore.runAsActor(authorization.userId, async()=>{await next()}))
       } catch { return identityError(503,'WORKSPACE_UNAVAILABLE','The private workspace is temporarily unavailable') }
-    },issueInvitation:async(request,input)=> (await getIdentity()).issueInvitation(request,input),manageCollector:async request=>(await getIdentity()).authorizeFreshWorkspaceAdmin(request),collectorEnabled:env.SENTINEL_COLLECTOR_ENABLED==='true',endpoints:{store:dataStore,enabled:env.SENTINEL_ENDPOINTS_ENABLED==='true'},geoConfigured:geo.configured,signInOrigins:async request=>(await getIdentity()).authFailureOrigins(request),consumeBudget:async(kind,c)=>{
+    },issueInvitation:async(request,input)=> (await getIdentity()).issueInvitation(request,input),manageCollector:async request=>(await getIdentity()).authorizeFreshWorkspaceAdmin(request),collectorEnabled:env.SENTINEL_COLLECTOR_ENABLED==='true',endpoints:{store:dataStore,enabled:env.SENTINEL_ENDPOINTS_ENABLED==='true'},uptime:{store:dataStore,check:checkWebsite,emailAlerts:Boolean(identity.email)},geoConfigured:geo.configured,signInOrigins:async request=>(await getIdentity()).authFailureOrigins(request),consumeBudget:async(kind,c)=>{
       const consume=c.get('workspaceBudget') as BudgetConsumer | undefined
       if(!consume)throw new Error('Verified workspace budget missing')
       return consume(kind)
@@ -91,6 +97,6 @@ export function createGateway(env: ServerEnvironment = process.env) {
       }
       return publicApp.fetch(request)
     },
-    async close() { stopKevRefresh?.(); await store?.close(); if(identityService) await (await identityService).close() },
+    async close() { stopKevRefresh?.(); await stopUptime?.(); await store?.close(); if(identityService) await (await identityService).close() },
   }
 }

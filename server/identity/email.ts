@@ -90,5 +90,24 @@ export function createVerificationMailer(config: IdentityConfig, fetcher: typeof
       })
       if (!response.ok) throw new Error('Account notice delivery failed')
     },
+    async sendUptimeAlert(email: string, message: { subject: string; lines: string[] }) {
+      const workspaceUrl = new URL('/workspace', config.origin).toString()
+      const footer = 'You get this because you are an administrator of a Veycord Sentinel workspace that watches this website.'
+      const response = await fetcher(`https://api.cloudflare.com/client/v4/accounts/${emailConfig.accountId}/email/sending/send`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${emailConfig.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          from: emailConfig.from,
+          to: email,
+          subject: message.subject,
+          text: `${message.lines.join('\n\n')}\n\nOpen your workspace: ${workspaceUrl}\n\n${footer}`,
+          html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#17212d"><h1 style="font-size:22px">${escapeHtml(message.subject)}</h1>${message.lines.map(line => `<p>${escapeHtml(line)}</p>`).join('')}<p><a href="${escapeHtml(workspaceUrl)}">Open your workspace</a></p><p style="font-size:13px;color:#5b6673">${footer}</p></div>`,
+        }),
+        signal: AbortSignal.timeout(10000),
+      })
+      if (!response.ok) throw new Error('Uptime alert delivery failed')
+      const result = await response.json() as { success?: boolean; result?: { delivered?: string[]; queued?: string[] } }
+      if (result.success !== true || ![...(result.result?.delivered ?? []), ...(result.result?.queued ?? [])].some(address => address.toLowerCase() === email.toLowerCase())) throw new Error('Uptime alert delivery failed')
+    },
   }
 }

@@ -14,15 +14,15 @@ const UNREACHABLE = 'The server could not be reached. Check your connection and 
 /** Shorter than the time between refreshes. Otherwise the next one starts first and hides that a server has stopped answering. */
 const READ_TIMEOUT_MS = 10_000
 
-async function send<T>(url: string, init: RequestInit, fallback: string): Promise<Reply<T>> {
+export async function send<T>(url: string, init: RequestInit, fallback: string): Promise<Reply<T>> {
   try {
-    const response = await fetch(url, { ...init, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(init.method === 'POST' ? 15_000 : READ_TIMEOUT_MS) })
+    const response = await fetch(url, { ...init, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(init.method ? 15_000 : READ_TIMEOUT_MS) })
     const body = await response.json().catch(() => null) as { data?: T; page?: { nextCursor: string | null; from: string; to: string }; error?: { code?: string; message?: string } } | null
     if (response.ok && body && 'data' in body) return { ok: true, data: body.data as T, page: body.page }
     return { ok: false, code: body?.error?.code ?? '', message: response.status === 429 ? 'Too many requests. Wait a minute, then try again.' : body?.error?.message ?? fallback }
   } catch { return { ok: false, code: '', message: UNREACHABLE } }
 }
-const scope = (workspaceId: string) => ({ Accept: 'application/json', 'x-veycord-workspace-id': workspaceId })
+export const scope = (workspaceId: string) => ({ Accept: 'application/json', 'x-veycord-workspace-id': workspaceId })
 
 export const readDevices = <T,>(workspaceId: string, path = '') => send<T>(`/api/workspace/v1/endpoints${path}`, { headers: scope(workspaceId) }, 'Devices could not be loaded.')
 export const changeDevices = <T,>(workspaceId: string, path: string) => send<T>(`/api/workspace/v1/endpoints${path}`, { method: 'POST', headers: scope(workspaceId) }, 'The change could not be made.')
