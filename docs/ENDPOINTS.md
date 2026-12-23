@@ -2,6 +2,8 @@
 
 Status 2026-12-23: first stage, off by default. It records which programs start on enrolled computers. It does not yet detect, alert or respond, and it is not a replacement for antivirus or a commercial EDR product. There is no device screen in the interface yet; administrators use the API below.
 
+Tested on 2026-12-23 with the official osquery 5.24.1 on macOS 27.2.1, using invented records: enrolment over HTTPS, refusal while pending, delivery after approval, masking and revocation. **Recording real program starts on macOS is not yet proven**: in that test macOS did not grant osquery Full Disk Access, so it saw none. Do not rely on it until you have seen real records arrive.
+
 Only macOS configuration is supplied. Windows and Linux devices can enrol, but no tested configuration exists for them.
 
 ## How it works
@@ -75,7 +77,15 @@ On the production Compose file, use `docker compose --profile endpoints up -d en
 
 ### macOS device
 
-`es_process_events` needs osquery to run as root with Full Disk Access. Copy `infra/endpoint/osquery.macos.conf` and `osquery.macos.flags`, both owned by root and not writable by others, and add the site-specific flags:
+`es_process_events` needs osquery to run as root with Full Disk Access. Install it in its normal location, `/opt/osquery`: osquery refuses to run as root from a folder that other accounts can change, because anyone could swap the program. Run it as a system service (`launchctl bootstrap system`), so the access applies to osquery alone and not to a terminal application.
+
+If no records arrive, look for this line in osquery's log. It means Full Disk Access is missing for `/opt/osquery/lib/osquery.app`:
+
+```
+Event publisher not enabled: endpointsecurity: EndpointSecurity client lacks user TCC permissions
+```
+
+Copy `infra/endpoint/osquery.macos.conf` and `osquery.macos.flags`, both owned by root and not writable by others, and add the site-specific flags:
 
 ```
 --tls_hostname=devices.example.org
@@ -105,6 +115,7 @@ Restoring a backup revokes every device and unused code, so access removed after
 ## Known gaps
 
 - Without a trusted client address header, anyone who can reach the receiver can use up the enrolment allowance and delay new devices. Enrolled devices are not affected.
+- A device without Full Disk Access still enrols and looks healthy while sending nothing.
 - No alert when a device goes quiet, and no detection rules on program activity.
 - The receiver logs when it cannot reach the database; it does not yet record refused enrolments.
 - A device that loses its key must be enrolled again by an administrator.
