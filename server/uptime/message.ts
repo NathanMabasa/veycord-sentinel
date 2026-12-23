@@ -8,12 +8,27 @@ export function lasted(from: string, to: string): string {
   return parts.filter(([count]) => count > 0).slice(0, 2).map(([count, unit]) => `${count} ${unit}${count === 1 ? '' : 's'}`).join(' ')
 }
 
-export function uptimeMessage({ kind, host, outage, certificateExpiresAt }: UptimeEmail): { subject: string; lines: string[] } | null {
-  if (kind === 'certificate' && certificateExpiresAt) return { subject: `The certificate for ${host} ends soon`, lines: [
-    `The HTTPS certificate for ${host} ends on ${at(certificateExpiresAt)}.`, 'After that, browsers will warn visitors away. Renew it before then. If this address leads to another website, check that one too.'] }
-  if (kind === 'down' && outage) return { subject: `${host} is down`, lines: [
-    `${host} has not worked since ${at(outage.startedAt)}.`, `Two checks in a row failed: ${CHECK_REASONS[outage.reason]}${outage.status ? ` (HTTP ${outage.status})` : ''}.`, 'We will email you once more when it is back.'] }
-  if (kind === 'up' && outage?.endedAt) return { subject: `${host} is back up`, lines: [
-    `${host} answered again on ${at(outage.endedAt)}.`, `It was down for about ${lasted(outage.startedAt, outage.endedAt)}.`] }
+const capital = (value: string) => value[0].toUpperCase() + value.slice(1)
+
+/** `lines` is the plain text version. The designed email shows the summary and the facts instead. */
+export type UptimeMessage = { subject: string; host: string; tone: 'bad' | 'good' | 'warning'; lines: string[]; summary: string; facts: [label: string, value: string][] }
+
+export function uptimeMessage({ kind, host, outage, certificateExpiresAt }: UptimeEmail): UptimeMessage | null {
+  if (kind === 'certificate' && certificateExpiresAt) {
+    const advice = 'browsers will warn visitors away. Renew it before then. If this address leads to another website, check that one too.'
+    return { subject: `The certificate for ${host} ends soon`, host, tone: 'warning', lines: [`The HTTPS certificate for ${host} ends on ${at(certificateExpiresAt)}.`, `After that, ${advice}`],
+      summary: `When the certificate ends, ${advice}`, facts: [['Website', host], ['Ends', at(certificateExpiresAt)]] }
+  }
+  if (kind === 'down' && outage) {
+    const reason = `${CHECK_REASONS[outage.reason]}${outage.status ? ` (HTTP ${outage.status})` : ''}`
+    const next = 'We will email you once more when it is back.'
+    return { subject: `${host} is down`, host, tone: 'bad', lines: [`${host} has not worked since ${at(outage.startedAt)}.`, `Two checks in a row failed: ${reason}.`, next],
+      summary: `Two checks in a row failed. ${next}`, facts: [['Website', host], ['Down since', at(outage.startedAt)], ['What happened', capital(reason)]] }
+  }
+  if (kind === 'up' && outage?.endedAt) {
+    const length = lasted(outage.startedAt, outage.endedAt)
+    return { subject: `${host} is back up`, host, tone: 'good', lines: [`${host} answered again on ${at(outage.endedAt)}.`, `It was down for about ${length}.`],
+      summary: 'The website is answering again.', facts: [['Website', host], ['Down from', at(outage.startedAt)], ['Back', at(outage.endedAt)], ['Lasted about', length]] }
+  }
   return null
 }

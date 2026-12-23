@@ -129,6 +129,12 @@ Keep the existing task-based navigation and server authorization. Use a quiet ca
 - Navigation, links, tabs, and controls must be keyboard accessible, visibly focused, and usable on touch screens. Provide a clear mobile navigation drawer.
 - Keep loading, disconnected, empty, stale, unavailable, and permission-limited states visible and concise.
 
+## Email
+
+- Every email uses the one layout in `server/identity/email-layout.ts`: flat `#000000` (the logo file has a black background), the wordmark, one heading, one orange button and a line saying why the person got it. Tables and inline styles only, because mail apps drop the rest.
+- A short bar above the heading shows the state: orange for account mail, red for down, green for back up, amber for a certificate that ends soon. This is the one exception to the rule against accent bars; the heading always says the same in words.
+- Never include text another person typed, such as a name, in mail that can reach an address they chose. It would be sent from our own domain.
+
 ## Content and trust
 
 - Say what works now, what the user can do, and what the next action does.
