@@ -121,4 +121,4 @@ ssh -tt OPERATOR@SERVER 'cd /home/OPERATOR/veycord-trial/source && sudo docker c
 
 ## Open launch gates
 
-This bundle does not implement email delivery, automatic cleanup/retention, external audit anchoring, multi-host high availability, complete real-data deletion from backups, measured college-scale ingest, independent cross-tenant security review, or legally reviewed privacy/incident terms. It is a controlled deployment starting point, not a claim that the service is production-ready or 100% secure.
+This bundle does not implement external audit anchoring, multi-host high availability, complete real-data deletion from backups, measured college-scale ingest, independent cross-tenant security review, or legally reviewed privacy/incident terms. It is a controlled deployment starting point, not a claim that the service is production-ready or 100% secure.
