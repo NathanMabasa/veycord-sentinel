@@ -10,8 +10,10 @@ import { budgetBuckets, clientNetworks, type Budget } from './request-budget.js'
 import { TERMS_VERSION } from './terms.js'
 import type { CountryOf } from '../geo/country-lookup.js'
 import { parseBugReport } from './bug-report.js'
+import type { UptimeEmail } from '../data-model.js'
+import { uptimeMessage } from '../uptime/message.js'
 
-const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/attack-origins', '/events', '/findings', '/source-health', '/cases', '/members', '/sources', '/endpoints'])
+const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/attack-origins', '/events', '/findings', '/source-health', '/cases', '/members', '/sources', '/endpoints', '/uptime'])
 const CASE_ITEM = /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ENDPOINT_PROCESSES = /^\/endpoints\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/processes$/i
 const FINDING_ITEM = /^\/findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -369,7 +371,8 @@ export async function createIdentityService(config: IdentityConfig, options: { c
     const caseReport = request.method === 'GET' && /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/report$/i.test(path)
     // Command lines can hold personal data, so viewers see the device list but not process activity.
     const endpointProcesses = read && ENDPOINT_PROCESSES.test(path)
-    const permitted = member.role === 'admin' || (read && WORKSPACE_READ.has(path)) || (member.role === 'analyst' && (caseWrite || caseReport || endpointProcesses))
+    const readAlerts = request.method === 'POST' && path === '/uptime/alerts/read'
+    const permitted = member.role === 'admin' || readAlerts || (read && WORKSPACE_READ.has(path)) || (member.role === 'analyst' && (caseWrite || caseReport || endpointProcesses))
     if (!permitted) {
       // security_audit has an installation-wide cap, so unthrottled denials from one viewer could fill it and block every sign-in audit.
       if (!(await overBudget([{ key: createHash('sha256').update(`workspace-denied-audit\n${member.userId}`).digest('hex'), limit: 1, phase: 'account' }]))) await audit('workspace.denied', member.userId, false)
@@ -453,5 +456,18 @@ export async function createIdentityService(config: IdentityConfig, options: { c
     const rows = (await pool.query<{ country: string; failures: string }>('SELECT * FROM sentinel_identity.workspace_auth_failure_origins($1,$2,7)', [member.userId, member.workspaceId])).rows
     return { scope: 'workspace', countries: rows.map(row => ({ country: row.country, failures: Number(row.failures) })) }
   }
-  return {handle,authorize,authorizeMember,issueInvitation,authorizeFreshWorkspaceAdmin,submitBugReport,listBugReports,authFailureOrigins,close:()=>pool.end()}
+  /** Emails a workspace's administrators about one of its websites. Each person gets a second try, because an alert counts as sent once anyone received it. */
+  async function sendUptimeAlert(alert: UptimeEmail): Promise<{ sent: number; failed: number }> {
+    const message = uptimeMessage(alert)
+    if (!mailer || !message) return { sent: 0, failed: 0 }
+    const people = (await pool.query<{ email: string }>(`SELECT u.email FROM sentinel_identity.memberships m JOIN sentinel_identity."user" u ON u.id=m.user_id
+      WHERE m.workspace_id=$1 AND m.active AND m.role='admin' AND u."emailVerified" ORDER BY u.id LIMIT 10`, [alert.workspaceId])).rows
+    const results = await Promise.allSettled(people.map(async person => {
+      const send = () => mailer.sendUptimeAlert(person.email, message)
+      try { await send() } catch { await new Promise(resolve => setTimeout(resolve, 1000)); await send() }
+    }))
+    const sent = results.filter(result => result.status === 'fulfilled').length
+    return { sent, failed: results.length - sent }
+  }
+  return {handle,sendUptimeAlert,authorize,authorizeMember,issueInvitation,authorizeFreshWorkspaceAdmin,submitBugReport,listBugReports,authFailureOrigins,close:()=>pool.end()}
 }

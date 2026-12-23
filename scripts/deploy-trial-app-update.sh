@@ -9,13 +9,43 @@ COMPOSE=(sudo docker compose -f infra/compose.production.yml)
   echo "Required runtime/operations environment files are missing; no deployment was run." >&2
   exit 1
 }
-[[ -f db/migrations/009_workspace_collector_management.sql && -f db/identity/011_attack_origins_and_bug_reports.sql && -f db/migrations/010_event_country.sql && -f db/migrations/011_finding_triage.sql ]] || {
+[[ -f db/migrations/009_workspace_collector_management.sql && -f db/identity/011_attack_origins_and_bug_reports.sql && -f db/migrations/010_event_country.sql && -f db/migrations/011_finding_triage.sql && -f db/migrations/014_uptime.sql ]] || {
   echo "Required application migrations are missing; no deployment was run." >&2
   exit 1
 }
 
 umask 077
 sudo -v
+
+# PostgreSQL stops accepting writes on a full disk, and a build needs room to work in.
+free_gb=$(df -Pk "$ROOT" | awk 'NR == 2 { print int($4 / 1048576) }')
+if (( free_gb < 8 )); then
+  echo "Only ${free_gb} GB of disk space is free and a deployment needs 8 GB; no deployment was run. See docs/SERVER-HARDENING.md part 7." >&2
+  exit 1
+fi
+
+# Website checks stay as they are unless VEYCORD_UPTIME=on or off is given.
+uptime_url=""
+if grep -Eq '^SENTINEL_UPTIME_CHECKER_URL=.+' .env.runtime; then uptime_url=http://127.0.0.1:8789; fi
+case "${VEYCORD_UPTIME:-keep}" in
+  on) uptime_url=http://127.0.0.1:8789 ;;
+  off) uptime_url="" ;;
+  keep) ;;
+  *) echo "VEYCORD_UPTIME must be on or off; no deployment was run." >&2; exit 1 ;;
+esac
+# Addresses given by hand are remembered, because the server cannot see a public address that sits in front of it.
+saved_addresses="${VEYCORD_SERVER_ADDRESSES:-$(sed -n 's/^VEYCORD_SERVER_ADDRESSES=//p' .env.runtime | tail -n 1)}"
+server_addresses="$saved_addresses"
+if [[ -n "$uptime_url" && -z "$server_addresses" ]]; then
+  server_addresses=$(ip -o addr show scope global | awk '{ sub(/\/.*/, "", $4); print $4 }' | paste -sd, -)
+fi
+if [[ -n "$uptime_url" ]]; then
+  ADDRESSES="$server_addresses" python3 -c 'import ipaddress, os; assert any([ipaddress.ip_address(a.strip()).is_global for a in os.environ["ADDRESSES"].split(",")])' 2>/dev/null || {
+    echo "Set VEYCORD_SERVER_ADDRESSES to a comma-separated list of this server's addresses, including a public one; no deployment was run." >&2
+    exit 1
+  }
+  echo "Website checks will never visit this server: $server_addresses"
+fi
 
 # Keep a private pre-migration database snapshot on the VPS before changing schema.
 backup_dir=.data/backups
@@ -71,11 +101,13 @@ runtime_previous=.env.runtime.predeploy
 cp -p .env.runtime "$runtime_previous"
 deploy_ok=0
 app_started=0
+rollback_image=""
 restore_runtime() {
   if (( deploy_ok == 0 )) && [[ -f "$runtime_previous" ]]; then
     mv -f "$runtime_previous" .env.runtime
     echo "Deployment did not complete; the previous runtime settings were restored." >&2
     if (( app_started == 1 )); then
+      if [[ -n "$rollback_image" ]]; then sudo docker tag "$rollback_image" veycord-sentinel-app:latest || true; fi
       "${COMPOSE[@]}" up -d app || echo "Restarting the app with the restored settings failed; run: sudo docker compose -f infra/compose.production.yml up -d app" >&2
     fi
   else
@@ -83,7 +115,7 @@ restore_runtime() {
   fi
 }
 trap restore_runtime EXIT
-python3 - <<'PY'
+UPTIME_URL="$uptime_url" SAVED_ADDRESSES="$saved_addresses" python3 - <<'PY'
 import os
 import stat
 import tempfile
@@ -92,17 +124,9 @@ from pathlib import Path
 path = Path('.env.runtime')
 metadata = path.stat()
 lines = path.read_text().splitlines()
-updated = []
-found = False
-for line in lines:
-    if line.startswith('SENTINEL_COLLECTOR_ENABLED='):
-        if not found:
-            updated.append('SENTINEL_COLLECTOR_ENABLED=true')
-            found = True
-    else:
-        updated.append(line)
-if not found:
-    updated.append('SENTINEL_COLLECTOR_ENABLED=true')
+settings = {'SENTINEL_COLLECTOR_ENABLED': 'true', 'SENTINEL_UPTIME_CHECKER_URL': os.environ['UPTIME_URL'], 'VEYCORD_SERVER_ADDRESSES': os.environ['SAVED_ADDRESSES']}
+updated = [line for line in lines if line.split('=', 1)[0] not in settings]
+updated += [f'{name}={value}' for name, value in settings.items() if value]
 
 fd, temporary = tempfile.mkstemp(prefix='.env.runtime.', dir=str(path.parent))
 try:
@@ -124,7 +148,20 @@ except BaseException:
     raise
 PY
 
+# The image that is running now gets a name, so the clean-up below keeps it and a failed deployment can return to it.
+running_image=$(sudo docker inspect --format '{{.Image}}' veycord-sentinel-app-1 2>/dev/null || true)
+if [[ -n "$running_image" ]]; then
+  rollback_image="veycord-sentinel-app:before-$(date -u +%Y%m%dT%H%M%SZ)"
+  sudo docker tag "$running_image" "$rollback_image"
+fi
 "${COMPOSE[@]}" build app
+if [[ -n "$uptime_url" ]]; then
+  # The checker is a separate container without secrets. It starts first, so the app finds it.
+  sudo env VEYCORD_SERVER_ADDRESSES="$server_addresses" docker compose -f infra/compose.production.yml --profile uptime up -d --build --wait --wait-timeout 60 uptime-checker || {
+    echo "The uptime checker did not start. The app was not changed, but website checks are paused until this is fixed." >&2
+    exit 1
+  }
+fi
 app_started=1
 "${COMPOSE[@]}" up -d app
 
@@ -164,6 +201,14 @@ then
 fi
 
 deploy_ok=1
+if [[ -z "$uptime_url" ]]; then "${COMPOSE[@]}" --profile uptime rm -sf uptime-checker; fi
+# Each deployment leaves an old image behind. Keep the newest three rollback images and remove Veycord's own untagged
+# ones. Images that belong to other applications on this server are never touched.
+sudo docker images --filter 'reference=veycord-sentinel-app:before-*' --format '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}' | sort -r | tail -n +4 | cut -f2 | while IFS= read -r old_image; do
+  sudo docker rmi "$old_image" >/dev/null || true
+done
+sudo docker image prune -f --filter label=com.docker.compose.project=veycord-sentinel >/dev/null || true
+echo "Disk: $(df -h / | awk 'NR == 2 { print $4 " free, " $5 " used" }')"
 printf 'Private app deployment healthy. Login HTTP %s; favicon type %s. Private pre-migration backup: %s\n' \
   "$login_status" "$favicon_type" "$backup_file"
 echo "Collector intake is enabled with the existing per-credential limits. Open sign-up: $expected_signup. Use synthetic data for the trial."

@@ -1,3 +1,5 @@
+import type { CheckResult } from './uptime/checker.js'
+import type { CheckReason } from './uptime/reasons.js'
 /** Server-only portable contracts. No credentials or customer fixtures belong here. */
 export type SeverityLevel = 'high' | 'medium' | 'low'
 export type EventInput = {
@@ -84,6 +86,38 @@ export interface EndpointStore {
   revokeEndpoint(id: string): Promise<boolean>
 }
 
+export type UptimeState = 'waiting' | 'up' | 'failing' | 'down'
+export type UptimeOutage = { startedAt: string; endedAt: string | null; reason: CheckReason; status: number | null }
+export type UptimeMonitor = {
+  id: string; url: string; host: string; state: UptimeState; createdAt: string; lastCheckedAt: string | null; lastMs: number | null
+  certificateExpiresAt: string | null
+  /** Oldest first, UTC days, missing when nothing was checked. */
+  days: { day: string; checks: number; downChecks: number }[]
+  outages: UptimeOutage[]
+}
+export type UptimeAlert = {
+  id: string; monitorId: string; host: string; kind: 'down' | 'up' | 'certificate'; createdAt: string; unread: boolean
+  outage: UptimeOutage | null; certificateExpiresAt: string | null; emailedAt: string | null; emailCount: number
+}
+export type UptimeOverview = { monitors: UptimeMonitor[]; alerts: UptimeAlert[]; unread: number }
+export type UptimeAdded = 'added' | 'denied' | 'limit' | 'host_limit' | 'duplicate'
+export interface UptimeStore {
+  uptimeOverview(): Promise<UptimeOverview>
+  addUptimeMonitor(input: { id: string; url: string; host: string }): Promise<UptimeAdded>
+  removeUptimeMonitor(id: string): Promise<boolean>
+  /** Marks everything up to and including this alert, so one that arrived since stays new. */
+  readUptimeAlerts(newest: string): Promise<boolean>
+}
+export type UptimeCheck = { workspaceId: string; monitorId: string; url: string; lease: string }
+export type UptimeEmail = { workspaceId: string; id: string; kind: UptimeAlert['kind']; host: string; outage: UptimeOutage | null; certificateExpiresAt: string | null }
+/** Used only by the timer in the application, never by a request. */
+export interface UptimeSchedule {
+  claimUptimeChecks(limit: number): Promise<UptimeCheck[]>
+  recordUptimeCheck(check: UptimeCheck, result: CheckResult): Promise<void>
+  claimUptimeEmails(limit: number): Promise<UptimeEmail[]>
+  finishUptimeEmail(email: UptimeEmail, sent: number): Promise<void>
+}
+
 export type WorkspaceLimits = { maxEvents: number; maxEventBytes: number; maxCases: number; maxAuditEntries: number; retentionDays: number }
 export type OperationsStatus = {
   limits: WorkspaceLimits
@@ -93,7 +127,7 @@ export type OperationsStatus = {
 export type AuditEntry = {
   id: string
   occurredAt: string
-  action: 'events.ingested' | 'case.created' | 'case.updated' | 'case.reported' | 'retention.applied' | 'limits.updated' | 'collector.issued' | 'collector.revoked' | 'finding.triaged' | 'endpoint.code_issued' | 'endpoint.enrolled' | 'endpoint.approved' | 'endpoint.revoked'
+  action: 'events.ingested' | 'case.created' | 'case.updated' | 'case.reported' | 'retention.applied' | 'limits.updated' | 'collector.issued' | 'collector.revoked' | 'finding.triaged' | 'endpoint.code_issued' | 'endpoint.enrolled' | 'endpoint.approved' | 'endpoint.revoked' | 'uptime.added' | 'uptime.removed'
   actor: 'operator-service' | 'maintenance' | 'user' | 'collector' | 'endpoint'
   resourceId: string | null
   details: Record<string, string | number | boolean | null>
