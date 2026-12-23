@@ -232,6 +232,9 @@ test('PostgreSQL backup restores a synthetic Sentinel workspace and restricted r
     const sourceRuntimeUrl = localUrl('sentinel_app', runtimePassword, port, 'source_db');
     const restoredCollectorHash = randomBytes(32).toString('hex');
     await sourceAdmin.query("INSERT INTO collector_credentials (id,workspace_id,source,token_hash,expires_at) VALUES ($1,$2,'recovery-source',$3,now()+interval '1 day')", [randomUUID(), workspaceId, restoredCollectorHash]);
+    const restoredEndpointId = randomUUID();
+    await sourceAdmin.query("INSERT INTO endpoints (id,workspace_id,host_name,platform,status) VALUES ($1,$2,'Synthetic device','macos','active')", [restoredEndpointId, workspaceId]);
+    await sourceAdmin.query("INSERT INTO endpoint_enrolments (id,workspace_id,code_hash,expires_at) VALUES ($1,$2,$3,now()+interval '1 hour')", [randomUUID(), workspaceId, randomBytes(32).toString('hex')]);
     sourceStore = new PostgresStore({ connectionString: sourceRuntimeUrl, workspaceId, allowLocalInsecure: true });
     await sourceStore.ping();
     const event = {
@@ -312,6 +315,7 @@ test('PostgreSQL backup restores a synthetic Sentinel workspace and restricted r
     restoredStore = new PostgresStore({ connectionString: targetRuntimeUrl, workspaceId, allowLocalInsecure: true });
     await restoredStore.ping();
     assert.equal(await restoredStore.authorizeCollector(restoredCollectorHash), null, 'recovery revokes restored credentials rather than resurrecting old access');
+    assert.equal((await restoredStore.listEndpoints()).find((item) => item.id === restoredEndpointId)?.status, 'revoked', 'recovery revokes restored devices');
     assert.deepEqual(await restoredStore.summary(), {
       eventCount: 1, findingCount: 1, openCaseCount: 1, latestEventAt: '2026-10-24T08:00:00.000Z',
     });
@@ -327,6 +331,7 @@ test('PostgreSQL backup restores a synthetic Sentinel workspace and restricted r
     assert.equal((await otherRestoredStore.listAudit(20)).length, 0);
     const targetAdmin = new Pool({ connectionString: targetUrl, ssl: false, max: 1 });
     try {
+      assert.equal((await targetAdmin.query('SELECT 1 FROM endpoint_enrolments WHERE used_at IS NULL')).rowCount, 0, 'recovery spends unused enrolment codes');
       const exposed = await targetAdmin.query(`SELECT p.oid::regprocedure::text AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace,
         LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) acl
         WHERE p.prosecdef AND n.nspname IN ('public', 'sentinel_identity') AND acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'`);

@@ -784,7 +784,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
             {audit.length ? <ol className="private-workspace__audit-list">
               {audit.map((entry) => <li key={entry.id}>
                 <div><strong>{auditActionLabel(entry.action)}</strong><time dateTime={entry.occurredAt}>{isoDate(entry.occurredAt)}</time></div>
-                <span>{entry.actor === "user" ? `Account ${entry.details.actorId ?? "unknown"}` : entry.actor === "operator-service" ? "Service operator" : entry.actor === "collector" ? "Collector" : "Maintenance"}</span>
+                <span>{entry.actor === "user" ? `Account ${entry.details.actorId ?? "unknown"}` : entry.actor === "operator-service" ? "Service operator" : entry.actor === "collector" ? "Collector" : entry.actor === "endpoint" ? "Device" : "Maintenance"}</span>
                 {entry.resourceId && <code>{entry.resourceId}</code>}
               </li>)}
             </ol> : <p className="private-workspace__operation-caveat">No audit entries have been recorded.</p>}
@@ -838,5 +838,9 @@ function auditActionLabel(action: AuditEntry["action"]): string {
     case "collector.revoked": return "Collector credential revoked";
     case "case.reported": return "Case report generated";
     case "finding.triaged": return "Finding triaged";
+    case "endpoint.code_issued": return "Device enrolment code created";
+    case "endpoint.enrolled": return "Device enrolled";
+    case "endpoint.approved": return "Device approved";
+    case "endpoint.revoked": return "Device access revoked";
   }
 }

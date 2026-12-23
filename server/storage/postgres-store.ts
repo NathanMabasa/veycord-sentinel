@@ -24,6 +24,10 @@ import type {
   CaseReport,
   WorkspaceMember,
   CollectorSource,
+  Endpoint,
+  EndpointProcess,
+  EndpointProcessQuery,
+  EndpointStore,
 } from '../data-model.js'
 import { COLLECTOR_SOURCE_PATTERN } from '../collector-contract.js'
 
@@ -35,7 +39,7 @@ const SEVERITIES = new Set<SeverityLevel>(['high', 'medium', 'low'])
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 // Heavy tenant reads release a shared pool connection well before the pool-wide 5 s limit.
 const HEAVY_READ_STATEMENT_TIMEOUT = '1500ms'
-const DATA_TABLES = ['workspaces', 'events', 'findings', 'cases', 'audit_entries', 'collector_credentials', 'case_activity']
+const DATA_TABLES = ['workspaces', 'events', 'findings', 'cases', 'audit_entries', 'collector_credentials', 'case_activity', 'endpoints', 'endpoint_enrolments', 'endpoint_credentials', 'endpoint_processes']
 
 export class StoreInputError extends Error {
   constructor(message = 'Storage input is invalid') {
@@ -259,7 +263,7 @@ function caseFromRow(row: PgCaseRow): StoredCase {
   }
 }
 
-function makePoolOptions(connectionString: string, allowLocalInsecure: boolean) {
+export function makePoolOptions(connectionString: string, allowLocalInsecure: boolean) {
   let parsed: URL
   try {
     parsed = new URL(connectionString)
@@ -296,7 +300,7 @@ function makePoolOptions(connectionString: string, allowLocalInsecure: boolean) 
   }
 }
 
-export class PostgresStore implements DataStore {
+export class PostgresStore implements DataStore, EndpointStore {
   private readonly pool: Pool
   private readonly defaultWorkspaceId: string
   private readonly identityEnabled: boolean
@@ -887,6 +891,63 @@ export class PostgresStore implements DataStore {
       )
       return result.rows[0]?.revoke_collector_credential ?? false
     })
+  }
+
+  async listEndpoints(): Promise<Endpoint[]> {
+    return this.withWorkspace(async client => {
+      const result = await client.query<{ id: string; host_name: string; platform: Endpoint['platform']; os_version: string; agent_version: string; status: Endpoint['status']; enrolled_at: Date; approved_at: Date | null; revoked_at: Date | null; last_seen_at: Date | null; dropped_events: string }>(
+        `SELECT id,host_name,platform,os_version,agent_version,status,enrolled_at,approved_at,revoked_at,last_seen_at,dropped_events
+           FROM endpoints WHERE workspace_id=$1 ORDER BY (status='revoked'), enrolled_at DESC, id LIMIT 500`, [this.workspaceId])
+      return result.rows.map(row => ({
+        id: row.id, hostName: row.host_name, platform: row.platform, osVersion: row.os_version, agentVersion: row.agent_version, status: row.status,
+        enrolledAt: row.enrolled_at.toISOString(), approvedAt: row.approved_at?.toISOString() ?? null, revokedAt: row.revoked_at?.toISOString() ?? null,
+        lastSeenAt: row.last_seen_at?.toISOString() ?? null, droppedEvents: Number(row.dropped_events),
+      }))
+    })
+  }
+
+  async listEndpointProcesses(id: string, query: EndpointProcessQuery): Promise<PageResult<EndpointProcess>> {
+    if (!isUuid(id) || !validateInstant(query.from) || !validateInstant(query.to) || Date.parse(query.from) > Date.parse(query.to) ||
+      !Number.isInteger(query.limit) || query.limit < 1 || query.limit > MAX_PAGE) throw new StoreInputError()
+    const fingerprint = createHash('sha256').update(JSON.stringify({ id, from: query.from, to: query.to })).digest('base64url')
+    const cursor = decodeCursor(query.cursor, fingerprint)
+    return this.withWorkspace(async client => {
+      const known = await client.query('SELECT 1 FROM endpoints WHERE workspace_id=$1 AND id=$2', [this.workspaceId, id])
+      if (!known.rowCount) throw new StoreNotFoundError()
+      const result = await client.query<{ id: string; started_at: Date; received_at: Date; pid: string; parent_pid: string | null; path: string; command_line: string; redacted: boolean; user_name: string | null; signing_id: string | null; code_directory_hash: string | null }>(
+        `SELECT id,started_at,received_at,pid,parent_pid,path,command_line,redacted,user_name,signing_id,code_directory_hash
+           FROM endpoint_processes
+          WHERE workspace_id=$1 AND endpoint_id=$2 AND started_at >= $3::timestamptz AND started_at <= $4::timestamptz
+            AND received_at > now() - interval '14 days'
+            AND ($5::timestamptz IS NULL OR (started_at,id) < ($5::timestamptz,$6::uuid))
+          ORDER BY started_at DESC, id DESC LIMIT $7`,
+        [this.workspaceId, id, query.from, query.to, cursor?.timestamp ?? null, cursor?.id ?? null, query.limit + 1])
+      const rows = result.rows.slice(0, query.limit)
+      const last = rows.at(-1)
+      return {
+        data: rows.map(row => ({
+          id: row.id, startedAt: row.started_at.toISOString(), receivedAt: row.received_at.toISOString(), pid: Number(row.pid), parentPid: row.parent_pid === null ? null : Number(row.parent_pid),
+          path: row.path, commandLine: row.command_line, redacted: row.redacted, userName: row.user_name, signingId: row.signing_id, codeDirectoryHash: row.code_directory_hash,
+        })),
+        nextCursor: result.rows.length > query.limit && last ? encodeCursor(last.started_at, last.id, fingerprint) : null,
+      }
+    })
+  }
+
+  async issueEndpointEnrolment(input: { id: string; codeHash: string }): Promise<{ expiresAt: string } | null> {
+    if (!isUuid(input.id) || !/^[a-f0-9]{64}$/.test(input.codeHash)) throw new StoreInputError()
+    return this.withWorkspace(async client => {
+      const result = await client.query<{ expires_at: Date | null }>('SELECT public.issue_endpoint_enrolment($1,$2,$3) AS expires_at', [input.id, input.codeHash, this.actorContext.getStore() ?? null])
+      const expires = result.rows[0]?.expires_at
+      return expires ? { expiresAt: expires.toISOString() } : null
+    })
+  }
+
+  approveEndpoint(id: string): Promise<boolean> { return this.changeEndpoint('approve_endpoint', id) }
+  revokeEndpoint(id: string): Promise<boolean> { return this.changeEndpoint('revoke_endpoint', id) }
+  private async changeEndpoint(operation: 'approve_endpoint' | 'revoke_endpoint', id: string): Promise<boolean> {
+    if (!isUuid(id)) throw new StoreInputError()
+    return this.withWorkspace(async client => (await client.query<{ changed: boolean }>(`SELECT public.${operation}($1,$2) AS changed`, [id, this.actorContext.getStore() ?? null])).rows[0].changed)
   }
 
   async caseReport(id: string): Promise<CaseReport | null> {

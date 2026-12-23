@@ -100,6 +100,16 @@ BEGIN
     -- Restoring an old snapshot must not resurrect a credential revoked after that snapshot.
     EXECUTE 'UPDATE collector_credentials SET revoked_at=COALESCE(revoked_at,now())';
   END IF;
+  IF to_regclass('public.endpoints') IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM pg_class WHERE oid IN ('public.endpoints'::regclass,'public.endpoint_enrolments'::regclass,'public.endpoint_credentials'::regclass,'public.endpoint_processes'::regclass)
+                AND NOT (relrowsecurity AND relforcerowsecurity)) THEN
+      RAISE EXCEPTION 'endpoint tables require forced row security';
+    END IF;
+    EXECUTE 'GRANT SELECT ON endpoints, endpoint_processes TO sentinel_app';
+    -- As above: devices revoked, and codes used, after the snapshot must stay unusable. Devices enrol again.
+    EXECUTE 'UPDATE endpoints SET status=''revoked'', revoked_at=COALESCE(revoked_at,now())';
+    EXECUTE 'UPDATE endpoint_enrolments SET used_at=COALESCE(used_at,now())';
+  END IF;
   -- --no-acl drops every REVOKE ... FROM PUBLIC, so restored functions fall back to PUBLIC EXECUTE.
   FOR fn IN
     SELECT p.oid::regprocedure AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -107,11 +117,22 @@ BEGIN
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', fn.signature);
   END LOOP;
-  FOREACH fn_name IN ARRAY ARRAY['public.resolve_collector_workspace(text)', 'public.issue_collector_credential(uuid,text,text,integer,text)', 'public.revoke_collector_credential(uuid,text)'] LOOP
+  FOREACH fn_name IN ARRAY ARRAY['public.resolve_collector_workspace(text)', 'public.issue_collector_credential(uuid,text,text,integer,text)', 'public.revoke_collector_credential(uuid,text)', 'public.issue_endpoint_enrolment(uuid,text,text)', 'public.approve_endpoint(uuid,text)', 'public.revoke_endpoint(uuid,text)'] LOOP
     IF to_regprocedure(fn_name) IS NOT NULL THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO sentinel_app', to_regprocedure(fn_name));
     END IF;
   END LOOP;
+  -- A database-level privilege, so the archive does not carry it. See migration 012.
+  EXECUTE 'REVOKE TEMPORARY ON DATABASE ' || quote_ident(current_database()) || ' FROM PUBLIC';
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sentinel_endpoint') THEN
+    EXECUTE 'GRANT CONNECT ON DATABASE ' || quote_ident(current_database()) || ' TO sentinel_endpoint';
+    EXECUTE 'GRANT USAGE ON SCHEMA public TO sentinel_endpoint';
+    FOREACH fn_name IN ARRAY ARRAY['public.enroll_endpoint(text,uuid,text,text,text,text,text)', 'public.authorize_endpoint(text)', 'public.ingest_endpoint_processes(text,jsonb,integer)'] LOOP
+      IF to_regprocedure(fn_name) IS NOT NULL THEN
+        EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO sentinel_endpoint', to_regprocedure(fn_name));
+      END IF;
+    END LOOP;
+  END IF;
   IF to_regnamespace('sentinel_identity') IS NOT NULL THEN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sentinel_identity_app') THEN
       FOREACH fn_name IN ARRAY ARRAY[

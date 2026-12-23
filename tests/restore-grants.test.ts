@@ -5,7 +5,7 @@ import { test } from 'node:test';
 const read = (path: string) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
 
 async function grantedFunctions() {
-  const sources = [await read('db/identity/setup.ts')];
+  const sources = [await read('db/identity/setup.ts'), await read('db/endpoint-setup.ts')];
   for (const dir of ['db/identity', 'db/migrations']) {
     for (const name of (await readdir(new URL(`../${dir}`, import.meta.url))).filter((file) => file.endsWith('.sql'))) sources.push(await read(`${dir}/${name}`));
   }
@@ -13,7 +13,7 @@ async function grantedFunctions() {
   for (const source of sources) {
     for (const [, list, role] of source.matchAll(/GRANT EXECUTE ON FUNCTION ([\s\S]+?) TO (sentinel_[a-z_]+)/g)) {
       for (const signature of list.match(/[a-z_.]+\([^)]*\)/g) ?? []) {
-        const schema = role === 'sentinel_app' ? 'public' : 'sentinel_identity';
+        const schema = role !== 'sentinel_identity_app' ? 'public' : 'sentinel_identity';
         granted.set(signature.includes('.') ? signature : `${schema}.${signature}`, role);
       }
     }

@@ -69,6 +69,55 @@ services:
         max-size: "10m"
         max-file: "5"
 
+  # Optional and separate from the app: it holds only a database login that can call three functions.
+  # Start with: docker compose --profile endpoints up -d endpoint-receiver
+  endpoint-receiver:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: runtime
+    command: ["node", "build/server/endpoint-node.js"]
+    profiles: ["endpoints"]
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      # Servers set up before device collection do not have this file; the receiver refuses to start without its settings.
+      - path: ../.env.endpoint
+        required: false
+    environment:
+      NODE_ENV: production
+      SENTINEL_ENDPOINT_HOST: 127.0.0.1
+      SENTINEL_ENDPOINT_PORT: "8788"
+      SENTINEL_TRUSTED_IP_HEADER: cf-connecting-ip
+      SENTINEL_TLS_CERT_FILE: /run/secrets/cloudflare_origin_certificate
+      SENTINEL_TLS_KEY_FILE: /run/secrets/cloudflare_origin_private_key
+    secrets:
+      - cloudflare_origin_certificate
+      - cloudflare_origin_private_key
+    healthcheck:
+      test: ["CMD", "node", "-e", "const s=require('node:net').createConnection({host:'127.0.0.1',port:8788});s.setTimeout(3000);s.on('connect',()=>process.exit(0));s.on('timeout',()=>process.exit(1));s.on('error',()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      database:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    init: true
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
   operations:
     build:
       context: ..
