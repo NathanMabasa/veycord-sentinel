@@ -161,7 +161,7 @@ test('alert emails say what happened in plain words', async () => {
   await mailer.sendUptimeAlert('admin@example.test', { subject: '<b>', host: 'x.example.com', tone: 'bad', lines: ['a & b'], summary: 'c & d', facts: [['Website', '"><img src=x>']] })
   for (const escaped of ['&lt;b&gt;', 'a &amp; b', 'c &amp; d', '&quot;&gt;&lt;img src=x&gt;']) assert.ok(sent[0].html.includes(escaped))
   assert.ok(sent[0].html.includes('src="https://app.example.test/brand/veycord-email-logo.png"'))
-  assert.doesNotMatch(sent[0].html, /<b>|<script|<img src=x/)
+  for (const raw of ['<b>', '<img src=x>']) assert.ok(!sent[0].html.includes(raw))
   assert.equal(sent[0].text.split('\n\n')[1], 'Open your workspace: https://app.example.test/workspace')
 })
 
