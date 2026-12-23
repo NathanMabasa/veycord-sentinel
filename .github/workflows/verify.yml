@@ -73,6 +73,7 @@ jobs:
           python scripts/navigation_audit.py
           python scripts/account_page_audit.py
           python tests/configure_signup_test.py
+          python tests/job_alert_test.py
       - run: npm audit --audit-level=high
       - name: Build and check database-free public Worker
         run: |

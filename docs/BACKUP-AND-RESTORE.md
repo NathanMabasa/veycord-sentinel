@@ -53,7 +53,7 @@ An archive restore uses `--no-owner --no-acl`, so PostgreSQL object owners and A
 ## Limits
 
 - The backup covers one configured PostgreSQL database, not the whole server or global roles.
-- Backup and restore are manual local operations. Scheduling, offsite storage, retention, rotation, restore-time guarantees, and external monitoring are not implemented.
+- The commands on this page are manual local operations. Nightly off-server copies, the restore practice and failure alerts are separate: see [operations](OPERATIONS.md). Key rotation, restore-time guarantees and external monitoring are not implemented.
 - The 256 MiB archive cap is intentional for this local prototype; larger archives are rejected.
 - Only custom-format PostgreSQL archives from a trusted source are accepted.
 - The integration test uses a disposable local PostgreSQL cluster and synthetic records. It verifies cryptographic tamper/wrong-key rejection, no-overwrite behavior, the empty-target guard, restore grants, runtime `PostgresStore` access across event, finding, case, and audit reads, and migration of a schema 001 archive to the current schema before runtime access. It does not establish a production recovery objective or independent security review.

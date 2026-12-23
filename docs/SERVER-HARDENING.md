@@ -143,6 +143,8 @@ Expected: `true`, `OPERATOR` is **not** in the `docker` group (membership is roo
 | Destination | Cloudflare R2 bucket with a bucket lock | A second disk on the same VPS fails with it; an unlocked bucket can be wiped by whoever holds the VPS's write token |
 | Schedule | systemd timer, daily 02:00 SAST | cron gives no missed-run catch-up or journal status |
 
+The hosted server uses the same design with `openssl cms` in place of `age`: AES-256-GCM to an RSA public key, a 90-day bucket lock, and a check that downloads each upload and compares it. `scripts/make-backup-key.sh` makes that key and `scripts/restore-drill.sh` practises the restore. The commands below are the `age` version.
+
 The VPS holds only the age public key and an R2 token that can write objects. It cannot decrypt old backups, and the bucket lock stops it deleting them inside the retention window.
 
 Data residency: R2 does not offer a South African location. The archives are encrypted before they leave the VPS, but record the bucket's jurisdiction or location hint and cover cross-border storage (POPIA section 72) in the privacy notice before real user data is stored.
@@ -309,7 +311,7 @@ docker rm -f veycord-drill && rm -rf ~/veycord-drill
 Minimum before the first user:
 
 - **Uptime:** an external HTTP check on `https://app.veycordsentinel.com/account` every 5 minutes that alerts your phone (Cloudflare Health Checks, or a free external monitor).
-- **Backup age:** add `OnFailure=` to `veycord-backup.service` pointing at a unit that sends you an alert, or a heartbeat URL the script pings on success so a missing ping alerts you.
+- **Failed jobs:** `bash scripts/job-alerts.sh --install <email> veycord-backup.service veycord-cleanup.service`, then `--test`. A heartbeat checked from outside the server is still needed to notice a server that is off.
 - **Disk:** `df -h /` weekly until there is an alert; Postgres stops writing at a full disk.
 
 ## Part 7: keep one application from filling the server
