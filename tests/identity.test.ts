@@ -801,6 +801,9 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       const geoFile=fileURLToPath(new URL('./fixtures/geo-country-synthetic.csv',import.meta.url))
       const geoGateway=createGateway({...env,SENTINEL_TRUSTED_IP_HEADER:'cf-connecting-ip',SENTINEL_GEO_COUNTRY_DB:geoFile,SENTINEL_INSTALLATION_OWNER_ID:users.admin.id})
       const other=randomUUID()
+      // The membership revocation test leaves the analyst inactive; this test needs an active non-owner member.
+      const analystMembership=(await admin.query('SELECT role,active FROM sentinel_identity.memberships WHERE user_id=$1',[users.analyst.id])).rows[0]
+      await admin.query("UPDATE sentinel_identity.memberships SET role='analyst',active=true WHERE user_id=$1",[users.analyst.id])
       try{
         await admin.query('TRUNCATE sentinel_identity.auth_failure_origins')
         const owner=new Client(geoGateway);owner.cookies=(await signIn('admin')).cookies
@@ -816,16 +819,21 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         assert.deepEqual((await admin.query("SELECT workspace_id,country,failures FROM sentinel_identity.auth_failure_origins WHERE workspace_id IS DISTINCT FROM $1 ORDER BY country",[other])).rows,[{workspace_id:fixture.workspaceId,country:'ZA',failures:3}],'attempts against unknown accounts belong to no workspace and are not stored')
         assert.equal((await admin.query("SELECT has_table_privilege('sentinel_identity_app','sentinel_identity.auth_failure_origins','SELECT,INSERT,UPDATE,DELETE') AS ok")).rows[0].ok,false,'the runtime reaches the counts only through fixed functions')
         await resetBudgets()
-        const member=(await (await analyst.request('/api/workspace/v1/attack-origins')).json()).data
+        const memberResponse=await analyst.request('/api/workspace/v1/attack-origins');const memberBody=await memberResponse.text()
+        assert.equal(memberResponse.status,200,`analyst attack origins: ${memberResponse.status} ${memberBody.slice(0,300)}`)
+        const member=JSON.parse(memberBody).data
         assert.equal(member.signInScope,'workspace')
         assert.deepEqual(member.countries.filter((row:{signInFailures:number})=>row.signInFailures>0),[{country:'ZA',sourceEvents:0,signInFailures:3}])
         assert.doesNotMatch(JSON.stringify(member),/BR|198\.51|192\.0/,'another workspace and raw addresses never appear')
         await resetBudgets()
-        const ownerView=(await (await owner.request('/api/workspace/v1/attack-origins')).json()).data
+        const ownerResponse=await owner.request('/api/workspace/v1/attack-origins');const ownerBody=await ownerResponse.text()
+        assert.equal(ownerResponse.status,200,`owner attack origins: ${ownerResponse.status} ${ownerBody.slice(0,300)}`)
+        const ownerView=JSON.parse(ownerBody).data
         assert.equal(ownerView.signInScope,'workspace','the owner sees workspace counts here, so a workspace report never carries other tenants')
         assert.deepEqual(ownerView.countries.filter((row:{signInFailures:number})=>row.signInFailures>0),[{country:'ZA',sourceEvents:0,signInFailures:3}])
         assert.doesNotMatch(JSON.stringify(ownerView),/BR/,'another workspace never appears, even for the owner')
       } finally {
+        await admin.query('UPDATE sentinel_identity.memberships SET role=$2,active=$3 WHERE user_id=$1',[users.analyst.id,analystMembership.role,analystMembership.active])
         await admin.query('TRUNCATE sentinel_identity.auth_failure_origins')
         await geoGateway.close()
       }
