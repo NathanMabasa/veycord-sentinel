@@ -157,7 +157,8 @@ test('alert emails say what happened in plain words', async () => {
   const sent: { to: string; html: string; text: string }[] = []
   const mailer = createVerificationMailer({ origin: 'https://app.example.test', email: { accountId: 'a', token: 't', from: 'alerts@example.test' } } as Parameters<typeof createVerificationMailer>[0], (async (_url: string, init: RequestInit) => { const body = JSON.parse(String(init.body)); sent.push(body); return Response.json({ success: true, result: { delivered: [body.to] } }) }) as typeof fetch)!
   await mailer.sendUptimeAlert('admin@example.test', { subject: '<b>', lines: ['a & b'] })
-  assert.ok(sent[0].html.includes('&lt;b&gt;') && sent[0].html.includes('a &amp; b') && sent[0].text.includes('https://app.example.test/workspace'))
+  assert.ok(sent[0].html.includes('&lt;b&gt;') && sent[0].html.includes('a &amp; b'))
+  assert.equal(sent[0].text.split('\n\n')[1], 'Open your workspace: https://app.example.test/workspace')
 })
 
 test('the checker container holds no secret and cannot join the host network', async () => {
