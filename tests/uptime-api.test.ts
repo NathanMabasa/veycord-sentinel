@@ -150,15 +150,48 @@ test('stopping finishes the work in hand and starts nothing new', async t => {
 })
 
 test('alert emails say what happened in plain words', async () => {
-  assert.deepEqual(uptimeMessage(email), { subject: 'shop.example.com is down', lines: ['shop.example.com has not worked since 2026-12-23 at 14:02 UTC.', 'Two checks in a row failed: it did not answer within 10 seconds.', 'We will email you once more when it is back.'] })
+  const down = uptimeMessage(email)!
+  assert.deepEqual(down.lines, ['shop.example.com has not worked since 2026-12-23 at 14:02 UTC.', 'Two checks in a row failed: it did not answer within 10 seconds.', 'We will email you once more when it is back.'])
+  assert.deepEqual({ subject: down.subject, tone: down.tone, facts: down.facts }, { subject: 'shop.example.com is down', tone: 'bad', facts: [['Website', 'shop.example.com'], ['Down since', '2026-12-23 at 14:02 UTC'], ['What happened', 'It did not answer within 10 seconds']] })
   assert.match(uptimeMessage({ ...email, kind: 'up', outage: { ...outage, endedAt: '2026-12-23T16:03:00.000Z' } })!.lines[1], /2 hours 1 minute\./)
   assert.match(uptimeMessage({ ...email, kind: 'certificate', outage: null, certificateExpiresAt: '2027-01-01T00:00:00.000Z' })!.subject, /ends soon/)
   assert.equal(uptimeMessage({ ...email, outage: null }), null)
   const sent: { to: string; html: string; text: string }[] = []
   const mailer = createVerificationMailer({ origin: 'https://app.example.test', email: { accountId: 'a', token: 't', from: 'alerts@example.test' } } as Parameters<typeof createVerificationMailer>[0], (async (_url: string, init: RequestInit) => { const body = JSON.parse(String(init.body)); sent.push(body); return Response.json({ success: true, result: { delivered: [body.to] } }) }) as typeof fetch)!
-  await mailer.sendUptimeAlert('admin@example.test', { subject: '<b>', lines: ['a & b'] })
-  assert.ok(sent[0].html.includes('&lt;b&gt;') && sent[0].html.includes('a &amp; b'))
+  await mailer.sendUptimeAlert('admin@example.test', { subject: '<b>', host: 'x.example.com', tone: 'bad', lines: ['a & b'], summary: 'c & d', facts: [['Website', '"><img src=x>']] })
+  for (const escaped of ['&lt;b&gt;', 'a &amp; b', 'c &amp; d', '&quot;&gt;&lt;img src=x&gt;']) assert.ok(sent[0].html.includes(escaped))
+  assert.ok(sent[0].html.includes('src="https://app.example.test/brand/veycord-email-logo.png"'))
+  for (const raw of ['<b>', '<img src=x>']) assert.ok(!sent[0].html.includes(raw))
   assert.equal(sent[0].text.split('\n\n')[1], 'Open your workspace: https://app.example.test/workspace')
+})
+
+test('every email links where it should and reports a failed delivery', async () => {
+  const origin = 'https://app.example.test', to = 'person@example.test'
+  let answer = () => Response.json({ success: true, result: { queued: ['PERSON@example.test'] } })
+  const sent: { html: string; text: string }[] = []
+  const mailer = createVerificationMailer({ origin, email: { accountId: 'a', token: 't', from: 'mail@example.test' } } as Parameters<typeof createVerificationMailer>[0], (async (_url: string, init: RequestInit) => { sent.push(JSON.parse(String(init.body))); return answer() }) as typeof fetch)!
+  const confirm = `${origin}/account#confirm-email=a.b.c`, reset = `${origin}/account#reset-password=${'A'.repeat(24)}`
+  const up = uptimeMessage({ ...email, kind: 'up', outage: { ...outage, endedAt: '2026-12-23T16:03:00.000Z' } })!
+  const certificate = uptimeMessage({ ...email, kind: 'certificate', outage: null, certificateExpiresAt: '2027-01-01T00:00:00.000Z' })!
+  const cases: [() => Promise<void>, string, boolean][] = [
+    [() => mailer.send(to, confirm), confirm, true], [() => mailer.sendPasswordReset(to, 'A'.repeat(24)), reset, true],
+    [() => mailer.sendPasswordChanged(to), `${origin}/account`, false], [() => mailer.sendExistingAccount(to), `${origin}/account`, false],
+    [() => mailer.sendUptimeAlert(to, up), `${origin}/workspace`, false], [() => mailer.sendUptimeAlert(to, certificate), `${origin}/workspace`, false],
+  ]
+  for (const [send, link, written] of cases) {
+    await send()
+    const { html, text } = sent.at(-1)!
+    assert.ok(html.includes(`<a href="${link}" style="display:inline-block`), 'the button opens the link')
+    assert.equal(html.includes(`>${link}</a>`), written)
+    assert.ok(text.includes(link))
+    for (const href of html.matchAll(/href="([^"]*)"/g)) assert.equal(href[1], link, 'an email never links anywhere else')
+  }
+  assert.deepEqual([up.tone, up.facts.at(-1), certificate.tone, certificate.facts], ['good', ['Lasted about', '2 hours 1 minute'], 'warning', [['Website', 'shop.example.com'], ['Ends', '2027-01-01 at 00:00 UTC']]])
+  assert.ok(sent.at(-2)!.html.includes('>shop.example.com</a> is back up</h1>'))
+  for (const refused of [() => new Response('', { status: 500 }), () => Response.json({ success: false }), () => Response.json({ success: true, result: { delivered: ['other@example.test'] } })]) {
+    answer = refused
+    for (const [send] of cases) await assert.rejects(send(), /delivery failed$/)
+  }
 })
 
 test('the checker container holds no secret and cannot join the host network', async () => {

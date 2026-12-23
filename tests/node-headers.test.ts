@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { stat } from 'node:fs/promises';
 import { test } from 'node:test';
 import { Hono } from 'hono';
+import { EMAIL_LOGO_PATH } from '../server/identity/email-layout.js';
 import { securityHeaders } from '../server/node-headers.js';
 
 function app(hsts: boolean) {
@@ -31,4 +33,11 @@ test('the HTML shell is never stored while hashed static assets keep their cachi
   assert.equal((await app(false).request('/account')).headers.get('cache-control'), 'no-store');
   assert.equal((await app(false).request('/assets/index-abc123.js')).headers.get('cache-control'), 'public, max-age=31536000, immutable');
   assert.equal((await app(false).request('/assets/plain.css')).headers.get('cache-control'), null);
+});
+
+test('only the email logo can be embedded by webmail, and it exists', async () => {
+  assert.equal((await app(false).request(EMAIL_LOGO_PATH)).headers.get('cross-origin-resource-policy'), 'cross-origin');
+  assert.equal((await app(false).request('/brand/veycord-wordmark-v2.png')).headers.get('cross-origin-resource-policy'), 'same-origin');
+  const logo = await stat(new URL(`../public${EMAIL_LOGO_PATH}`, import.meta.url));
+  assert.ok(logo.size < 60_000);
 });

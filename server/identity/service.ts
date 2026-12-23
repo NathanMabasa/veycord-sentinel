@@ -85,11 +85,11 @@ export async function createIdentityService(config: IdentityConfig, options: { c
       await pool.query('SELECT sentinel_identity.purge_dashboard_retention()')
     } catch { /* A missed sweep only delays cleanup; the next pass retries. */ }
   }
-  async function notifyExistingUser(user:{id:string;email:string;name:string}) {
+  async function notifyExistingUser(user:{id:string;email:string}) {
     // Failures stay silent: the caller must get the same response whether or not the address has an account.
     try {
       if(!mailer||!(await pool.query<{ok:boolean}>('SELECT sentinel_identity.claim_existing_account_notice($1) AS ok',[user.id])).rows[0]?.ok)return
-      await mailer.sendExistingAccount(user.email,user.name)
+      await mailer.sendExistingAccount(user.email)
     } catch { /* see above */ }
   }
   async function audit(action: string, userId: string | null, success: boolean) {
