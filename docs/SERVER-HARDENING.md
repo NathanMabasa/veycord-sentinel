@@ -37,7 +37,7 @@ sudo ss -tulpn | grep -v '127.0.0.1\|\[::1\]\|127.0.0.53'
 
 **Check:** UFW shows `Default: deny (incoming)` and only `22/tcp` allowed. The `ss` output lists only `sshd` (and DHCP/NTP clients if present). Postgres 54329 and the app 8787 must not appear, because they bind to loopback.
 
-Why `ss` and not only UFW: Docker writes its own iptables rules, and a published container port (`ports:`) bypasses UFW. This stack uses host networking with loopback binds, so nothing is published, but `ss` proves it.
+Why `ss` and not only UFW: Docker writes its own iptables rules, and a published container port (`ports:`) bypasses UFW. This stack uses host networking with loopback binds. Only the optional uptime checker publishes a port, `127.0.0.1:8789`, which other machines cannot reach. `ss` proves it.
 
 Later option: route SSH through the Cloudflare Tunnel (Cloudflare Access for SSH) and close port 22 entirely. Do it only after a second way in (Rackzar console) is confirmed working.
 
@@ -311,6 +311,18 @@ Minimum before the first user:
 - **Uptime:** an external HTTP check on `https://app.veycordsentinel.com/account` every 5 minutes that alerts your phone (Cloudflare Health Checks, or a free external monitor).
 - **Backup age:** add `OnFailure=` to `veycord-backup.service` pointing at a unit that sends you an alert, or a heartbeat URL the script pings on success so a missing ping alerts you.
 - **Disk:** `df -h /` weekly until there is an alert; Postgres stops writing at a full disk.
+
+## Part 7: keep one application from filling the server
+
+Memory and disk are shared by everything on the server, so each application needs its own ceiling.
+
+- **Memory and processes:** every Veycord service has `mem_limit` and `pids_limit` in `infra/compose.production.yml`. With everything switched on, the services that keep running may use 2.5 GB together. Give any other application on the server limits too, and keep the total below the server's memory. `sudo docker stats --no-stream` shows what each uses.
+- **Logs:** Veycord services keep at most 50 MB each. The daemon setting in part 4 covers containers that set nothing.
+- **Old images:** the deployment script names the running image `veycord-sentinel-app:before-<time>` before each update, keeps the newest three and removes older ones. It does not touch other images.
+- **Build cache:** this grows with every build and nothing removes it automatically. It is shared by all applications on the server, and removing it only makes the next build slower. See it with `sudo docker system df`; remove what is older than a week with `sudo docker builder prune --filter until=168h`.
+- **Event storage:** each workspace has limits (see [operations](OPERATIONS.md)). They count accepted event data, not disk use, so leave room for indexes and the database's own log.
+- **Before a deployment:** the script stops if less than 8 GB is free.
+- **Not covered:** a database volume has no size limit of its own, so a disk alert is still needed.
 
 ## Done when
 
