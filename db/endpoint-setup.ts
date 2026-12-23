@@ -14,10 +14,10 @@ try {
     await client.query((await client.query<{ sql: string }>("SELECT format('GRANT CONNECT ON DATABASE %I TO sentinel_endpoint', current_database()) AS sql")).rows[0].sql)
     await client.query('GRANT USAGE ON SCHEMA public TO sentinel_endpoint')
     await client.query('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM sentinel_endpoint')
-    await client.query('GRANT EXECUTE ON FUNCTION public.enroll_endpoint(text,uuid,text,text,text,text,text), public.authorize_endpoint(text), public.ingest_endpoint_processes(text,jsonb,integer) TO sentinel_endpoint')
+    await client.query('GRANT EXECUTE ON FUNCTION public.enroll_endpoint(text,uuid,text,text,text,text,text), public.authorize_endpoint(text), public.ingest_endpoint_processes(text,jsonb,integer), public.report_endpoint_health(text,text) TO sentinel_endpoint')
     await client.query('COMMIT')
   } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error } finally { client.release() }
-  process.stdout.write('Endpoint role is ready. It can call three functions and has no table access.\n')
+  process.stdout.write('Endpoint role is ready. It can call four functions and has no table access.\n')
 } catch {
   process.stderr.write('Endpoint setup failed. Run db:migrate first, then check the administrator configuration.\n')
   process.exitCode = 1

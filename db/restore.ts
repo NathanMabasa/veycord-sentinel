@@ -127,7 +127,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sentinel_endpoint') THEN
     EXECUTE 'GRANT CONNECT ON DATABASE ' || quote_ident(current_database()) || ' TO sentinel_endpoint';
     EXECUTE 'GRANT USAGE ON SCHEMA public TO sentinel_endpoint';
-    FOREACH fn_name IN ARRAY ARRAY['public.enroll_endpoint(text,uuid,text,text,text,text,text)', 'public.authorize_endpoint(text)', 'public.ingest_endpoint_processes(text,jsonb,integer)'] LOOP
+    FOREACH fn_name IN ARRAY ARRAY['public.enroll_endpoint(text,uuid,text,text,text,text,text)', 'public.authorize_endpoint(text)', 'public.ingest_endpoint_processes(text,jsonb,integer)', 'public.report_endpoint_health(text,text)'] LOOP
       IF to_regprocedure(fn_name) IS NOT NULL THEN
         EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO sentinel_endpoint', to_regprocedure(fn_name));
       END IF;

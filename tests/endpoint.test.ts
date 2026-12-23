@@ -7,6 +7,7 @@ import { createEndpointReceiver } from '../server/endpoint/receiver.js'
 import type { EndpointAccess, EndpointReceiverStore } from '../server/endpoint/store.js'
 import { endpointConfig } from '../server/endpoint/config.js'
 import { createPrivateApi } from '../server/private-api.js'
+import { endpointCondition } from '../server/endpoint/condition.js'
 import type { DataStore, EndpointStore } from '../server/data-model.js'
 
 const row = (columns: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({
@@ -18,11 +19,12 @@ const enrolBody = (code: string) => ({
   host_details: { os_version: { name: 'macOS', version: '27.2' }, osquery_info: { version: '5.24.1' }, system_info: { computer_name: 'Synthetic Mac' } },
 })
 function fakeStore(access: EndpointAccess = { status: 'active', allowed: true, retryAfterSeconds: 1, workspaceKey: 'a' }) {
-  const calls = { authorize: 0, ingest: [] as number[], enroll: 0 }
+  const calls = { authorize: 0, ingest: [] as number[], enroll: 0, health: [] as string[] }
   const store: EndpointReceiverStore = {
     enroll: async () => { calls.enroll++; return true },
     authorize: async () => { calls.authorize++; return access },
     ingest: async (_hash, rows, dropped) => { calls.ingest.push(rows.length); return { accepted: rows.length, duplicates: 0, dropped } },
+    reportHealth: async (_hash, reason) => { calls.health.push(reason) },
   }
   return { store, calls }
 }
@@ -153,6 +155,36 @@ test('an accepted batch replies with an empty object and stores only valid rows'
   assert.equal(response.status, 200); assert.deepEqual(await response.json(), {}); assert.deepEqual(calls.ingest, [1])
   const status = await post(app, 'log', { node_key: key, log_type: 'status', data: [{}] }, { authorization: `NodeKey ${key}` })
   assert.deepEqual(await status.json(), {}); assert.equal(calls.ingest.length, 1)
+})
+
+test('only a known reason is taken from device diagnostics, and hostile diagnostics are harmless', async () => {
+  const { store, calls } = fakeStore(); const app = createEndpointReceiver(store); const key = newDeviceKey()
+  const missing = 'Event publisher not enabled: endpointsecurity: EndpointSecurity client lacks user TCC permissions'
+  const status = (data: unknown[]) => post(app, 'log', { node_key: key, log_type: 'status', data }, { authorization: `NodeKey ${key}` })
+  for (const data of [[], [null, 1, 'x', []], [{ message: 5 }], [{ message: 'Executing scheduled query veycord_processes' }], [{ note: missing }], [{ message: 'x'.repeat(5000) + missing }]]) assert.equal((await status(data)).status, 200)
+  assert.deepEqual(calls.health, [])
+  assert.equal((await status([{ message: 'other' }, { message: missing }])).status, 200)
+  assert.deepEqual(calls.health, ['full_disk_access'])
+  const wrongKey = await post(app, 'log', { node_key: newDeviceKey(), log_type: 'status', data: [{ message: missing }] }, { authorization: `NodeKey ${key}` })
+  assert.equal(wrongKey.status, 401); assert.equal(calls.health.length, 1)
+})
+
+test('a device is never called healthy without a recent record', () => {
+  const now = Date.parse('2026-12-23T12:00:00Z'), ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
+  const device = { status: 'active' as const, approvedAt: ago(600), lastSeenAt: ago(0), lastRecordAt: ago(1), lastStartedAt: ago(1), healthReason: null, healthReportedAt: null }
+  const blocked = { ...device, healthReason: 'full_disk_access' as const, healthReportedAt: ago(5) }
+  const cases: [string, Parameters<typeof endpointCondition>[0], string, string | null][] = [
+    ['records now', device, 'reporting', null], ['waiting', { ...device, status: 'pending' }, 'waiting', null], ['revoked', { ...blocked, status: 'revoked' }, 'revoked', null],
+    ['connected, records stopped', { ...device, lastRecordAt: ago(90) }, 'no_records', null], ['connected, never a record', { ...device, lastRecordAt: null }, 'no_records', null],
+    ['just approved', { ...device, approvedAt: ago(2), lastRecordAt: null }, 'starting', null], ['asleep', { ...device, lastSeenAt: ago(120), lastRecordAt: ago(120) }, 'quiet', null],
+    ['approved, then never heard from', { ...device, lastSeenAt: null, lastRecordAt: null }, 'quiet', null],
+    ['approved after it was switched off', { ...device, approvedAt: ago(30), lastSeenAt: ago(3000), lastRecordAt: null }, 'quiet', null],
+    ['blocked, still sending old records', { ...blocked, lastRecordAt: ago(1), lastStartedAt: ago(6) }, 'no_records', 'full_disk_access'],
+    ['blocked', { ...blocked, lastRecordAt: null, lastStartedAt: null }, 'no_records', 'full_disk_access'], ['blocked after working', { ...blocked, lastRecordAt: ago(6), lastStartedAt: ago(6) }, 'no_records', 'full_disk_access'],
+    ['limit reached within one batch', { ...device, healthReason: 'daily_limit', healthReportedAt: ago(1) }, 'no_records', 'daily_limit'],
+    ['fixed', { ...blocked, lastRecordAt: ago(4), lastStartedAt: ago(4) }, 'reporting', null], ['blocked, then asleep', { ...blocked, lastSeenAt: ago(120), lastRecordAt: null }, 'quiet', null],
+  ]
+  for (const [name, facts, condition, cause] of cases) assert.deepEqual(endpointCondition(facts, now), { condition, cause }, name)
 })
 
 test('unknown keys are remembered, networks are limited, and one device sends one batch at a time', async () => {

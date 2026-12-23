@@ -59,10 +59,16 @@ export interface DataStore {
   close(): Promise<void>
 }
 
+/** What an administrator should make of a device now. Worked out by the server so every reader agrees. */
+export type EndpointCause = 'full_disk_access' | 'daily_limit'
+export type EndpointCondition = 'waiting' | 'starting' | 'reporting' | 'no_records' | 'quiet' | 'revoked'
 export type Endpoint = {
   id: string; hostName: string; platform: 'macos' | 'windows' | 'linux'; osVersion: string; agentVersion: string
   status: 'pending' | 'active' | 'revoked'; enrolledAt: string; approvedAt: string | null; revokedAt: string | null
-  lastSeenAt: string | null; droppedEvents: number
+  lastSeenAt: string | null; lastRecordAt: string | null; 
+  /** Counting stops at 10,001. */
+  recordsLastDay: number; droppedEvents: number
+  condition: EndpointCondition; cause: EndpointCause | null
 }
 export type EndpointProcess = {
   id: string; startedAt: string; receivedAt: string; pid: number; parentPid: number | null; path: string; commandLine: string

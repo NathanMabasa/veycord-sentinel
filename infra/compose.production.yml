@@ -69,7 +69,7 @@ services:
         max-size: "10m"
         max-file: "5"
 
-  # Optional and separate from the app: it holds only a database login that can call three functions.
+  # Optional and separate from the app: it holds only a database login that can call four functions.
   # Start with: docker compose --profile endpoints up -d endpoint-receiver
   endpoint-receiver:
     build:

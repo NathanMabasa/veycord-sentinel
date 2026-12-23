@@ -123,7 +123,8 @@ export function createEndpointReceiver(store: EndpointReceiverStore, options: En
       return await withLogSlot(access.workspaceKey, async () => {
         const batch = parseLogBatch(await readBody(c, MAX_LOG_BYTES))
         if (batch.nodeKey !== key) throw new Refusal(401, 'Device key was not accepted')
-        // Agent diagnostics are acknowledged so the device can delete them, but they are not stored.
+        // Agent diagnostics are acknowledged so the device can delete them. Only a known reason is kept, never the text.
+        if (batch.kind === 'status' && batch.health) await store.reportHealth(hash, batch.health)
         if (batch.kind === 'result' && !(await store.ingest(hash, batch.rows, batch.dropped))) throw new Refusal(403, 'Device access was revoked')
         return c.json({})
       })

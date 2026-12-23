@@ -1,6 +1,6 @@
 # Device collection
 
-Status 2026-12-23: first stage, off by default. It records which programs start on enrolled computers. It does not yet detect, alert or respond, and it is not a replacement for antivirus or a commercial EDR product. There is no device screen in the interface yet; administrators use the API below.
+Status 2026-12-23: first stage, off by default. It records which programs start on enrolled computers. It does not yet detect, alert or respond, and it is not a replacement for antivirus or a commercial EDR product. Administrators manage devices on the **Devices** page of the workspace, or through the API below.
 
 Tested on 2026-12-23 with the official osquery 5.24.1 on macOS 27.2.1, using invented records: enrolment over HTTPS, refusal while pending, delivery after approval, masking and revocation. **Recording real program starts on macOS is not yet proven**: in that test macOS did not grant osquery Full Disk Access, so it saw none. Do not rely on it until you have seen real records arrive.
 
@@ -10,8 +10,23 @@ Only macOS configuration is supplied. Windows and Linux devices can enrol, but n
 
 1. An administrator confirms their authenticator and creates an enrolment code. It works once and expires after an hour.
 2. [osquery](https://osquery.io) on the device exchanges the code for its own key.
-3. The device appears as **pending**. Nothing it sends is stored until an administrator approves it.
+3. The device appears as **waiting** on the Devices page. Nothing it sends is stored until an administrator approves it.
 4. Once approved, it sends program starts every few seconds.
+
+### What each status means
+
+| Status | Meaning |
+|---|---|
+| Waiting | Enrolled, not approved. Nothing is stored |
+| Starting | Approved in the last 10 minutes, no record yet |
+| Reporting | A record arrived in the last hour |
+| No records | The device connects, but no record arrived in the last hour, it reported that macOS is blocking osquery, or a daily limit is discarding its records |
+| Quiet | No contact for an hour. This also happens when a computer sleeps |
+| Revoked | Refused until it enrols again |
+
+A warning about Full Disk Access clears only when a program that started after it is recorded, because a device can still be sending older records. Setting `SENTINEL_ENDPOINTS_ENABLED=false` stops new devices from being added; stop the receiver, or revoke devices, to stop recording.
+
+The device's own diagnostic messages are not stored. The receiver looks for one known osquery message, the one about missing Full Disk Access, and keeps only that fact.
 
 osquery is a separate project (Apache-2.0 or GPL-2.0-only) and is not included here. Install an official signed release.
 
@@ -33,6 +48,7 @@ A taken-over computer can lie about itself. Treat its records as claims, not pro
 | Requests per device | 30 a minute, one at a time |
 | Records per device | 20,000 a day |
 | Records per workspace | 250,000 a day (parallel devices can pass it by a few batches) |
+| Storage per device | Half of the workspace's daily device storage |
 | Storage per workspace | A fifth of the workspace's event storage limit a day, at most 200 MiB |
 | Batch | 1,024 records, 4 MiB |
 | Batches being received at once | 12, at most 4 from one workspace |
@@ -85,14 +101,23 @@ If no records arrive, look for this line in osquery's log. It means Full Disk Ac
 Event publisher not enabled: endpointsecurity: EndpointSecurity client lacks user TCC permissions
 ```
 
-Copy `infra/endpoint/osquery.macos.conf` and `osquery.macos.flags`, both owned by root and not writable by others, and add the site-specific flags:
+Copy the two files from `infra/endpoint/` to the places osquery's service reads, owned by root and not writable by others:
+
+| File | Copy to |
+|---|---|
+| `osquery.macos.conf` | `/var/osquery/osquery.conf` |
+| `osquery.macos.flags` | `/var/osquery/osquery.flags` |
+
+Create a code on the Devices page and save it on its own in a file that only root can read. Then add these lines to `/var/osquery/osquery.flags`, with your own hostname and paths:
 
 ```
 --tls_hostname=devices.example.org
 --tls_server_certs=/path/to/ca.pem
 --enroll_secret_path=/path/to/enrolment-code
---config_path=/path/to/osquery.macos.conf
+--config_path=/var/osquery/osquery.conf
 ```
+
+Start it with `sudo osqueryctl start`. The device then appears on the Devices page. Delete the code file once it has enrolled.
 
 ## API
 
@@ -100,7 +125,7 @@ All under `/api/workspace/v1`, for a signed-in session. Changes need an administ
 
 | Route | Who | Result |
 |---|---|---|
-| `GET /endpoints` | Any member | Devices and their status |
+| `GET /endpoints` | Any member | Devices, their condition, last contact, last record and 24-hour record count |
 | `GET /endpoints/{id}/processes?from=&to=&limit=&cursor=` | Admin, analyst | Program starts, newest first. Defaults to 24 hours, 50 rows. For the next page, send `page.nextCursor` with the returned `page.from` and `page.to` |
 | `POST /endpoints/enrolments` | Admin | A one-time code, shown once |
 | `POST /endpoints/{id}/approve` | Admin | Starts storing its records |
@@ -115,7 +140,7 @@ Restoring a backup revokes every device and unused code, so access removed after
 ## Known gaps
 
 - Without a trusted client address header, anyone who can reach the receiver can use up the enrolment allowance and delay new devices. Enrolled devices are not affected.
-- A device without Full Disk Access still enrols and looks healthy while sending nothing.
-- No alert when a device goes quiet, and no detection rules on program activity.
+- The Full Disk Access explanation relies on osquery's exact wording (checked against 5.24.1). If it changes, the device still shows **No records**, without the reason.
+- A quiet or silent device is shown on the Devices page and counted in the menu, but nobody is notified. There are no detection rules on program activity.
 - The receiver logs when it cannot reach the database; it does not yet record refused enrolments.
 - A device that loses its key must be enrolled again by an administrator.

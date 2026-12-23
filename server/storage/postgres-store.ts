@@ -30,6 +30,7 @@ import type {
   EndpointStore,
 } from '../data-model.js'
 import { COLLECTOR_SOURCE_PATTERN } from '../collector-contract.js'
+import { endpointCondition } from '../endpoint/condition.js'
 
 const MAX_BATCH = 200
 const MAX_BATCH_BYTES = 1_048_576
@@ -895,14 +896,22 @@ export class PostgresStore implements DataStore, EndpointStore {
 
   async listEndpoints(): Promise<Endpoint[]> {
     return this.withWorkspace(async client => {
-      const result = await client.query<{ id: string; host_name: string; platform: Endpoint['platform']; os_version: string; agent_version: string; status: Endpoint['status']; enrolled_at: Date; approved_at: Date | null; revoked_at: Date | null; last_seen_at: Date | null; dropped_events: string }>(
-        `SELECT id,host_name,platform,os_version,agent_version,status,enrolled_at,approved_at,revoked_at,last_seen_at,dropped_events
-           FROM endpoints WHERE workspace_id=$1 ORDER BY (status='revoked'), enrolled_at DESC, id LIMIT 500`, [this.workspaceId])
-      return result.rows.map(row => ({
-        id: row.id, hostName: row.host_name, platform: row.platform, osVersion: row.os_version, agentVersion: row.agent_version, status: row.status,
-        enrolledAt: row.enrolled_at.toISOString(), approvedAt: row.approved_at?.toISOString() ?? null, revokedAt: row.revoked_at?.toISOString() ?? null,
-        lastSeenAt: row.last_seen_at?.toISOString() ?? null, droppedEvents: Number(row.dropped_events),
-      }))
+      await this.limitHeavyRead(client)
+      const result = await client.query<{ id: string; host_name: string; platform: Endpoint['platform']; os_version: string; agent_version: string; status: Endpoint['status']; enrolled_at: Date; approved_at: Date | null; revoked_at: Date | null; last_seen_at: Date | null; dropped_events: string; health_reason: Endpoint['cause']; health_reported_at: Date | null; last_record_at: Date | null; last_started_at: Date | null; records_last_day: number }>(
+        `SELECT d.id,host_name,platform,os_version,agent_version,status,enrolled_at,approved_at,revoked_at,last_seen_at,dropped_events,health_reason,health_reported_at,
+                newest.received_at AS last_record_at, newest.started_at AS last_started_at,
+                (SELECT count(*)::int FROM (SELECT 1 FROM endpoint_processes p WHERE p.workspace_id=d.workspace_id AND p.endpoint_id=d.id AND p.started_at > now() - interval '1 day' LIMIT 10001) r) AS records_last_day
+           FROM endpoints d LEFT JOIN LATERAL (SELECT p.received_at, p.started_at FROM endpoint_processes p WHERE p.workspace_id=d.workspace_id AND p.endpoint_id=d.id ORDER BY p.started_at DESC, p.id DESC LIMIT 1) newest ON true
+          WHERE d.workspace_id=$1 ORDER BY (status='revoked'), enrolled_at DESC, id LIMIT 500`, [this.workspaceId])
+      const now = Date.now()
+      return result.rows.map(row => {
+        const facts = { status: row.status, approvedAt: row.approved_at?.toISOString() ?? null, lastSeenAt: row.last_seen_at?.toISOString() ?? null, lastRecordAt: row.last_record_at?.toISOString() ?? null }
+        return {
+          ...facts, id: row.id, hostName: row.host_name, platform: row.platform, osVersion: row.os_version, agentVersion: row.agent_version,
+          enrolledAt: row.enrolled_at.toISOString(), revokedAt: row.revoked_at?.toISOString() ?? null, recordsLastDay: row.records_last_day, droppedEvents: Number(row.dropped_events),
+          ...endpointCondition({ ...facts, lastStartedAt: row.last_started_at?.toISOString() ?? null, healthReason: row.health_reason, healthReportedAt: row.health_reported_at?.toISOString() ?? null }, now),
+        }
+      })
     })
   }
 

@@ -72,11 +72,18 @@ function parseProcess(value: unknown): ProcessRow | null {
   return { event_hash: digest(JSON.stringify(Object.values(row))), ...row }
 }
 
-export type LogBatch = { nodeKey: unknown; kind: 'status' } | { nodeKey: unknown; kind: 'result'; rows: ProcessRow[]; dropped: number }
+export type HealthReason = 'full_disk_access'
+/** osquery's own words, from es_utils.cpp in 5.24.1. A changed wording only loses the explanation, not the warning. */
+const FULL_DISK_ACCESS_MISSING = 'EndpointSecurity client lacks user TCC permissions'
+function healthReason(lines: unknown[]): HealthReason | null {
+  return lines.slice(0, MAX_LOG_ROWS).some(line => isRecord(line) && typeof line.message === 'string' && line.message.slice(0, 1024).includes(FULL_DISK_ACCESS_MISSING)) ? 'full_disk_access' : null
+}
+
+export type LogBatch = { nodeKey: unknown; kind: 'status'; health: HealthReason | null } | { nodeKey: unknown; kind: 'result'; rows: ProcessRow[]; dropped: number }
 /** Unusable rows are counted, never refused: a refused batch is kept and resent by the device without end. */
 export function parseLogBatch(body: unknown): LogBatch {
   if (!isRecord(body) || !Array.isArray(body.data)) throw new ValidationError()
-  if (body.log_type === 'status') return { nodeKey: body.node_key, kind: 'status' }
+  if (body.log_type === 'status') return { nodeKey: body.node_key, kind: 'status', health: healthReason(body.data) }
   if (body.log_type !== 'result') throw new ValidationError()
   const rows = body.data.slice(0, MAX_LOG_ROWS).map(parseProcess).filter(row => row !== null)
   return { nodeKey: body.node_key, kind: 'result', rows, dropped: Math.min(body.data.length - rows.length, 1_000_000) }
