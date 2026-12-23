@@ -1,3 +1,4 @@
+import { loadSession } from './session'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ArrowRight, Copy, Download, ExternalLink, LogOut, ShieldCheck, ShieldAlert, CircleCheck, Ban } from 'lucide-react'
@@ -86,16 +87,9 @@ export default function AccountPage(){
   const [newPassword,setNewPassword]=useState('')
   const [freshCode,setFreshCode]=useState('')
   const reload=useCallback(async(signal?:AbortSignal,workspaceId?:string):Promise<Session|null|undefined>=>{
-    const headers=new Headers();if(workspaceId)headers.set('x-veycord-workspace-id',workspaceId)
-    const response=await fetch('/api/session/v1',{cache:'no-store',credentials:'same-origin',signal:signal??AbortSignal.timeout(15000),headers})
-    const result=await response.json()
+    const {response,result}=await loadSession<Session>(signal??AbortSignal.timeout(15000),workspaceId)
     if(!response.ok){if(result.error?.code==='AUTH_DISABLED'){setDisabled(true);return}throw new Error(result.error?.message??'Account access is unavailable.')}
-    // A new self-service founder belongs to one workspace that is not the installation default; open it for them.
-    const data=result.data as Session|null
-    if(!workspaceId&&data?.mfa&&!data.role&&data.workspaces.length===1){
-      const chosen=await fetch('/api/session/v1',{cache:'no-store',credentials:'same-origin',signal:signal??AbortSignal.timeout(15000),headers:{'x-veycord-workspace-id':data.workspaces[0].workspaceId}})
-      if(chosen.ok){const selected=(await chosen.json()).data as Session|null;setDisabled(false);setSession(selected);return selected}
-    }
+    const data=result.data??null
     setDisabled(false);setSession(data);return data
   },[])
   useEffect(()=>{const controller=new AbortController();void reload(controller.signal).catch(caught=>{if(!controller.signal.aborted)setError(caught instanceof Error?caught.message:'Account access is unavailable.')}).finally(()=>{if(!controller.signal.aborted)setLoading(false)});return()=>controller.abort()},[reload])
@@ -127,7 +121,7 @@ export default function AccountPage(){
       {error&&<div className="account-message account-message--error" role="alert">{error}</div>}
       {notice&&<p className="account-message" role="status">{notice}</p>}
       {confirmationToken&&<section className="account-panel"><h2>Confirm your email</h2><p>Press the button to confirm that you can receive email at this address. Email security scanners cannot confirm it just by opening the link.</p><form onSubmit={confirmEmail}><button className="button button-primary" disabled={pending}>{pending?'Confirming…':'Confirm email'}<ArrowRight size={17}/></button></form></section>}
-      {disabled?<section className="account-panel"><h2>Account sign-in is not configured</h2><p>The operator must complete private identity setup before accounts can access this installation.</p><Link to="/operator">Open the local operator workspace <ArrowRight size={16}/></Link><p><a href="https://github.com/NathanMabasa/veycord-sentinel/blob/main/docs/IDENTITY.md">Account setup documentation</a></p></section>:!confirmationToken&&<>
+      {disabled?<section className="account-panel"><h2>This installation has no accounts yet</h2><p>The person who installed Veycord can create the first account from the server.</p><p><a className="button button-primary" href="https://github.com/NathanMabasa/veycord-sentinel/blob/main/docs/IDENTITY.md">Read the account setup guide</a></p></section>:!confirmationToken&&<>
         {session&&<div className="account-toolbar"><div><strong>{session.name}</strong><span>{session.email}{session.role?` · ${session.role}`:''}</span></div>{session.workspaces.length>0&&(!session.role||session.workspaces.length>1)&&<label>Workspace <select aria-label="Choose workspace" value={session.role?session.workspaceId??'':session.workspaceId!==null&&session.workspaces.some(item=>item.workspaceId===session.workspaceId)?session.workspaceId:''} onChange={event=>void reload(undefined,event.target.value).catch(caught=>setError(caught instanceof Error?caught.message:'Workspace selection failed.'))}><option value="" disabled>Choose a workspace</option>{session.workspaces.map(item=><option key={item.workspaceId} value={item.workspaceId}>{item.workspaceName} · {item.role}</option>)}</select></label>}<button type="button" onClick={signOut} disabled={pending}><LogOut size={17}/>Sign out</button></div>}
         {!session&&stage==='password'&&<div className="account-layout auth-layout">
           <section className="account-panel auth-panel">

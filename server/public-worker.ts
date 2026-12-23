@@ -38,6 +38,8 @@ export default {
     }
     const headers = new Headers(response.headers)
     for (const [key, value] of Object.entries(securityHeaders)) headers.set(key, value)
+    // Blocking these in robots.txt instead would stop crawlers from ever seeing this header.
+    if (/^\/(?:demo|api)(?:\/|$)/i.test(path)) headers.set('X-Robots-Tag', 'noindex, nofollow')
     if (!headers.has('Cache-Control')) headers.set('Cache-Control', 'no-store')
     return new Response(request.method === 'HEAD' ? null : response.body, { status: response.status, headers })
   },

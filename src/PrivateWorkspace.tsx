@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { Link } from "react-router-dom";
 import {
   AlertTriangle,
   Check,
@@ -36,7 +37,7 @@ import type { AttackOrigins } from "../server/attack-origins";
 import type { RuleSummary } from "./features/workspace/overview/mitre";
 import "./private-workspace.css";
 
-const API_BASE = "/api/private/v1";
+const API_BASE = "/api/workspace/v1";
 const severities = ["high", "medium", "low"] as const;
 type ApiPage<T> = { data: T[]; page?: { nextCursor: string | null } };
 type ApiData<T> = { data: T };
@@ -58,9 +59,8 @@ class PrivateApiError extends Error {
 
 function messageFor(error: unknown) {
   if (error instanceof PrivateApiError) {
-    if (error.status === 401 || error.status === 403) {
-      return "Your access was not accepted. Sign in again or check the operator service key.";
-    }
+    if (error.status === 401) return "Your session has ended. Sign in again to continue.";
+    if (error.status === 403) return "Your account does not have access to this. Ask a workspace administrator to check your role.";
     if (error.status === 429) {
       return error.retryAfterSeconds ? `Request limit reached. Wait ${error.retryAfterSeconds} ${error.retryAfterSeconds === 1 ? "second" : "seconds"}, then try again.` : "Request limit reached. Wait a minute, then try again.";
     }
@@ -83,25 +83,22 @@ function messageFor(error: unknown) {
 
 async function fetchWorkspace<T>(
   path: string,
-  key: string,
   signal: AbortSignal,
   init?: RequestInit,
-  sessionMode = false,
   workspaceId?: string,
 ): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set("Accept", "application/json");
-  if (!sessionMode) headers.set("Authorization", `Bearer ${key}`);
-  if (sessionMode && workspaceId) headers.set("x-veycord-workspace-id", workspaceId);
+  if (workspaceId) headers.set("x-veycord-workspace-id", workspaceId);
   if (init?.body) headers.set("Content-Type", "application/json");
   let response: Response;
   try {
-    response = await fetch(`${sessionMode ? "/api/workspace/v1" : API_BASE}${path}`, {
+    response = await fetch(`${API_BASE}${path}`, {
       ...init,
       headers,
       signal,
       cache: "no-store",
-      credentials: sessionMode ? "same-origin" : "omit",
+      credentials: "same-origin",
     });
   } catch (error) {
     if (signal.aborted) throw error;
@@ -141,14 +138,11 @@ function severityLabel(value: string) {
 type WorkspaceView = "overview" | "sources" | "events" | "findings" | "cases" | "reporting" | "operations";
 type WorkspaceNavigate = (view: WorkspaceView) => void;
 
-export default function PrivateWorkspace({ sessionAccess, view = "overview", onNavigate }: { sessionAccess?: { name: string; role: 'admin' | 'analyst' | 'viewer'; workspaceId?: string }; view?: WorkspaceView; onNavigate?: WorkspaceNavigate } = {}) {
-  const sessionMode = Boolean(sessionAccess);
-  const administrator = !sessionAccess || sessionAccess.role === 'admin';
-  const canWrite = !sessionAccess || sessionAccess.role !== 'viewer';
-  const requestJson = useCallback(<T,>(path:string,key:string,signal:AbortSignal,init?:RequestInit) => fetchWorkspace<T>(path,key,signal,init,sessionMode,sessionAccess?.workspaceId),[sessionMode,sessionAccess?.workspaceId]);
-  const [keyDraft, setKeyDraft] = useState("");
-  // Non-secret mode marker; session requests never attach this value as a credential.
-  const [serviceKey, setServiceKey] = useState(sessionMode ? "cookie-session" : "");
+export default function PrivateWorkspace({ sessionAccess, view = "overview", onNavigate }: { sessionAccess: { name: string; role: 'admin' | 'analyst' | 'viewer'; workspaceId?: string }; view?: WorkspaceView; onNavigate?: WorkspaceNavigate }) {
+  const administrator = sessionAccess.role === 'admin';
+  const canWrite = sessionAccess.role !== 'viewer';
+  const requestJson = useCallback(<T,>(path:string,signal:AbortSignal,init?:RequestInit) => fetchWorkspace<T>(path,signal,init,sessionAccess.workspaceId),[sessionAccess.workspaceId]);
+  const [sessionEnded, setSessionEnded] = useState(false);
   const [summary, setSummary] = useState<StoreSummary | null>(null);
   const [operations, setOperations] = useState<OperationsStatus | null>(null);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
@@ -174,7 +168,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
   const [hoursDraft, setHoursDraft] = useState(() => String(readPreferences().defaultHours));
   const [pending, setPending] = useState<string | null>(null);
   const [findingFilter, setFindingFilter] = useState<"open" | "resolved" | "all">("open");
-  const [workspaceState, setWorkspaceState] = useState<"loading" | "ready" | "error" | "disconnected">(sessionMode ? "loading" : "disconnected");
+  const [workspaceState, setWorkspaceState] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [selectedEvent, setSelectedEvent] = useState<StoredEvent | null>(null);
@@ -186,7 +180,6 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
   const eventRangeRef = useRef<EventRange | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const caseDialogRef = useRef<HTMLDialogElement>(null);
-  const connected = sessionMode || serviceKey.length > 0;
 
   const cancelRequest = useCallback(() => {
     requestRef.current?.abort();
@@ -212,7 +205,6 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
 
   const loadEvents = useCallback(
     async (
-      key: string,
       activeFilters: Filters,
       signal: AbortSignal,
       range: EventRange,
@@ -229,7 +221,6 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
       if (cursor) params.set("cursor", cursor);
       const result = await requestJson<EventPage>(
         `/events?${params.toString()}`,
-        key,
         signal,
       );
       return {
@@ -241,7 +232,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
   );
 
   const refreshWorkspace = useCallback(
-    async (key: string, activeFilters = filters, quiet = false) => {
+    async (activeFilters = filters, quiet = false) => {
       cancelRequest();
       const controller = new AbortController();
       requestRef.current = controller;
@@ -257,23 +248,23 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         setError("");
       }
       try {
-        const analyticsRequest = requestJson<ApiData<WorkspaceAnalytics>>("/analytics", key, controller.signal).catch(() => null);
-        const sourceHealthRequest = requestJson<ApiData<{ enabled: boolean; windowHours: number; sources: SourceHealth[] }>>("/source-health", key, controller.signal).catch(() => null);
-        const originsRequest = requestJson<ApiData<AttackOrigins>>("/attack-origins", key, controller.signal).catch(() => null);
-        const rulesRequest = requestJson<ApiData<RuleSummary[]>>("/rules", key, controller.signal).catch(() => null);
+        const analyticsRequest = requestJson<ApiData<WorkspaceAnalytics>>("/analytics", controller.signal).catch(() => null);
+        const sourceHealthRequest = requestJson<ApiData<{ enabled: boolean; windowHours: number; sources: SourceHealth[] }>>("/source-health", controller.signal).catch(() => null);
+        const originsRequest = requestJson<ApiData<AttackOrigins>>("/attack-origins", controller.signal).catch(() => null);
+        const rulesRequest = requestJson<ApiData<RuleSummary[]>>("/rules", controller.signal).catch(() => null);
         const overviewFilters: Filters = { q: "", source: "", severity: "", hours: 24 };
         const sameAsOverview = !activeFilters.q && !activeFilters.source && !activeFilters.severity && activeFilters.hours === 24;
-        const overviewRequest = sameAsOverview ? null : loadEvents(key, overviewFilters, controller.signal, {
+        const overviewRequest = sameAsOverview ? null : loadEvents(overviewFilters, controller.signal, {
           from: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
           to: new Date().toISOString(),
         }).catch(() => null);
         const [nextSummary, eventPage, nextFindings, nextCases, nextOperations, nextAudit, nextAnalytics, nextSourceHealth, nextOrigins, nextRules] = await Promise.all([
-          requestJson<ApiData<StoreSummary>>("/summary", key, controller.signal),
-          loadEvents(key, activeFilters, controller.signal, range),
-          requestJson<ApiPage<StoredFinding>>("/findings", key, controller.signal),
-          requestJson<ApiPage<StoredCase>>("/cases", key, controller.signal),
-          administrator ? requestJson<ApiData<OperationsStatus>>("/operations", key, controller.signal) : Promise.resolve({data:null}),
-          administrator ? requestJson<ApiPage<AuditEntry>>("/audit", key, controller.signal) : Promise.resolve({data:[]}),
+          requestJson<ApiData<StoreSummary>>("/summary", controller.signal),
+          loadEvents(activeFilters, controller.signal, range),
+          requestJson<ApiPage<StoredFinding>>("/findings", controller.signal),
+          requestJson<ApiPage<StoredCase>>("/cases", controller.signal),
+          administrator ? requestJson<ApiData<OperationsStatus>>("/operations", controller.signal) : Promise.resolve({data:null}),
+          administrator ? requestJson<ApiPage<AuditEntry>>("/audit", controller.signal) : Promise.resolve({data:[]}),
           analyticsRequest,
           sourceHealthRequest,
           originsRequest,
@@ -301,7 +292,9 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         setCaseNotes((current) => Object.fromEntries(nextCaseList.map((item) => [item.id, current[item.id] ?? item.note])));
         setWorkspaceState("ready");
       } catch (caught) {
-        if (!controller.signal.aborted && sequenceRef.current === sequence && !quiet) {
+        // A background refresh may fail quietly, except when access has ended: the data must leave the screen.
+        const accessEnded = caught instanceof PrivateApiError && (caught.status === 401 || caught.status === 403);
+        if (!controller.signal.aborted && sequenceRef.current === sequence && (!quiet || accessEnded)) {
           setWorkspaceState("error");
           reportFailure(caught);
         }
@@ -315,82 +308,17 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
   const sessionRefresh = useRef(refreshWorkspace);
   sessionRefresh.current = refreshWorkspace;
   useEffect(() => {
-    if(sessionMode) void sessionRefresh.current("cookie-session");
-  },[sessionMode]);
-
-  async function connect(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const key = keyDraft.trim();
-    if (!key) {
-      setError("Enter the local service key to connect.");
-      return;
-    }
-    cancelRequest();
-    const controller = new AbortController();
-    requestRef.current = controller;
-    const sequence = sequenceRef.current;
-    setPending("connect");
-    setError("");
-    setNotice("");
-    try {
-      const result = await requestJson<ApiData<StoreSummary>>(
-        "/summary",
-        key,
-        controller.signal,
-      );
-      if (sequenceRef.current !== sequence) return;
-      setServiceKey(key);
-      setWorkspaceState("ready");
-      setKeyDraft("");
-      setSummary(result.data);
-      setNotice("Connected to the configured local data store.");
-      await refreshWorkspace(key, filters);
-    } catch (caught) {
-      if (!controller.signal.aborted && sequenceRef.current === sequence) {
-        reportFailure(caught);
-      }
-    } finally {
-      if (sequenceRef.current === sequence) setPending(null);
-    }
-  }
-
-  function disconnect() {
-    cancelRequest();
-    clearRecentSearches();
-    setServiceKey("");
-    setWorkspaceState("disconnected");
-    setKeyDraft("");
-    setSummary(null);
-    setOperations(null);
-    setAudit([]);
-    setAnalytics(null);
-    setAnalyticsError(false);
-    setEvents([]);
-    setOverviewEvents([]);
-    setOrigins(null);
-    setOriginsError(false);
-    setRules([]);
-    setUpdatedAt(null);
-    setEventsCursor(null);
-    setFindings([]);
-    setSourceHealth(null);
-    setSourceHealthError(false);
-    setCases([]);
-    setCaseNotes({});
-    setSelectedEvent(null);
-    setCaseFinding(null);
-    setPending(null);
-    setError("");
-    setNotice("Disconnected. The key and workspace data were cleared from this page.");
-  }
+    void sessionRefresh.current();
+  },[]);
 
   function reportFailure(caught: unknown) {
     if (caught instanceof PrivateApiError && (caught.status === 401 || caught.status === 403)) {
       cancelRequest();
-      if (caught.status === 401) clearRecentSearches();
-      setServiceKey("");
-      setWorkspaceState(sessionMode ? "error" : "disconnected");
-      setKeyDraft("");
+      if (caught.status === 401) {
+        clearRecentSearches();
+        setSessionEnded(true);
+      }
+      setWorkspaceState("error");
       setSummary(null);
       setOperations(null);
       setAudit([]);
@@ -437,7 +365,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
 
   async function runEventQuery(next: Filters) {
     if (![1,24,168,720].includes(next.hours)) { setError("Choose a supported event time range."); return; }
-    if (!serviceKey) return;
+    if (sessionEnded) return;
     cancelRequest();
     const controller = new AbortController();
     requestRef.current = controller;
@@ -447,7 +375,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     setPending("events");
     setError("");
     try {
-      const page = await loadEvents(serviceKey, next, controller.signal, range);
+      const page = await loadEvents(next, controller.signal, range);
       if (sequenceRef.current !== sequence) return;
       eventRangeRef.current = range;
       setFilters(next);
@@ -461,7 +389,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
   }
 
   async function loadMoreEvents() {
-    if (!serviceKey || !eventsCursor) return;
+    if (sessionEnded || !eventsCursor) return;
     cancelRequest();
     const controller = new AbortController();
     requestRef.current = controller;
@@ -471,7 +399,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     try {
       const range = eventRangeRef.current;
       if (!range) return;
-      const page = await loadEvents(serviceKey, filters, controller.signal, range, eventsCursor);
+      const page = await loadEvents(filters, controller.signal, range, eventsCursor);
       if (sequenceRef.current !== sequence) return;
       setEvents((current) => [...current, ...page.events.filter((item) => !current.some((existing) => existing.id === item.id))]);
       setEventsCursor(page.nextCursor);
@@ -483,7 +411,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
   }
 
   async function addSyntheticSamples() {
-    if (!serviceKey) return;
+    if (sessionEnded) return;
     cancelRequest();
     const controller = new AbortController();
     requestRef.current = controller;
@@ -495,7 +423,6 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     try {
       const result = await requestJson<ApiData<{ accepted: number; duplicates: number; findings: number }>>(
         "/events",
-        serviceKey,
         controller.signal,
         { method: "POST", body: JSON.stringify({ events: payload }) },
       );
@@ -503,7 +430,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
       const accepted = result.data?.accepted ?? 0;
       const duplicates = result.data?.duplicates ?? 0;
       setNotice(`Synthetic sample request complete: ${accepted} accepted, ${result.data?.findings ?? 0} findings created, ${duplicates} duplicates.`);
-      await refreshWorkspace(serviceKey, filters);
+      await refreshWorkspace(filters);
     } catch (caught) {
       if (!controller.signal.aborted && sequenceRef.current === sequence) {
         reportFailure(caught);
@@ -515,7 +442,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
 
   async function createCase(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!serviceKey || !caseFinding) return;
+    if (sessionEnded || !caseFinding) return;
     const title = caseTitle.trim();
     if (!title) return;
     cancelRequest();
@@ -525,7 +452,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     setPending("create-case");
     setError("");
     try {
-      await requestJson<ApiData<StoredCase>>("/cases", serviceKey, controller.signal, {
+      await requestJson<ApiData<StoredCase>>("/cases", controller.signal, {
         method: "POST",
         body: JSON.stringify({ title, note: caseNote.trim(), findingId: caseFinding.id }),
       });
@@ -534,7 +461,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
       setCaseTitle("");
       setCaseNote("");
       setNotice("Case created and linked to the finding.");
-      await refreshWorkspace(serviceKey, filters);
+      await refreshWorkspace(filters);
     } catch (caught) {
       if (!controller.signal.aborted && sequenceRef.current === sequence) {
         reportFailure(caught);
@@ -545,7 +472,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
   }
 
   async function triageFinding(finding: StoredFinding, status: StoredFinding["status"]) {
-    if (!serviceKey || !canWrite) return;
+    if (sessionEnded || !canWrite) return;
     cancelRequest();
     const controller = new AbortController();
     requestRef.current = controller;
@@ -555,7 +482,6 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     try {
       const result = await requestJson<ApiData<StoredFinding>>(
         `/findings/${encodeURIComponent(finding.id)}`,
-        serviceKey,
         controller.signal,
         { method: "PATCH", body: JSON.stringify({ status }) },
       );
@@ -570,7 +496,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
   }
 
   async function updateCase(item: StoredCase, status = item.status) {
-    if (!serviceKey) return;
+    if (sessionEnded) return;
     cancelRequest();
     const controller = new AbortController();
     requestRef.current = controller;
@@ -580,7 +506,6 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     try {
       const result = await requestJson<ApiData<StoredCase>>(
         `/cases/${encodeURIComponent(item.id)}`,
-        serviceKey,
         controller.signal,
         {
           method: "PATCH",
@@ -598,7 +523,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         } : current);
       }
       setNotice(status === item.status ? "Case notes saved." : `Case ${status}.`);
-      void refreshOperationsAndAudit(serviceKey);
+      void refreshOperationsAndAudit();
     } catch (caught) {
       if (!controller.signal.aborted && sequenceRef.current === sequence) {
         reportFailure(caught);
@@ -608,24 +533,24 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     }
   }
 
-  async function refreshOperationsAndAudit(key: string) {
+  async function refreshOperationsAndAudit() {
     if (!administrator) return;
     const controller = new AbortController();
     const sequence = sequenceRef.current;
     try {
       const [nextOperations, nextAudit] = await Promise.all([
-        administrator ? requestJson<ApiData<OperationsStatus>>("/operations", key, controller.signal) : Promise.resolve({data:null}),
-        administrator ? requestJson<ApiPage<AuditEntry>>("/audit", key, controller.signal) : Promise.resolve({data:[]}),
+        administrator ? requestJson<ApiData<OperationsStatus>>("/operations", controller.signal) : Promise.resolve({data:null}),
+        administrator ? requestJson<ApiPage<AuditEntry>>("/audit", controller.signal) : Promise.resolve({data:[]}),
       ]);
-      if (sequenceRef.current !== sequence || serviceKey !== key) return;
+      if (sequenceRef.current !== sequence) return;
       setOperations(nextOperations.data);
       setAudit(Array.isArray(nextAudit.data) ? nextAudit.data.slice(0, 100) : []);
-      const nextAnalytics = await requestJson<ApiData<WorkspaceAnalytics>>("/analytics", key, controller.signal);
-      if (sequenceRef.current !== sequence || serviceKey !== key) return;
+      const nextAnalytics = await requestJson<ApiData<WorkspaceAnalytics>>("/analytics", controller.signal);
+      if (sequenceRef.current !== sequence) return;
       setAnalytics(nextAnalytics.data);
       setAnalyticsError(false);
     } catch (caught) {
-      if (sequenceRef.current === sequence && serviceKey === key) {
+      if (sequenceRef.current === sequence) {
         setAnalyticsError(true);
         reportFailure(caught);
       }
@@ -636,9 +561,9 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     () => [...new Set(events.map((event) => event.source))].sort(),
     [events],
   );
-  const connectionLabel = workspaceState === "ready" ? sessionMode ? "Workspace data available" : "Local data available"
+  const connectionLabel = workspaceState === "ready" ? "Workspace data available"
     : workspaceState === "loading" ? "Loading workspace data…"
-    : workspaceState === "error" ? "Workspace data unavailable" : "Not connected";
+    : "Workspace data unavailable";
   const sourceKeyLabel = (status: SourceHealth['credentialStatus']) => ({ active: 'Key active', expired: 'Key expired', revoked: 'Key revoked', unmanaged: 'No managed key' })[status];
 
   return (
@@ -650,89 +575,23 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         </div>
       </header>}
 
-      <section className="private-workspace__connect" hidden={sessionMode} aria-labelledby="private-connect-title">
-        <div className="private-workspace__connect-copy">
-          <span className="private-workspace__icon"><LockKeyhole size={19} /></span>
-          <div>
-            <h2 id="private-connect-title">{connected ? "Workspace connection" : "Connect your private workspace"}</h2>
-            <p>
-              Add the local service key to load your security activity. It stays in this page’s memory and is cleared when you disconnect or leave; it is not saved in browser storage or the address.
-            </p>
-          </div>
-        </div>
-        {!connected ? (
-          <form className="private-workspace__key-form" onSubmit={connect}>
-            <label htmlFor="private-service-key">Service key</label>
-            <div className="private-workspace__key-controls">
-              <input
-                id="private-service-key"
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                value={keyDraft}
-                onChange={(event) => setKeyDraft(event.target.value)}
-                placeholder="Paste the local service key"
-                aria-describedby="private-key-help"
-              />
-              <button className="private-workspace__button is-primary" type="submit" disabled={pending === "connect"}>
-                {pending === "connect" ? <RefreshCw className="is-spinning" size={16} /> : <ShieldCheck size={16} />}
-                {pending === "connect" ? "Connecting…" : "Connect"}
-              </button>
-            </div>
-            <span id="private-key-help" className="private-workspace__hint">
-              The installation administrator configures this key. Sentinel will not show it again after you connect.
-            </span>
-          </form>
-        ) : (
-          <div className="private-workspace__connected-actions">
-            <button
-              className="private-workspace__button is-secondary"
-              type="button"
-              onClick={() => void refreshWorkspace(serviceKey)}
-              disabled={pending !== null}
-            >
-              <RefreshCw size={16} className={pending === "refresh" ? "is-spinning" : ""} />
-              Refresh data
-            </button>
-            <button className="private-workspace__button is-quiet" type="button" onClick={disconnect}>
-              <X size={16} /> Disconnect
-            </button>
-          </div>
-        )}
-      </section>
-
       <div className="private-workspace__status" aria-live="polite" aria-atomic="true">
         {error && <p className="private-workspace__message is-error"><CircleAlert size={17} />{error}</p>}
         {notice && !error && <p className="private-workspace__message is-success"><Check size={17} />{notice}</p>}
       </div>
 
-      {!connected ? (
-        <section className="private-workspace__empty private-workspace__empty--setup" aria-labelledby="private-empty-title">
-          <div className="private-workspace__setup-intro">
-            <div className="private-workspace__empty-symbol"><Database size={21} /></div>
-            <div><h2 id="private-empty-title">{view === "overview" ? "Ready for your first signal" : `Connect to load ${view === "operations" ? "operations data" : view}`}</h2>
-            <p>{view === "overview" ? "Connect with your service key, then send selected server-side events. Only activity received by this workspace will appear here." : `Connect the workspace above to load ${view === "operations" ? "capacity and audit data" : view}. No sample records are shown.`}</p></div>
-          </div>
-          {view === "overview" && <>
-            <ol className="private-workspace__setup-steps" aria-label="Workspace setup steps">
-              <li><span>01</span><b>Connect workspace</b></li>
-              <li><span>02</span><b>Send an event</b></li>
-              <li><span>03</span><b>Review activity</b></li>
-            </ol>
-          </>}
-        </section>
-      ) : sessionMode && workspaceState !== "ready" ? (
+      {workspaceState !== "ready" ? (
         <section className="private-workspace__empty" aria-labelledby="private-data-state-title">
           <div className="private-workspace__empty-symbol"><Database size={27} /></div>
-          <h2 id="private-data-state-title">{workspaceState === "loading" ? "Loading your workspace" : "Workspace data is unavailable"}</h2>
-          <p>{workspaceState === "loading" ? "Checking the workspace service and loading your security activity." : "Your account is signed in, but Sentinel could not load workspace data. Try again in a moment."}</p>
-          {workspaceState === "error" && <button className="private-workspace__button is-secondary" type="button" onClick={()=>void refreshWorkspace("cookie-session")} disabled={pending!==null}><RefreshCw size={16}/>Try again</button>}
+          <h2 id="private-data-state-title">{workspaceState === "loading" ? "Loading your workspace" : sessionEnded ? "Sign in again" : "Workspace data is unavailable"}</h2>
+          <p>{workspaceState === "loading" ? "Checking the workspace service and loading your security activity." : sessionEnded ? "You were signed out to keep this workspace private. Your saved work is still here." : "Your account is signed in, but Sentinel could not load workspace data. Try again in a moment."}</p>
+          {workspaceState === "error" && (sessionEnded ? <Link className="private-workspace__button is-primary" to="/account">Sign in</Link> : <button className="private-workspace__button is-secondary" type="button" onClick={()=>void refreshWorkspace()} disabled={pending!==null}><RefreshCw size={16}/>Try again</button>)}
         </section>
       ) : (
         <div className="private-workspace__content">
-          {view === "overview" && <WorkspaceOverview summary={summary} findings={findings} sourceHealth={sourceHealth} sourceHealthError={sourceHealthError} analytics={analytics} analyticsError={analyticsError} origins={origins} originsError={originsError} cases={cases} events={overviewEvents} rules={rules} updatedAt={updatedAt} refreshing={pending === "refresh"} ready={workspaceState === "ready"} onNavigate={onNavigate} canTriage={canWrite} triaging={pending?.startsWith("finding:") ? pending.slice(8) : null} onTriage={(finding, status) => { if (pending === null) void triageFinding(finding, status); }} onSearch={(query, severity) => { if (pending === null) void searchEvents(query, severity); }} onRefresh={(quiet) => { if (serviceKey && pending === null) void refreshWorkspace(serviceKey, filters, quiet); }} />}
+          {view === "overview" && <WorkspaceOverview summary={summary} findings={findings} sourceHealth={sourceHealth} sourceHealthError={sourceHealthError} analytics={analytics} analyticsError={analyticsError} origins={origins} originsError={originsError} cases={cases} events={overviewEvents} rules={rules} updatedAt={updatedAt} refreshing={pending === "refresh"} ready={workspaceState === "ready"} onNavigate={onNavigate} canTriage={canWrite} triaging={pending?.startsWith("finding:") ? pending.slice(8) : null} onTriage={(finding, status) => { if (pending === null) void triageFinding(finding, status); }} onSearch={(query, severity) => { if (pending === null) void searchEvents(query, severity); }} onRefresh={(quiet) => { if (!sessionEnded && pending === null) void refreshWorkspace(filters, quiet); }} />}
 
-          {view === "reporting" && workspaceState === "ready" && <section className="private-workspace__section" aria-label="Report"><ReportView workspaceName="This workspace" generatedBy={sessionAccess?.name ?? "Operator"} summary={summary} findings={findings} cases={cases} sources={sourceHealth?.enabled ? sourceHealth.sources : null} analytics={analytics} origins={origins} rules={rules} /></section>}
+          {view === "reporting" && workspaceState === "ready" && <section className="private-workspace__section" aria-label="Report"><ReportView workspaceName="This workspace" generatedBy={sessionAccess.name} summary={summary} findings={findings} cases={cases} sources={sourceHealth?.enabled ? sourceHealth.sources : null} analytics={analytics} origins={origins} rules={rules} /></section>}
 
           {view === "sources" && <section className="private-workspace__section private-workspace__source-view" aria-labelledby="private-sources-title">
             <div className="private-workspace__section-heading"><div><h2 id="private-sources-title" className="sr-only">Sources</h2><p>Last 24 hours</p></div><a className="private-workspace__button is-secondary" href="/account#connections">Manage keys</a></div>
@@ -931,7 +790,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
             </ol> : <p className="private-workspace__operation-caveat">No audit entries have been recorded.</p>}
           </section>}
 
-          {view === "overview" && <p className="private-workspace__footer-note"><LockKeyhole size={15} /> {sessionMode ? "Private account access is checked on the server for every request. This installation serves one configured workspace." : "Private data is served by the local service using the configured operator key."}</p>}
+          {view === "overview" && <p className="private-workspace__footer-note"><LockKeyhole size={15} /> Your access is checked on the server for every request.</p>}
         </div>
       )}
 
@@ -968,7 +827,7 @@ function formatBytes(value: number) {
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function auditActionLabel(action: AuditEntry["action"]) {
+function auditActionLabel(action: AuditEntry["action"]): string {
   switch (action) {
     case "events.ingested": return "Events ingested";
     case "case.created": return "Case created";

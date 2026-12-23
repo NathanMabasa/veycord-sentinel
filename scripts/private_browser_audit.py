@@ -7,6 +7,7 @@ from datetime import datetime
 from urllib.parse import parse_qs, urlparse
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
+from audit_session import use_synthetic_session
 ROOT=Path(__file__).resolve().parents[1]
 BASE=os.environ['VEYCORD_AUDIT_URL']
 TOKEN=os.environ['SENTINEL_AUDIT_TOKEN']
@@ -19,7 +20,7 @@ def check(name, condition):
 RECENT_KEY='veycord.workspace.recent.v1'
 READS=[]
 def track_reads(request):
-    if '/api/private/v1/' in request.url and request.method=='GET': READS.append(time.monotonic())
+    if '/api/workspace/v1/' in request.url and request.method=='GET': READS.append(time.monotonic())
 def read_budget(page, need=12):
     # The private API allows 60 reads per minute; wait out the window rather than loosen a real limit for the test.
     while True:
@@ -42,19 +43,17 @@ def token_not_stored(page):
 try:
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True)
-        page=browser.new_page(viewport={'width':1440,'height':1000},accept_downloads=True)
+        context=browser.new_context(viewport={'width':1440,'height':1000},accept_downloads=True)
+        session=use_synthetic_session(context,BASE,TOKEN)
+        page=context.new_page()
         page.on('request',track_reads)
         errors=[]
         page.on('pageerror',lambda e:errors.append(str(e)))
         check('private API denies anonymous access',page.request.get(BASE+'/api/private/v1/summary').status==401)
         page.goto(BASE+'/workspace',wait_until='networkidle')
-        expect(page.get_by_label('Service key',exact=True)).to_be_visible()
-        check('disconnected screen asks for a key',page.get_by_role('heading',name='Connect your private workspace').is_visible())
-        page.get_by_label('Service key',exact=True).fill(TOKEN)
-        read_budget(page)
-        page.get_by_role('button',name='Connect',exact=True).click()
-        expect(page.get_by_role('button',name='Disconnect',exact=True)).to_be_visible()
-        check('service key is absent from browser storage after connecting',token_not_stored(page))
+        expect(page.get_by_role('heading',level=1,name='Overview',exact=True)).to_be_visible()
+        check('a signed-in person reaches the workspace without entering a key',page.locator('input[type=password]').count()==0)
+        check('operator token never reaches browser storage or the page',token_not_stored(page) and TOKEN not in page.content())
         counts=page.get_by_role('region',name='Workspace counts')
         expect(counts.get_by_role('button',name='Events in the last 24 hours: 0. View events.')).to_be_visible()
 
@@ -75,7 +74,7 @@ try:
         for hours in [1,24,168,720]:
             page.get_by_label('Time range',exact=True).select_option(str(hours))
             read_budget(page,2)
-            with page.expect_response(lambda r:'/api/private/v1/events?' in r.url and r.request.method=='GET') as ranged:
+            with page.expect_response(lambda r:'/v1/events?' in r.url and r.request.method=='GET') as ranged:
                 page.get_by_role('button',name='Apply filters',exact=True).click()
             params=parse_qs(urlparse(ranged.value.url).query)
             elapsed=(datetime.fromisoformat(params['to'][0].replace('Z','+00:00'))-datetime.fromisoformat(params['from'][0].replace('Z','+00:00'))).total_seconds()
@@ -114,10 +113,10 @@ try:
         cards=page.locator('.private-workspace__finding')
         expect(cards).to_have_count(5)
         check('all five stored findings display evaluated rule revision',page.locator('.private-workspace__finding').get_by_text('v1.0.0',exact=False).count()==5)
-        with page.expect_response(lambda r:'/api/private/v1/findings/' in r.url and r.request.method=='PATCH') as triaged:
+        with page.expect_response(lambda r:'/v1/findings/' in r.url and r.request.method=='PATCH') as triaged:
             cards.first.get_by_role('button',name='Start investigating').click()
         check('triage saves through the API',triaged.value.ok)
-        with page.expect_response(lambda r:'/api/private/v1/findings/' in r.url and r.request.method=='PATCH'):
+        with page.expect_response(lambda r:'/v1/findings/' in r.url and r.request.method=='PATCH'):
             cards.first.get_by_role('button',name='Resolve').click()
         expect(page.locator('.private-workspace__finding')).to_have_count(4)
         page.get_by_role('group',name='Show findings').get_by_role('button',name='Resolved 1').click()
@@ -133,7 +132,7 @@ try:
         go(page,'Cases')
         expect(page.get_by_role('heading',name='Synthetic browser investigation',exact=True)).to_be_visible()
         page.get_by_label('Investigation notes',exact=True).fill('Synthetic evidence reviewed.')
-        with page.expect_response(lambda r:'/api/private/v1/cases/' in r.url and r.request.method=='PATCH') as saved:
+        with page.expect_response(lambda r:'/v1/cases/' in r.url and r.request.method=='PATCH') as saved:
             page.get_by_role('button',name='Save notes',exact=True).click()
         check('case notes save through the API',saved.value.ok)
         page.get_by_role('button',name='Close case',exact=True).click()
@@ -164,25 +163,28 @@ try:
         response=page.request.post(BASE+'/api/private/v1/events',headers={'Authorization':'Bearer '+TOKEN},data={'events':bulk})
         check('bounded synthetic pagination batch accepted',response.status==202)
         read_budget(page)
-        page.get_by_role('button',name='Refresh data',exact=True).click()
+        page.get_by_role('button',name='Apply filters',exact=True).click()
         expect(page.locator('.private-workspace__table tbody tr')).to_have_count(50)
         page.get_by_role('button',name='Load next 50 events',exact=True).click()
         expect(page.locator('.private-workspace__table tbody tr')).to_have_count(63)
         check('cursor pagination loads all 63 rows without changing range',True)
 
-        page.get_by_role('button',name='Disconnect',exact=True).click()
-        expect(page.get_by_label('Service key',exact=True)).to_have_value('')
-        check('disconnect clears the key',page.get_by_role('heading',name='Connect your private workspace').is_visible())
-        check('disconnect clears recent searches',page.evaluate('(key)=>sessionStorage.getItem(key)===null',RECENT_KEY))
-        page.get_by_label('Service key',exact=True).fill(TOKEN)
+        session['signed_in']=False
+        page.get_by_role('button',name='Apply filters',exact=True).click()
+        expect(page.get_by_role('heading',name='Sign in again',exact=True)).to_be_visible()
+        check('an ended session removes stored events from the page',page.locator('.private-workspace__table').count()==0)
+        check('an ended session clears recent searches',page.evaluate('(key)=>sessionStorage.getItem(key)===null',RECENT_KEY))
+        check('an ended session offers one sign-in link',page.get_by_role('link',name='Sign in',exact=True).get_attribute('href')=='/account')
+        page.goto(BASE+'/workspace',wait_until='networkidle')
+        check('a signed-out visit goes straight to sign-in',page.url.endswith('/account'))
+        session['signed_in']=True
         read_budget(page)
-        page.get_by_role('button',name='Connect',exact=True).click()
-        expect(page.get_by_role('button',name='Disconnect',exact=True)).to_be_visible()
-        check('service key is absent from browser storage after reconnecting',token_not_stored(page))
+        page.goto(BASE+'/workspace',wait_until='networkidle')
+        expect(page.get_by_role('heading',level=1,name='Overview',exact=True)).to_be_visible()
         go(page,'Cases')
         expect(page.get_by_label('Investigation notes',exact=True)).to_have_value('Synthetic evidence reviewed.')
         expect(page.get_by_role('button',name='Reopen case',exact=True)).to_be_visible()
-        check('database case survives reconnect',True)
+        check('database case survives signing in again',True)
 
         for width in [1440,1024,768,390,360,320]:
             page.set_viewport_size({'width':width,'height':900 if width>680 else 844})
