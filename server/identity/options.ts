@@ -1,11 +1,13 @@
 import { betterAuth } from 'better-auth'
+import { APIError } from 'better-auth/api'
+import { hashPassword } from 'better-auth/crypto'
 import { twoFactor } from 'better-auth/plugins/two-factor'
 import type { Pool } from 'pg'
 import type { IdentityConfig } from './config.js'
 import type { createVerificationMailer } from './email.js'
 
 type VerificationMailer = NonNullable<ReturnType<typeof createVerificationMailer>>
-type IdentityOptions = { allowSignup?: boolean; requireEmailVerification?: boolean; mailer?: VerificationMailer | null; onExistingUser?: (user: { id: string; email: string; name: string }) => Promise<void> }
+type IdentityOptions = { allowSignup?: boolean; requireEmailVerification?: boolean; mailer?: VerificationMailer | null; onExistingUser?: (user: { id: string; email: string; name: string }) => Promise<void>; confirmation?: { password?: string; nonceHash: string | null; reached: boolean } }
 
 /** Shared with the offline schema/bootstrap tool. Signup policy is explicit at each call site. */
 export function makeIdentity(config: IdentityConfig, pool: Pool, options: IdentityOptions = {}) {
@@ -24,6 +26,22 @@ export function makeIdentity(config: IdentityConfig, pool: Pool, options: Identi
       // Resends cannot flood an inbox: one every 5 minutes and 5 a day per account.
       if (!(await pool.query<{ ok: boolean }>('SELECT sentinel_identity.claim_verification_send($1) AS ok', [user.email])).rows[0]?.ok) return
       await options.mailer!.send(user.email, url.toString())
+    },
+    // Runs once the link's signature is valid and before the address is marked confirmed. Only a pending self-service
+    // account, whose confirmation is bound to the browser that signed up, keeps its sign-up password. For any other
+    // account the person who received the email sets the password, because someone else may have filled in the form.
+    beforeEmailVerification: async (user: { id: string; email: string }) => {
+      if (options.confirmation) options.confirmation.reached = true
+      // Without a nonce, "allowed" is false only for a pending self-service account. The nonce is checked again here
+      // because that record may have been written after the service's own check.
+      const { self_service: selfService, allowed } = (await pool.query<{ self_service: boolean; allowed: boolean }>('SELECT NOT sentinel_identity.open_signup_confirmation_allowed($1,NULL) AS self_service, sentinel_identity.open_signup_confirmation_allowed($1,$2) AS allowed', [user.email, options.confirmation?.nonceHash ?? null])).rows[0]
+      if (!allowed) throw new APIError('BAD_REQUEST', { message: 'Confirmation is not allowed from this browser' })
+      if (selfService) return
+      if (!options.confirmation?.password) throw new APIError('BAD_REQUEST', { code: 'PASSWORD_REQUIRED', message: 'Choose a password to confirm this account' })
+      // One statement, so when the same link is used twice at once only the first password is saved.
+      const updated = await pool.query(`WITH confirmed AS (UPDATE sentinel_identity."user" SET "emailVerified"=true,"updatedAt"=now() WHERE id=$2 AND NOT "emailVerified" RETURNING id)
+        UPDATE sentinel_identity.account a SET password=$1,"updatedAt"=now() FROM confirmed WHERE a."userId"=confirmed.id AND a."providerId"='credential'`, [await hashPassword(options.confirmation.password), user.id])
+      if (updated.rowCount !== 1) throw new APIError('BAD_REQUEST', { message: 'The account could not be confirmed' })
     },
     afterEmailVerification: async (user: { id: string; email: string }) => {
       await pool.query('SELECT sentinel_identity.redeem_reserved_signup_invite($1,$2)', [user.id, user.email])

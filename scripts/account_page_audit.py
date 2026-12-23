@@ -20,7 +20,7 @@ OPEN = {'signupEnabled': True, 'openSignup': True, 'passwordResetEnabled': True,
 CLOSED = {'signupEnabled': False, 'openSignup': False, 'passwordResetEnabled': False, 'termsVersion': 'synthetic', 'turnstileSiteKey': None}
 SESSION = {'name': 'Thandi', 'email': 'thandi@example.test', 'enrolled': False, 'mfa': False, 'role': None, 'workspaceId': None, 'workspaces': []}
 
-def open_page(browser, config, width=1440, height=900, motion='reduce', turnstile='ok', fail=(), session=None):
+def open_page(browser, config, width=1440, height=900, motion='reduce', turnstile='ok', fail=(), session=None, invited=False):
     context = browser.new_context(viewport={'width': width, 'height': height}, reduced_motion=motion)
     page = context.new_page()
     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -34,6 +34,8 @@ def open_page(browser, config, width=1440, height=900, motion='reduce', turnstil
         if path == '/sign-in/email': state['session'] = SESSION
         if path == '/two-factor/enable':
             return reply(route, {'totpURI': 'otpauth://totp/Veycord%20Sentinel:thandi@example.test?secret=JBSWY3DPEHPK3PXP&issuer=Veycord%20Sentinel', 'backupCodes': [f'synth-code{n}' for n in range(8)]})
+        if invited and path == '/confirm-email' and 'newPassword' not in route.request.post_data_json:
+            return reply(route, {'error': {'code': 'PASSWORD_REQUIRED', 'message': 'Choose a password.'}}, 400)
         if path in fail: return reply(route, {'error': {'message': 'This link has expired.'}}, 400)
         reply(route, {'ok': True})
     page.route('**/api/auth/**', auth)
@@ -96,10 +98,24 @@ with sync_playwright() as p:
     page.goto(origin + '/account#invite=' + 'A' * 43, wait_until='networkidle')
     page.get_by_label('Your name', exact=True).fill('Thandi')
     page.get_by_label('Invited email address', exact=True).fill('thandi@example.test')
-    page.get_by_label('Create a password', exact=True).fill(PASSWORD)
+    expect(page.get_by_label('Create a password', exact=True)).to_have_count(0)
     page.get_by_role('button', name='Accept invitation', exact=True).click()
     expect(page.get_by_role('heading', level=1, name='Check your inbox. Confirm your email to continue.', exact=True)).to_be_visible()
     check('an invited person also sees what to do next', state['posts'][-1][1]['inviteToken'] == 'A' * 43)
+    check('accepting an invitation sends no password', 'password' not in state['posts'][-1][1])
+    page.context.close()
+
+    page, state = open_page(browser, OPEN, 320, 844, invited=True)
+    page.goto(origin + '/account#confirm-email=synthetic-token', wait_until='networkidle')
+    page.get_by_role('button', name='Confirm email', exact=True).click()
+    expect(page.get_by_role('heading', level=1, name='Choose your password. Then sign in.', exact=True)).to_be_visible()
+    check('focus moves to the password step', page.evaluate("document.activeElement.classList.contains('auth-heading')"))
+    check('the password step fits 320px', fits(page, 320))
+    page.screenshot(path=str(output / 'choose-password-320.png'), full_page=True)
+    page.get_by_label('Create a password', exact=True).fill(PASSWORD)
+    page.get_by_role('button', name='Set password and confirm', exact=True).click()
+    expect(page.get_by_role('heading', level=1, name='Welcome back. Sign in to your workspace.', exact=True)).to_be_visible()
+    check('the person who confirms chooses the password', state['posts'][-1][1]['newPassword'] == PASSWORD)
     page.context.close()
 
     page, _ = open_page(browser, OPEN, fail=('/confirm-email',))
@@ -109,6 +125,15 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Sign up again', exact=True).click()
     expect(page.get_by_label('Work email address', exact=True)).to_be_visible()
     check('an expired confirmation link has a way out', True)
+    page.context.close()
+
+    page, state = open_page(browser, OPEN, fail=('/confirm-email',))
+    page.goto(origin + '/account#confirm-email=synthetic-token', wait_until='networkidle')
+    page.get_by_role('button', name='Send a new link', exact=True).click()
+    page.get_by_label('Email address', exact=True).fill('thandi@example.test')
+    page.get_by_role('button', name='Resend confirmation email', exact=True).click()
+    expect(page.get_by_role('status')).to_contain_text('fresh confirmation link')
+    check('an expired link can be replaced without signing up again', state['posts'][-1][0] == '/send-verification-email')
     page.context.close()
 
     member = {**SESSION, 'enrolled': True, 'mfa': True}

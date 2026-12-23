@@ -20,6 +20,7 @@ const FINDING_ITEM = /^\/findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/request-password-reset','/reset-password','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions'])
 export type WorkspaceRole = 'admin' | 'analyst' | 'viewer'
 const CONFIRMATION_INVALID='This confirmation link is invalid or expired, or it was opened in a different browser from the one used to sign up. Sign up again from this browser to get a new link.'
+const CONTROL_CHARACTERS=/[\u0000-\u001f\u007f]/
 // __Host- needs Secure, so plain-HTTP local development keeps the unprefixed name.
 export function signupCookieName(origin:string){return origin.startsWith('https:')?'__Host-veycord_signup':'veycord_signup'}
 export function signupNonce(request:Request,origin:string){
@@ -188,19 +189,29 @@ export async function createIdentityService(config: IdentityConfig, options: { c
       }
       if(path!=='/request-password-reset'&&await budgetExceeded(body.email))return identityError(429,'RATE_LIMITED','Too many authentication requests. Wait a minute and try again.')
       if(path==='/confirm-email') {
+        // Without email delivery the password step below is not installed, so nothing may be confirmed.
+        if(!mailer)return identityError(503,'SIGNUP_UNAVAILABLE','Email confirmation is not configured on this installation yet.')
         const token=body.token
         if(typeof token!=='string'||token.length>2048||!/^[A-Za-z0-9._-]+$/.test(token))return identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)
+        const newPassword=body.newPassword
+        if(newPassword!==undefined&&(typeof newPassword!=='string'||newPassword.length<14||newPassword.length>128))return identityError(400,'PASSWORD_INVALID','Choose a password of 14 to 128 characters.')
         // A pending self-service account may only be confirmed from the browser that created it. The signature is
         // not checked yet, so every refusal uses the same response as an invalid link and reveals nothing.
         let tokenEmail:unknown
         try{tokenEmail=(JSON.parse(Buffer.from(token.split('.')[1]??'','base64url').toString('utf8')) as {email?:unknown}).email}catch{tokenEmail=undefined}
-        const nonce=signupNonce(request,config.origin)
-        if(typeof tokenEmail==='string'&&tokenEmail.length<=254&&!(await pool.query<{ok:boolean}>('SELECT sentinel_identity.open_signup_confirmation_allowed($1,$2) AS ok',[tokenEmail,nonce?createHash('sha256').update(nonce).digest('hex'):null])).rows[0]?.ok)return identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)
+        const nonce=signupNonce(request,config.origin),nonceHash=nonce?createHash('sha256').update(nonce).digest('hex'):null
+        if(typeof tokenEmail==='string'&&tokenEmail.length<=254&&!(await pool.query<{ok:boolean}>('SELECT sentinel_identity.open_signup_confirmation_allowed($1,$2) AS ok',[tokenEmail,nonceHash])).rows[0]?.ok)return identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)
         // No callbackURL: with one, Better Auth answers invalid tokens with a redirect instead of an error status.
         const verifyURL=new URL('/api/auth/verify-email',config.origin);verifyURL.searchParams.set('token',token)
-        const verified=await auth.handler(new Request(verifyURL,{method:'GET',headers:{origin:config.origin,accept:'application/json'}}))
-        const outcome=verified.status===200?await verified.json().catch(()=>null) as {status?:unknown}|null:null
-        if(outcome?.status!==true){await audit('email.confirmed',null,false);return identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)}
+        const confirmation={password:newPassword,nonceHash,reached:false}
+        const verified=await makeIdentity(config,pool,{mailer,confirmation}).handler(new Request(verifyURL,{method:'GET',headers:{origin:config.origin,accept:'application/json'}}))
+        const outcome=await verified.json().catch(()=>null) as {status?:unknown;code?:unknown}|null
+        // Only reached with a validly signed link, so it says nothing about an address to anyone else.
+        if(verified.status===400&&outcome?.code==='PASSWORD_REQUIRED')return identityError(400,'PASSWORD_REQUIRED','Choose a password to finish setting up your account.')
+        if(verified.status!==200||outcome?.status!==true){await audit('email.confirmed',null,false);return identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)}
+        // Better Auth also reports success for an address that was already confirmed, without running the password step.
+        // Saying so stops someone retrying after a lost response from trusting a password that was never saved.
+        if(newPassword!==undefined&&!confirmation.reached)return identityError(409,'ALREADY_CONFIRMED','This email address is already confirmed, so the password was not changed. Sign in, or use “Forgot password?” to set a new one.')
         await audit('email.confirmed',null,true)
         return Response.json({data:{verified:true}},{headers:{'Cache-Control':'no-store'}})
       }
@@ -211,8 +222,8 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         const name=typeof body.name==='string'?body.name.trim():''
         const password=typeof body.password==='string'?body.password:''
         const workspaceName=typeof body.workspaceName==='string'?body.workspaceName.trim():''
-        if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!name||name.length>100||/[\u0000-\u001f\u007f]/.test(name)||password.length<14||password.length>128)return identityError(400,'SIGNUP_INVALID','Check your name, email address and password. Passwords need 14 to 128 characters.')
-        if(!workspaceName||workspaceName.length>120||/[\u0000-\u001f\u007f]/.test(workspaceName))return identityError(400,'WORKSPACE_NAME_INVALID','Enter a workspace name of up to 120 characters.')
+        if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!name||name.length>100||CONTROL_CHARACTERS.test(name)||password.length<14||password.length>128)return identityError(400,'SIGNUP_INVALID','Check your name, email address and password. Passwords need 14 to 128 characters.')
+        if(!workspaceName||workspaceName.length>120||CONTROL_CHARACTERS.test(workspaceName))return identityError(400,'WORKSPACE_NAME_INVALID','Enter a workspace name of up to 120 characters.')
         if(body.acceptedTerms!==TERMS_VERSION)return identityError(400,'TERMS_REQUIRED','Accept the current Terms and Privacy notice to create an account.')
         openFields={email,name,password,workspaceName}
       }
@@ -231,12 +242,14 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         const token=body.inviteToken
         const email=typeof body.email==='string'?body.email.trim().toLowerCase():''
         const name=typeof body.name==='string'?body.name.trim():''
-        const password=typeof body.password==='string'?body.password:''
-        if(typeof token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(token)||!email||email.length>254||!name||name.length>100||password.length<14||password.length>128)return identityError(400,'INVITE_INVALID','This invitation is invalid or expired. Ask your administrator for a new invitation.')
+        if(!name||name.length>100||CONTROL_CHARACTERS.test(name))return identityError(400,'SIGNUP_INVALID','Enter your name, up to 100 characters.')
+        if(typeof token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(token)||!email||email.length>254)return identityError(400,'INVITE_INVALID','This invitation is invalid or expired. Ask your administrator for a new invitation.')
         inviteHash=createHash('sha256').update(token).digest('hex')
         const valid=(await pool.query<{valid:boolean}>('SELECT sentinel_identity.signup_invite_valid($1,$2) AS valid',[email,inviteHash])).rows[0]?.valid
         if(!valid)return identityError(400,'INVITE_INVALID','This invitation is invalid or expired. Ask your administrator for a new invitation.')
-        delete body.inviteToken
+        // Whoever holds the invitation link may not own the address, so no password is accepted here. This random one is
+        // never shown; the person who confirms the address replaces it.
+        body={email,name,password:randomBytes(32).toString('base64url')}
       }
       const headers=new Headers(request.headers); headers.delete('content-length'); headers.delete('x-forwarded-for');headers.delete('x-real-ip');headers.delete('cf-connecting-ip')
       if(path==='/sign-in/email')headers.delete('cookie')
