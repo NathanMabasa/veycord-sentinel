@@ -1,5 +1,6 @@
 """Check the database-free public Worker preview in an isolated browser context."""
 import json
+import re
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
@@ -51,6 +52,10 @@ with sync_playwright() as p:
         static_feed = page.locator('.vs-feed ol').inner_text()
         page.wait_for_timeout(2500)
         check('reduced motion keeps the synthetic preview static', page.get_by_role('button', name='Pause preview').count() == 0 and page.locator('.vs-feed ol').inner_text() == static_feed)
+        page.locator('.vs-cta').scroll_into_view_if_needed()
+        expect(page.locator('.vs-cta')).to_have_class(re.compile('is-lighting'))
+        expect(page.locator('.vs-signal__bars')).to_have_css('opacity', '1')
+        check('reduced motion shows the closing dots without animating them', page.locator('.vs-signal__bars circle').first.evaluate("dot => getComputedStyle(dot).animationName") == 'none')
         motion = browser.new_context(viewport={'width': 1440, 'height': 1000}, reduced_motion='no-preference')
         moving = motion.new_page()
         moving.goto(BASE, wait_until='networkidle')
@@ -62,6 +67,11 @@ with sync_playwright() as p:
         paused_feed = moving.locator('.vs-feed ol').inner_text()
         moving.wait_for_timeout(2500)
         check('pausing stops the preview updating (WCAG 2.2.2)', moving.locator('.vs-feed ol').inner_text() == paused_feed)
+        moving.locator('.vs-cta').scroll_into_view_if_needed()
+        expect(moving.locator('.vs-cta')).to_have_class(re.compile('is-lighting'))
+        check('closing dots light up when scrolled to', moving.locator('.vs-signal__bars circle').first.evaluate("dot => getComputedStyle(dot).animationName") == 'vs-signal-light')
+        moving.wait_for_timeout(2500)
+        check('closing dots settle after lighting once', moving.locator('.vs-cta').evaluate("section => section.getAnimations({subtree:true}).filter(item => item.playState === 'running').length") == 0)
         motion.close()
         page.goto(BASE + '/docs/api', wait_until='networkidle')
         # The live site is static files only, so nothing answers /api there.

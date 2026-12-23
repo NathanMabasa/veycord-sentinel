@@ -7,6 +7,7 @@ import Brand from "../../components/Brand";
 import "./site-redesign.css";
 import "./site-public.css";
 import { LiveRail, ProductTour } from "./HomeShowcase";
+import { SignalField } from "./SignalField";
 
 const signInUrl = "https://app.veycordsentinel.com/account";
 
@@ -280,13 +281,13 @@ export function Landing() {
           </article>
         </div>
       </section>
-      <section className="vs-cta" aria-labelledby="cta-title">
+      <SignalField className="vs-cta" labelledBy="cta-title">
         <h2 id="cta-title">See what your app is telling you.</h2>
         <div className="vs-actions">
           <a href={appConfig.githubUrl} target="_blank" rel="noreferrer" className="vs-btn vs-btn--primary vs-btn--large"><Github size={17} aria-hidden="true" />View on GitHub</a>
           <Link to="/demo" className="vs-btn vs-btn--ghost vs-btn--large">Try the demo</Link>
         </div>
-      </section>
+      </SignalField>
       <PublicFooter />
     </main>
   );
