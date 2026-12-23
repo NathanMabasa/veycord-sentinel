@@ -182,9 +182,15 @@
   .workspace-app__content .private-workspace__key-controls button { width: 100%; }
   .workspace-app__footer { align-items: flex-start; flex-direction: column; justify-content: center; gap: 5px; margin-inline: 16px; padding: 12px 0; }
 }
-/* The menu button, wordmark and Account link fill a 320px top bar; the role stays visible on the Account page. */
+/* The menu button, wordmark, bug report and Account link share a 320px top bar; the role stays visible on the Account page. */
 @media (max-width: 380px) {
   .workspace-app__identity > b { display: none; }
+  .workspace-app__topbar { gap: 8px; padding-inline: 10px; }
+  .workspace-app__identity > a { padding-inline: 6px; }
+  .workspace-app__report { padding-inline: 7px; }
+  .workspace-app__mobile-brand { gap: 8px; }
+  .workspace-app__mobile-brand .brand-wordmark b { font-size: 19px; }
+  .workspace-app__identity { gap: 5px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .workspace-app *, .workspace-app *::before, .workspace-app *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }

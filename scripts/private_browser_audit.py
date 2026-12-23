@@ -2,7 +2,7 @@
 Requires a built dist, Python Playwright/Chromium. Secrets arrive via private env only.
 The workspace shows one view at a time, so each step opens its view from the sidebar first.
 """
-import csv, io, json, os
+import csv, io, json, os, time
 from datetime import datetime
 from urllib.parse import parse_qs, urlparse
 from pathlib import Path
@@ -17,9 +17,19 @@ def check(name, condition):
     checks.append({'name':name,'passed':bool(condition)})
     assert condition, name
 RECENT_KEY='veycord.workspace.recent.v1'
+READS=[]
+def track_reads(request):
+    if '/api/private/v1/' in request.url and request.method=='GET': READS.append(time.monotonic())
+def read_budget(page, need=12):
+    # The private API allows 60 reads per minute; wait out the window rather than loosen a real limit for the test.
+    while True:
+        now=time.monotonic(); recent=[t for t in READS if now-t<61]
+        if len(recent)+need<=60: return
+        page.wait_for_timeout(max(500,(61-(now-min(recent)))*1000))
 def go(page, label):
     nav=page.get_by_role('navigation',name='Main navigation')
     # Decide by the menu button, not the nav: a closing drawer still reports visible for its 200 ms transition.
+    read_budget(page)
     opener=page.get_by_role('button',name='Open navigation')
     if opener.is_visible():
         opener.click()
@@ -33,6 +43,7 @@ try:
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True)
         page=browser.new_page(viewport={'width':1440,'height':1000},accept_downloads=True)
+        page.on('request',track_reads)
         errors=[]
         page.on('pageerror',lambda e:errors.append(str(e)))
         check('private API denies anonymous access',page.request.get(BASE+'/api/private/v1/summary').status==401)
@@ -40,6 +51,7 @@ try:
         expect(page.get_by_label('Service key',exact=True)).to_be_visible()
         check('disconnected screen asks for a key',page.get_by_role('heading',name='Connect your private workspace').is_visible())
         page.get_by_label('Service key',exact=True).fill(TOKEN)
+        read_budget(page)
         page.get_by_role('button',name='Connect',exact=True).click()
         expect(page.get_by_role('button',name='Disconnect',exact=True)).to_be_visible()
         check('service key is absent from browser storage after connecting',token_not_stored(page))
@@ -53,19 +65,23 @@ try:
         expect(page.get_by_role('dialog').filter(has=page.get_by_role('heading',name='Normalized attributes'))).to_be_visible()
         page.get_by_role('button',name='Close event details').click()
         page.get_by_label('Search event, host, or source',exact=True).fill('PowerShell')
+        read_budget(page,2)
         page.get_by_role('button',name='Apply filters',exact=True).click()
         expect(page.locator('.private-workspace__table tbody tr')).to_have_count(1)
         page.get_by_label('Search event, host, or source',exact=True).fill('')
+        read_budget(page,2)
         page.get_by_role('button',name='Apply filters',exact=True).click()
         expect(page.locator('.private-workspace__table tbody tr')).to_have_count(8)
         for hours in [1,24,168,720]:
             page.get_by_label('Time range',exact=True).select_option(str(hours))
+            read_budget(page,2)
             with page.expect_response(lambda r:'/api/private/v1/events?' in r.url and r.request.method=='GET') as ranged:
                 page.get_by_role('button',name='Apply filters',exact=True).click()
             params=parse_qs(urlparse(ranged.value.url).query)
             elapsed=(datetime.fromisoformat(params['to'][0].replace('Z','+00:00'))-datetime.fromisoformat(params['from'][0].replace('Z','+00:00'))).total_seconds()
             check(f'event time range {hours}h is sent as bounded API timestamps',ranged.value.status==200 and elapsed==hours*3600)
         page.get_by_label('Time range',exact=True).select_option('24')
+        read_budget(page,2)
         page.get_by_role('button',name='Apply filters',exact=True).click()
         expect(page.locator('.private-workspace__table tbody tr')).to_have_count(8)
 
@@ -85,10 +101,12 @@ try:
         expect(page.locator('.private-workspace__table tbody tr')).to_have_count(1)
         check('recent searches stay in this tab, scoped, and never in localStorage',page.evaluate("(key)=>(sessionStorage.getItem(key)||'').includes('PowerShell') && !JSON.stringify(localStorage).includes('PowerShell')",RECENT_KEY))
         go(page,'Overview')
-        latest=page.get_by_role('region',name='Latest events',exact=True)
-        check('overview latest events ignore the Events view search',latest.locator('tbody tr').count()==8)
+        latest=page.locator('section[aria-labelledby="siem-stream-title"]')
+        expect(latest.locator('tbody tr')).to_have_count(8)
+        check('overview latest events ignore the Events view search',True)
         go(page,'Events')
         page.get_by_label('Search event, host, or source',exact=True).fill('')
+        read_budget(page,2)
         page.get_by_role('button',name='Apply filters',exact=True).click()
         expect(page.locator('.private-workspace__table tbody tr')).to_have_count(8)
 
@@ -145,6 +163,7 @@ try:
         bulk[0]['host']='host-' + 'x'*200 + '.example.test'
         response=page.request.post(BASE+'/api/private/v1/events',headers={'Authorization':'Bearer '+TOKEN},data={'events':bulk})
         check('bounded synthetic pagination batch accepted',response.status==202)
+        read_budget(page)
         page.get_by_role('button',name='Refresh data',exact=True).click()
         expect(page.locator('.private-workspace__table tbody tr')).to_have_count(50)
         page.get_by_role('button',name='Load next 50 events',exact=True).click()
@@ -156,6 +175,7 @@ try:
         check('disconnect clears the key',page.get_by_role('heading',name='Connect your private workspace').is_visible())
         check('disconnect clears recent searches',page.evaluate('(key)=>sessionStorage.getItem(key)===null',RECENT_KEY))
         page.get_by_label('Service key',exact=True).fill(TOKEN)
+        read_budget(page)
         page.get_by_role('button',name='Connect',exact=True).click()
         expect(page.get_by_role('button',name='Disconnect',exact=True)).to_be_visible()
         check('service key is absent from browser storage after reconnecting',token_not_stored(page))
@@ -199,6 +219,7 @@ try:
                 check(f'{width}px event table keeps all six columns',table.evaluate("(box)=>box.querySelector('tbody tr').cells.length===6"))
             page.screenshot(path=str(SHOTS/f'private-workspace-scroll-{width}.png'))
         page.get_by_label('Search event, host, or source',exact=True).fill('LongUnbrokenEvidence')
+        read_budget(page,2)
         page.get_by_role('button',name='Apply filters',exact=True).click()
         long_card=page.get_by_role('list',name='Stored events',exact=True).locator('li').first
         expect(long_card.get_by_role('heading')).to_contain_text('LongUnbrokenEvidence')

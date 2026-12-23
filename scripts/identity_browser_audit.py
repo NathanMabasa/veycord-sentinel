@@ -1,5 +1,5 @@
 """Synthetic-only account workflow. Credentials arrive through a mode0600 fixture file."""
-import base64, hashlib, hmac, json, os, struct, time
+import base64, hashlib, hmac, json, os, re, struct, time
 from pathlib import Path
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright, expect, TimeoutError as PlaywrightTimeoutError
@@ -89,13 +89,13 @@ with sync_playwright() as p:
         page.reload(wait_until='networkidle')
         expect(page.get_by_role('heading',level=1,name='Overview',exact=True)).to_be_visible()
         check('cookie session restores after reload',True)
-        latest=page.get_by_role('region',name='Workspace counts').get_by_role('button').filter(has_text='Most recent event')
+        latest=page.get_by_role('region',name='Workspace counts').get_by_role('button',name=re.compile(r'^Most recent event'))
         expect(latest.locator('strong')).not_to_have_text('Unavailable')
-        expect(latest.locator('strong')).not_to_have_text('No events recorded')
+        expect(latest.locator('strong')).not_to_have_text('No events yet')
         check('loaded nonempty summary displays a real timestamp',True)
         fixture_action('empty')
         page.reload(wait_until='networkidle')
-        expect(latest.locator('strong')).to_have_text('No events recorded')
+        expect(latest.locator('strong')).to_have_text('No events yet')
         check('successful empty summary reports no events',True)
         page.screenshot(path=str(output/'empty-summary-320.png'),full_page=False)
         fixture_action('lock')
