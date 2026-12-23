@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto'
 import type { Pool } from 'pg'
 import { createAdminPool, localInsecureFromEnv, requiredEnv } from './admin-connection.js'
 
-const MAX_DELETE_PER_RUN = 5000
+const DELETE_BATCH = 5000
+/** Short transactions let events keep arriving. A larger backlog continues on the next run. */
+const MAX_BATCHES_PER_RUN = 100
 const PROCESS_BATCH = 20_000
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const configuredWorkspaceId = process.env.SENTINEL_WORKSPACE_ID
@@ -16,7 +18,7 @@ const pool = createAdminPool(requiredEnv('DATABASE_ADMIN_URL'), localInsecureFro
 
 type WorkspaceResult =
   | { workspaceId: string; cutoff: string; retentionDays: number; eligibleEvents: number; heldEvents: number; deletedEvents: number; remainingEligibleEvents: number }
-  | { workspaceId: string; error: string }
+  | { workspaceId: string; error: string; deletedEvents?: number }
 
 async function listWorkspaces(adminPool: Pool): Promise<string[]> {
   const client = await adminPool.connect()
@@ -85,7 +87,7 @@ async function retainWorkspace(adminPool: Pool, workspaceId: string): Promise<Wo
          DELETE FROM events e USING candidates c
           WHERE e.workspace_id = $1 AND e.id = c.id
          RETURNING e.id`,
-        [workspaceId, row.cutoff, MAX_DELETE_PER_RUN],
+        [workspaceId, row.cutoff, DELETE_BATCH],
       )
       deleted = result.rowCount ?? 0
       remaining = Math.max(0, Number(row.eligible) - deleted)
@@ -114,13 +116,35 @@ async function retainWorkspace(adminPool: Pool, workspaceId: string): Promise<Wo
   }
 }
 
-/** Process activity has its own fixed 14-day life, kept apart so a full audit log cannot extend it. */
-async function purgeProcessActivity(adminPool: Pool, workspaceId: string): Promise<number> {
+async function applyRetention(adminPool: Pool, workspaceId: string): Promise<WorkspaceResult> {
+  const first = await retainWorkspace(adminPool, workspaceId)
+  if (!apply || 'error' in first) return first
+  let latest = first
+  let deletedEvents = first.deletedEvents
+  for (let batch = 1; batch < MAX_BATCHES_PER_RUN && latest.deletedEvents > 0 && latest.remainingEligibleEvents > 0; batch += 1) {
+    const next = await retainWorkspace(adminPool, workspaceId)
+    // Earlier batches are already gone, so the report says how many even though the run failed.
+    if ('error' in next) return { ...next, deletedEvents }
+    latest = next
+    deletedEvents += next.deletedEvents
+  }
+  return { ...latest, eligibleEvents: first.eligibleEvents, deletedEvents }
+}
+
+/** Process activity has its own fixed 14-day life, kept apart so a full audit log cannot extend it. A dry run only counts it. */
+async function expireProcessActivity(adminPool: Pool, workspaceId: string): Promise<number> {
   const client = await adminPool.connect()
   let deleted = 0
   try {
     const table = await client.query<{ present: boolean }>("SELECT to_regclass('public.endpoint_processes') IS NOT NULL AS present")
     if (!table.rows[0].present) return 0
+    if (!apply) {
+      await client.query('BEGIN READ ONLY')
+      await client.query("SELECT set_config('app.workspace_id', $1, true)", [workspaceId])
+      const expired = await client.query<{ count: string }>("SELECT count(*) FROM endpoint_processes WHERE workspace_id = $1 AND received_at < now() - interval '14 days'", [workspaceId])
+      await client.query('COMMIT')
+      return Number(expired.rows[0].count)
+    }
     for (let removed = PROCESS_BATCH; removed === PROCESS_BATCH;) {
       await client.query('BEGIN')
       await client.query("SELECT set_config('app.workspace_id', $1, true)", [workspaceId])
@@ -137,15 +161,15 @@ try {
   const workspaceIds = await listWorkspaces(pool)
   if (workspaceIds.length === 0) throw new Error('No workspaces were found')
   const workspaces: WorkspaceResult[] = []
-  // Sequential and one transaction each, so a refusal or failure in one workspace never blocks or rolls back another.
-  for (const workspaceId of workspaceIds) workspaces.push(await retainWorkspace(pool, workspaceId))
-  let deletedProcessRecords = 0
+  // Sequential and in separate transactions, so a refusal or failure in one workspace never blocks or rolls back another.
+  for (const workspaceId of workspaceIds) workspaces.push(await applyRetention(pool, workspaceId))
+  let processRecords = 0
   let failedProcessPurges = 0
-  if (apply) for (const workspaceId of workspaceIds) {
-    try { deletedProcessRecords += await purgeProcessActivity(pool, workspaceId) } catch { failedProcessPurges += 1 }
+  for (const workspaceId of workspaceIds) {
+    try { processRecords += await expireProcessActivity(pool, workspaceId) } catch { failedProcessPurges += 1 }
   }
   const failedWorkspaces = workspaces.filter((workspace) => 'error' in workspace).length
-  process.stdout.write(`${JSON.stringify({ mode: apply ? 'applied' : 'dry-run', maxDeletesPerRun: MAX_DELETE_PER_RUN, failedWorkspaces, deletedProcessRecords, failedProcessPurges, workspaces })}\n`)
+  process.stdout.write(`${JSON.stringify({ mode: apply ? 'applied' : 'dry-run', maxDeletesPerRun: DELETE_BATCH * MAX_BATCHES_PER_RUN, failedWorkspaces, eligibleProcessRecords: apply ? undefined : processRecords, deletedProcessRecords: apply ? processRecords : 0, failedProcessPurges, workspaces })}\n`)
   if (failedProcessPurges > 0) {
     process.stderr.write(`Process activity clean-up failed for ${failedProcessPurges} workspace(s)\n`)
     process.exitCode = 1
