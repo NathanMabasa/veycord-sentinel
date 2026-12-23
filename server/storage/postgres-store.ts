@@ -300,6 +300,7 @@ export class PostgresStore implements DataStore {
   private readonly pool: Pool
   private readonly defaultWorkspaceId: string
   private readonly identityEnabled: boolean
+  private readonly countryOf: (address: string) => string | null
 
   private readonly actorContext = new AsyncLocalStorage<string>()
   private get workspaceId(): string { return currentWorkspace(this.defaultWorkspaceId) }
@@ -310,12 +311,13 @@ export class PostgresStore implements DataStore {
     if (!userId || userId.length > 128) throw new StoreInputError('Actor is invalid')
     return this.actorContext.run(userId, operation)
   }
-  constructor(options: { connectionString: string; workspaceId: string; allowLocalInsecure?: boolean; identityEnabled?: boolean }) {
+  constructor(options: { connectionString: string; workspaceId: string; allowLocalInsecure?: boolean; identityEnabled?: boolean; countryOf?: (address: string) => string | null }) {
     if (!options || typeof options.connectionString !== 'string' || !isUuid(options.workspaceId)) {
       throw new Error('Storage configuration is invalid')
     }
     this.defaultWorkspaceId = options.workspaceId
     this.identityEnabled = options.identityEnabled === true
+    this.countryOf = options.countryOf ?? (() => null)
     try {
       this.pool = new Pool(makePoolOptions(options.connectionString, options.allowLocalInsecure === true))
       this.pool.on('error', () => {})
@@ -507,8 +509,8 @@ export class PostgresStore implements DataStore {
       for (let index = 0; index < events.length; index += 1) {
         const input = events[index]
         const inserted = await client.query<{ id: string; quota_bytes: string }>(
-          `INSERT INTO events (id, workspace_id, event_id, timestamp, event, source, host, event_user, src_ip, severity, outcome, attributes, raw, quota_bytes)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13,
+          `INSERT INTO events (id, workspace_id, event_id, timestamp, event, source, host, event_user, src_ip, severity, outcome, attributes, raw, src_country, quota_bytes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14,
              octet_length(jsonb_build_object(
                'eventId', $3::varchar,
                'timestamp', to_char($4 AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
@@ -519,7 +521,7 @@ export class PostgresStore implements DataStore {
            RETURNING id, quota_bytes`,
           [randomUUID(), this.workspaceId, input.eventId, input.timestamp, input.event, input.source, input.host,
             input.user ?? null, input.srcIp ?? null, input.severity, input.outcome ?? null,
-            JSON.stringify(input.attributes ?? {}), input.raw ?? null],
+            JSON.stringify(input.attributes ?? {}), input.raw ?? null, this.resolveCountry(input.srcIp)],
         )
         if (inserted.rowCount === 0) {
           duplicates += 1
@@ -609,6 +611,29 @@ export class PostgresStore implements DataStore {
     })
   }
 
+  async updateFindingStatus(id: string, status: StoredFinding['status']): Promise<StoredFinding | null> {
+    if (!isUuid(id) || !['new', 'investigating', 'resolved'].includes(status)) throw new StoreInputError()
+    return this.withWorkspace(async (client) => {
+      await this.lockWorkspaceWrites(client)
+      const current = await client.query<{ status: StoredFinding['status'] }>(
+        'SELECT status FROM findings WHERE workspace_id = $1 AND id = $2 FOR UPDATE', [this.workspaceId, id],
+      )
+      if (!current.rows[0]) return null
+      if (current.rows[0].status !== status) {
+        await client.query('UPDATE findings SET status = $3 WHERE workspace_id = $1 AND id = $2', [this.workspaceId, id, status])
+        await this.appendAudit(client, 'finding.triaged', 'operator-service', id, { from: current.rows[0].status, to: status })
+      }
+      const result = await client.query<PgFindingRow>(
+        `SELECT f.id, f.rule_id, f.rule_version, f.name, f.severity, f.technique_id, f.reason, f.evidence, f.status,
+                e.event_id, e.timestamp, e.host
+           FROM findings f JOIN events e ON e.workspace_id = f.workspace_id AND e.id = f.event_uuid
+          WHERE f.workspace_id = $1 AND f.id = $2`,
+        [this.workspaceId, id],
+      )
+      return result.rows[0] ? findingFromRow(result.rows[0]) : null
+    })
+  }
+
   async listCases(limit: number): Promise<StoredCase[]> {
     this.validateLimit(limit)
     return this.withWorkspace(async (client) => {
@@ -678,6 +703,36 @@ export class PostgresStore implements DataStore {
         sources: sources.rows.map((row) => ({ source: row.source, count: Number(row.count) })),
         severities: severities.rows.map((row) => ({ severity: row.severity, count: Number(row.count) })),
       }
+    })
+  }
+
+  private resolveCountry(address: string | undefined): string | null {
+    if (!address) return null
+    try {
+      const country = this.countryOf(address)
+      return country && /^[A-Z]{2}$/.test(country) ? country : null
+    } catch { return null }
+  }
+
+  async attackOrigins(): Promise<{ country: string; count: number }[]> {
+    return this.withWorkspace(async (client) => {
+      await this.limitHeavyRead(client)
+      // "Attack-like" is deliberately narrow and explainable: a source rated it high or medium, or reported a
+      // refused outcome. Bounded by the partial index, the 7-day window and the workspace event cap.
+      const result = await client.query<{ country: string; count: string }>(
+        `SELECT src_country AS country, count(*) AS count
+           FROM events
+          WHERE workspace_id = $1
+            AND src_country IS NOT NULL
+            AND received_at >= statement_timestamp() - interval '7 days'
+            AND (severity IN ('high', 'medium')
+                 OR lower(outcome) IN ('denied', 'failure', 'failed', 'blocked', 'rejected', 'refused'))
+          GROUP BY src_country
+          ORDER BY count(*) DESC, src_country
+          LIMIT 250`,
+        [this.workspaceId],
+      )
+      return result.rows.map(row => ({ country: row.country, count: Number(row.count) }))
     })
   }
 

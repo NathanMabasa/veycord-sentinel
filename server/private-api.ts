@@ -13,12 +13,14 @@ import {
   CaseConflictError,
 } from "./storage/postgres-store.js";
 import { listRuleCatalog } from "./detections.js";
+import { combineAttackOrigins, type CountryCount } from "./attack-origins.js";
 import { evaluateIngestBatch } from "./web-detections.js";
 import {
   isUuid,
   MAX_BODY_BYTES,
   parseCaseCreate,
   parseCasePatch,
+  parseFindingPatch,
   parseEventBatch,
   parseEventQuery,
   ValidationError,
@@ -87,6 +89,8 @@ export function createPrivateApi({
   issueInvitation,
   manageCollector,
   collectorEnabled = false,
+  signInOrigins,
+  geoConfigured = () => false,
 }: {
   store: DataStore;
   token: string;
@@ -95,6 +99,9 @@ export function createPrivateApi({
   issueInvitation?: (request:Request,input:{email:string;role:'admin'|'analyst'|'viewer'})=>Promise<{workspaceName:string;workspaceId:string;expiresAt:string;signupUrl:string}|'limit'|null>;
   manageCollector?: (request: Request) => Promise<boolean>
   collectorEnabled?: boolean
+  /** Refused sign-in attempts by country for the request's verified workspace (or installation, for the owner). */
+  signInOrigins?: (request: Request) => Promise<{ scope: 'workspace'; countries: { country: string; failures: number }[] }>
+  geoConfigured?: () => boolean
   consumeBudget?: (kind: WorkspaceBudgetKind, context: Context) => Promise<BudgetDecision>;
 }): Hono {
   const PREFIX = prefix;
@@ -250,6 +257,21 @@ export function createPrivateApi({
     return result instanceof Response ? result : c.json({ data: result });
   });
 
+  app.get(`${PREFIX}/attack-origins`, rateLimit("read"), async (c) => {
+    const sourceEvents = await withStore(c, () => store.attackOrigins());
+    if (sourceEvents instanceof Response) return sourceEvents;
+    let signIn: { scope: 'workspace'; countries: CountryCount[] } | null = null;
+    if (signInOrigins) {
+      try {
+        const result = await signInOrigins(c.req.raw);
+        signIn = { scope: result.scope, countries: result.countries.map(row => ({ country: row.country, count: row.failures })) };
+      } catch {
+        signIn = null;
+      }
+    }
+    return c.json({ data: combineAttackOrigins({ sourceEvents, signInFailures: signIn?.countries ?? null, signInScope: signIn?.scope ?? "unavailable", lookupConfigured: geoConfigured() }) });
+  });
+
   app.get(`${PREFIX}/operations`, rateLimit("read"), async (c) => {
     if (new URL(c.req.url).search) throw new ValidationError();
     const result = await withStore(c, () => store.operations());
@@ -384,6 +406,24 @@ export function createPrivateApi({
   );
 
   app.patch(
+    `${PREFIX}/findings/:id`,
+    sameOriginMutation,
+    rateLimit("case-write"),
+    validateContentLength,
+    bodyLimitMiddleware,
+    async (c) => {
+      const id = c.req.param("id");
+      if (!isUuid(id)) throw new ValidationError();
+      const { status } = parseFindingPatch(await parseJson(c));
+      const result = await withStore(c, () => store.updateFindingStatus(id, status));
+      if (result instanceof Response) return result;
+      return result
+        ? c.json({ data: result })
+        : errorResponse(c, 404, "NOT_FOUND", "Finding not found");
+    },
+  );
+
+  app.patch(
     `${PREFIX}/cases/:id`,
     sameOriginMutation,
     rateLimit("case-write"),
@@ -411,6 +451,7 @@ export function createPrivateApi({
       path === `${PREFIX}/summary` ||
       path === `${PREFIX}/rules` ||
       path === `${PREFIX}/analytics` ||
+      path === `${PREFIX}/attack-origins` ||
       path === `${PREFIX}/operations` ||
       path === `${PREFIX}/audit` ||
       path === `${PREFIX}/events` ||
@@ -421,6 +462,7 @@ export function createPrivateApi({
       (manageCollector && (path === `${PREFIX}/sources` || new RegExp(`^${PREFIX}/sources/[^/]+$`).test(path))) ||
       (issueInvitation && path === `${PREFIX}/invitations`) ||
       new RegExp(`^${PREFIX}/cases/[^/]+/report$`).test(path) ||
+      new RegExp(`^${PREFIX}/findings/[^/]+$`).test(path) ||
       new RegExp(`^${PREFIX}/cases/[^/]+$`).test(path);
     if (!known)
       return errorResponse(c, 404, "NOT_FOUND", "API route not found");
@@ -438,6 +480,8 @@ export function createPrivateApi({
                 ? "GET, HEAD, POST"
                 : new RegExp(`^${PREFIX}/sources/[^/]+$`).test(path)
                   ? "DELETE"
+            : path.startsWith(`${PREFIX}/findings/`)
+              ? "PATCH"
             : path.startsWith(`${PREFIX}/cases/`)
               ? "GET, HEAD, PATCH"
               : "GET, HEAD",

@@ -110,7 +110,8 @@ Keep the existing task-based navigation and server authorization. Use a quiet ca
 ## Motion and interaction
 
 - Use the existing GSAP dependency only for the public hero’s signal artwork and its first entrance. Keep movement slow and behind readable content, but visible enough to give the hero a cinematic sense of depth.
-- Honor `prefers-reduced-motion`. Do not animate operational charts, tables, severity states, or background decoration in the private app.
+- Honor `prefers-reduced-motion`. In the private app, GSAP may run one entrance per view load (panels fade in, the activity line draws once, map points scale once) and confirmation after a user action. No looping motion, no counting-up numbers, nothing that implies live data the API did not return. The entrance is skipped under reduced motion and when the person turns on "Reduce animation" in Settings.
+- Private console surfaces are flat: 6 px panel corners, 4 px controls, no gradients, glows, inner highlights, pills or coloured accent stripes. Status and severity are coloured text with a small square marker. Orange marks only the primary action and keyboard focus. Panel headings are plain nouns with at most one muted range label and one "All" link; explanatory text belongs on the page that needs it, not under every heading.
 - Use movement to explain a relationship or confirm a user action. Avoid repeating fade-and-rise entrances on every section and avoid continuous floating cards.
 - Navigation, links, tabs, and controls must be keyboard accessible, visibly focused, and usable on touch screens. Provide a clear mobile navigation drawer.
 - Keep loading, disconnected, empty, stale, unavailable, and permission-limited states visible and concise.

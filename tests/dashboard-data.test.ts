@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { buildCountryLookup, loadCountryLookup } from '../server/geo/country-lookup.js'
+import { combineAttackOrigins } from '../server/attack-origins.js'
+import { parseBugReport } from '../server/identity/bug-report.js'
+import { starterRules } from '../server/detections.js'
+import { buildMatrix, TECHNIQUES, WEB_RUNTIME_TECHNIQUES } from '../src/features/workspace/overview/mitre.js'
+import { parsePreferences, parseRecentSearches, searchScopeFor } from '../src/features/workspace/preferences.js'
+
+// Synthetic ranges only: documentation and private blocks, never real allocations.
+const SYNTHETIC = [
+  '10.0.0.0,10.255.255.255,ZZ',
+  '192.0.2.0,192.0.2.255,ZA',
+  '198.51.100.0,198.51.100.255,NL',
+  '203.0.113.0,203.0.113.255,BR',
+  '2001:db8::,2001:db8:0:ffff:ffff:ffff:ffff:ffff,DE',
+  '2001:db8:1::,2001:db8:1:ffff:ffff:ffff:ffff:ffff,JP',
+]
+
+test('country lookup resolves IPv4, IPv6 and mapped addresses in-process and skips reserved rows', () => {
+  const countryOf = buildCountryLookup(SYNTHETIC)
+  assert.equal(countryOf('192.0.2.10'), 'ZA')
+  assert.equal(countryOf('198.51.100.255'), 'NL')
+  assert.equal(countryOf('203.0.113.1'), 'BR')
+  assert.equal(countryOf('::ffff:192.0.2.7'), 'ZA')
+  assert.equal(countryOf('2001:db8::1'), 'DE')
+  assert.equal(countryOf('2001:db8:1:2::9'), 'JP')
+  assert.equal(countryOf('10.1.2.3'), null)
+  assert.equal(countryOf('192.0.3.1'), null)
+  for (const value of ['', 'not-an-ip', '999.1.1.1', 'x'.repeat(100)]) assert.equal(countryOf(value), null)
+})
+
+test('country lookup refuses unsorted, overlapping or malformed data instead of guessing', () => {
+  assert.throws(() => buildCountryLookup(['198.51.100.0,198.51.100.255,NL', '192.0.2.0,192.0.2.255,ZA']), /sorted/)
+  assert.throws(() => buildCountryLookup(['192.0.2.0,192.0.2.255,ZA', '192.0.2.128,192.0.3.0,NL']), /sorted/)
+  assert.throws(() => buildCountryLookup(['192.0.2.0,192.0.2.255,za']), /invalid/)
+  assert.throws(() => buildCountryLookup(['192.0.2.255,192.0.2.0,ZA']), /invalid/)
+  assert.throws(() => buildCountryLookup(['192.0.2.0,2001:db8::,ZA']), /invalid/)
+})
+
+test('country data loads only from an absolute .csv path', async () => {
+  await assert.rejects(loadCountryLookup('relative.csv'), /absolute/)
+  await assert.rejects(loadCountryLookup('/etc/passwd'), /absolute/)
+  const fixture = fileURLToPath(new URL('./fixtures/geo-country-synthetic.csv', import.meta.url))
+  const countryOf = await loadCountryLookup(fixture)
+  assert.equal(countryOf('192.0.2.10'), 'ZA')
+})
+
+test('attack origins fold small and unknown counts and never exceed the country cap', () => {
+  const result = combineAttackOrigins({
+    sourceEvents: [{ country: 'NL', count: 5 }, { country: 'BR', count: 1 }, { country: 'ZZ', count: 2 }, { country: 'bad', count: 9 }],
+    signInFailures: [{ country: 'BR', count: 1 }, { country: 'ZA', count: 3 }, { country: 'ZZ', count: 4 }, { country: 'US', count: -5 }],
+    signInScope: 'workspace',
+    lookupConfigured: true,
+  })
+  assert.deepEqual(result.countries, [
+    { country: 'NL', sourceEvents: 5, signInFailures: 0 },
+    { country: 'ZA', sourceEvents: 0, signInFailures: 3 },
+  ])
+  assert.deepEqual(result.other, { sourceEvents: 1, signInFailures: 1, countries: 1 })
+  assert.deepEqual(result.unknown, { sourceEvents: 11, signInFailures: 4 })
+  const mixed = combineAttackOrigins({
+    sourceEvents: [{ country: 'NL', count: 40 }],
+    signInFailures: [{ country: 'NL', count: 2 }, { country: 'ZA', count: 3 }],
+    signInScope: 'workspace',
+    lookupConfigured: true,
+  })
+  assert.deepEqual(mixed.countries, [{ country: 'NL', sourceEvents: 40, signInFailures: 0 }, { country: 'ZA', sourceEvents: 0, signInFailures: 3 }], 'two refused sign-ins never sit next to a busy country')
+  assert.deepEqual(mixed.other, { sourceEvents: 0, signInFailures: 2, countries: 0 }, 'NL is listed, so it is not counted again as another country')
+  const many = combineAttackOrigins({
+    sourceEvents: Array.from({ length: 60 }, (_, index) => ({ country: String.fromCharCode(65 + Math.floor(index / 26)) + String.fromCharCode(65 + (index % 26)), count: 10 })),
+    signInFailures: null,
+    signInScope: 'unavailable',
+    lookupConfigured: false,
+  })
+  assert.equal(many.countries.length, 30)
+  assert.equal(many.other.countries, 30)
+})
+
+test('bug reports are normalised, bounded and refuse anything that looks like a credential', () => {
+  const ok = parseBugReport({ page: 'overview', summary: '  Chart\u0000 does   not\nload ', details: 'Steps:\r\n\r\n\r\n1. Open Overview\u202E\n2. Wait' })
+  assert.deepEqual(ok, { ok: true, report: { page: 'overview', summary: 'Chart does not load', details: 'Steps:\n\n1. Open Overview\n2. Wait' } })
+  for (const value of [null, [], 'text', { page: 'overview', summary: 'ab', details: '' }, { page: 'admin', summary: 'Valid summary', details: '' },
+    { page: 'overview', summary: 'Valid summary', details: 'x'.repeat(2001) }, { page: 'overview', summary: 'Valid summary', details: '', extra: true },
+    { page: 'overview', summary: 5, details: '' }]) {
+    assert.equal(parseBugReport(value).ok, false)
+  }
+  for (const secret of ['Bearer abcdefghijklmnopqrstuvwxyz', 'password: hunter2hunter2', 'token=' + 'A'.repeat(43), 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.x', '-----BEGIN PRIVATE KEY-----', 'ghp_' + 'a'.repeat(36)]) {
+    const result = parseBugReport({ page: 'other', summary: 'Leaked value', details: secret })
+    assert.equal(result.ok, false)
+    if (!result.ok) assert.equal(result.code, 'BUG_REPORT_SECRET')
+  }
+  assert.equal(parseBugReport({ page: 'other', summary: '\u{1F41B}a', details: '' }).ok, false, 'two characters, even if one is an emoji, are too short')
+})
+
+test('every detection rule technique has a named ATT&CK tactic in the overview matrix', () => {
+  for (const rule of starterRules) assert.ok(TECHNIQUES[rule.techniqueId], `${rule.id} uses ${rule.techniqueId}, which the overview matrix does not name`)
+  for (const id of WEB_RUNTIME_TECHNIQUES) assert.ok(TECHNIQUES[id], `${id} is missing from the overview matrix`)
+})
+
+test('the ATT&CK matrix counts unresolved findings and keeps unknown techniques apart', () => {
+  const cells = buildMatrix(
+    [{ id: 'VC-002', name: 'x', severity: 'medium', techniqueId: 'T1110' }, { id: 'P', name: 'policy', severity: 'low', techniqueId: 'Exposure policy' }],
+    [
+      { techniqueId: 'T1110', severity: 'medium', status: 'new' },
+      { techniqueId: 'T1110', severity: 'high', status: 'investigating' },
+      { techniqueId: 'T1110', severity: 'high', status: 'resolved' },
+      { techniqueId: 'T9999', severity: 'low', status: 'new' },
+      { techniqueId: 'not a technique', severity: 'high', status: 'new' },
+    ],
+  )
+  const brute = cells.find(cell => cell.techniqueId === 'T1110')
+  assert.deepEqual(brute && { findings: brute.findings, worst: brute.worst, tactic: brute.tactic, ruleCount: brute.ruleCount }, { findings: 2, worst: 'high', tactic: 'Credential Access', ruleCount: 1 })
+  assert.equal(cells.find(cell => cell.techniqueId === 'T9999')?.tactic, 'Other')
+  assert.equal(cells.some(cell => cell.techniqueId === 'Exposure policy' || cell.techniqueId === 'not a technique'), false)
+})
+
+test('browser preferences fall back to safe defaults for tampered or oversized values', () => {
+  assert.deepEqual(parsePreferences(null), { defaultHours: 24, autoRefresh: false, reduceMotion: false })
+  assert.deepEqual(parsePreferences('not json'), parsePreferences(null))
+  assert.deepEqual(parsePreferences('x'.repeat(5000)), parsePreferences(null))
+  const parsed = parsePreferences(JSON.stringify({ defaultHours: 9999, autoRefresh: 'yes', reduceMotion: true, recentSearches: ['legacy'] }))
+  assert.deepEqual(parsed, { defaultHours: 24, autoRefresh: false, reduceMotion: true }, 'legacy shared searches are never read back')
+})
+
+test('recent searches belong to one person in one workspace', () => {
+  const mine = searchScopeFor('Analyst@college.example.test', 'w1')
+  assert.equal(mine, searchScopeFor('analyst@college.example.test', 'w1'))
+  assert.notEqual(mine, searchScopeFor('analyst@college.example.test', 'w2'))
+  assert.notEqual(mine, searchScopeFor('other@college.example.test', 'w1'))
+  assert.doesNotMatch(mine, /college|analyst/)
+  const stored = JSON.stringify({ scope: mine, items: ['host-a', 7, '', 'y'.repeat(201), 'b', 'c', 'd', 'e', 'f', 'g'] })
+  assert.deepEqual(parseRecentSearches(stored, mine), ['host-a', 'b', 'c', 'd', 'e', 'f'])
+  assert.deepEqual(parseRecentSearches(stored, searchScopeFor('other@college.example.test', 'w1')), [])
+  assert.deepEqual(parseRecentSearches(stored, ''), [], 'nobody signed in sees nothing')
+  assert.deepEqual(parseRecentSearches('nope', mine), [])
+})
+
+test('report CSV cells cannot start a spreadsheet formula and keep quoting intact', async () => {
+  const { csvCell, toCsv } = await import('../src/features/workspace/report-csv.js')
+  for (const hostile of ['=HYPERLINK("https://evil.example.test","x")', '+1+1', '-2+3', '@SUM(A1)', '\tcmd', '\r=1']) {
+    const cell = csvCell(hostile)
+    assert.doesNotMatch(cell.replace(/^"/, ''), /^[=+\-@\t\r]/, hostile)
+  }
+  assert.equal(csvCell('plain host'), 'plain host')
+  assert.equal(csvCell('a,b'), '"a,b"')
+  assert.equal(csvCell('say "hi"'), '"say ""hi"""')
+  assert.equal(csvCell(null), '')
+  assert.equal(csvCell(42), '42')
+  assert.equal(csvCell('bell\u0007char'), 'bellchar')
+  assert.equal(toCsv(['a', 'b'], [['1', '=x']]), 'a,b\r\n1,"\'=x"\r\n')
+})

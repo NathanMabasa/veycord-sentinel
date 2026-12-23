@@ -8,9 +8,12 @@ import { createVerificationMailer } from './email.js'
 import { verifySignupChallenge } from './turnstile.js'
 import { budgetBuckets, clientNetworks, type Budget } from './request-budget.js'
 import { TERMS_VERSION } from './terms.js'
+import type { CountryOf } from '../geo/country-lookup.js'
+import { parseBugReport } from './bug-report.js'
 
-const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/events', '/findings', '/source-health', '/cases', '/members', '/sources'])
+const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/attack-origins', '/events', '/findings', '/source-health', '/cases', '/members', '/sources'])
 const CASE_ITEM = /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const FINDING_ITEM = /^\/findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/request-password-reset','/reset-password','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions'])
 export type WorkspaceRole = 'admin' | 'analyst' | 'viewer'
 const CONFIRMATION_INVALID='This confirmation link is invalid or expired, or it was opened in a different browser from the one used to sign up. Sign up again from this browser to get a new link.'
@@ -28,7 +31,7 @@ export function signupNonce(request:Request,origin:string){
 export function identityError(status: number, code: string, message: string) {
   return Response.json({ error: { code, message } }, { status, headers: { 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer' } })
 }
-export async function createIdentityService(config: IdentityConfig) {
+export async function createIdentityService(config: IdentityConfig, options: { countryOf?: CountryOf } = {}) {
   const pool = new Pool(identityPoolOptions(config.database, config.local)); pool.on('error', () => {})
   try {
     const row = (await pool.query<{ unsafe: boolean }>(`
@@ -75,6 +78,7 @@ export async function createIdentityService(config: IdentityConfig) {
       }
       await pool.query('SELECT sentinel_identity.purge_expired_open_signups()')
       await pool.query('SELECT sentinel_identity.purge_identity_retention()')
+      await pool.query('SELECT sentinel_identity.purge_dashboard_retention()')
     } catch { /* A missed sweep only delays cleanup; the next pass retries. */ }
   }
   async function notifyExistingUser(user:{id:string;email:string;name:string}) {
@@ -90,6 +94,16 @@ export async function createIdentityService(config: IdentityConfig) {
     try { await pool.query('INSERT INTO sentinel_identity.security_audit (action,user_id,success) VALUES ($1,$2,$3)', [action,userId,success]) }
     catch (error) { console.error(JSON.stringify({ level:'alert', event:'security_audit.write_failed', action, reason: error instanceof Error && error.message.includes('Identity capacity reached') ? 'capacity' : 'error' })) }
   }
+  // Only the approximate country of a refused attempt is kept. The address is read from the trusted proxy header,
+  // resolved in this process and dropped; without a trusted header the location is recorded as unknown (ZZ).
+  async function recordAuthFailure(request: Request, userId: string | null, email: unknown) {
+    try {
+      const address = config.trustedIpHeader ? request.headers.get(config.trustedIpHeader) : null
+      const country = address && options.countryOf ? options.countryOf(address) : null
+      const recorded = (await pool.query<{ ok: boolean }>('SELECT sentinel_identity.record_auth_failure($1,$2,$3) AS ok', [userId, typeof email === 'string' && email.length <= 254 ? email : null, country ?? 'ZZ'])).rows[0]?.ok
+      if (recorded === false) console.warn(JSON.stringify({ level: 'alert', event: 'auth_failure_origins.cap_reached', message: 'Refused sign-in counts are at the row cap; check the retention sweep' }))
+    } catch { /* A missed count must never change the answer to the caller. */ }
+  }
   async function session(request: Request) {
     const current = await auth.api.getSession({ headers: request.headers, query: { disableCookieCache: true } })
     if (!current) return null
@@ -100,7 +114,8 @@ export async function createIdentityService(config: IdentityConfig) {
     const workspaces=(await pool.query<{workspaceId:string;workspaceName:string;role:WorkspaceRole}>('SELECT m.workspace_id AS "workspaceId",COALESCE(d.name,\'Workspace \'||left(m.workspace_id::text,8)) AS "workspaceName",m.role FROM sentinel_identity.memberships m LEFT JOIN sentinel_identity.workspace_directory d ON d.workspace_id=m.workspace_id WHERE m.user_id=$1 AND m.active=true ORDER BY m.workspace_id',[current.user.id])).rows
     const workspaceId = requestedWorkspace ?? config.workspaceId
     const membership = workspaces.find(item=>item.workspaceId===workspaceId)
-    return { userId: current.user.id, name: current.user.name, email: current.user.email, sessionId:current.session.id, workspaceId:workspaceId??null, workspaces, enrolled: current.user.twoFactorEnabled === true, mfa: current.user.twoFactorEnabled === true && active.rows[0].mfaVerifiedAt !== null, verifiedAt:active.rows[0].mfaVerifiedAt, role: membership?.role ?? null }
+    const installationOwner = current.user.id === config.installationOwnerId && current.user.emailVerified === true
+    return { userId: current.user.id, name: current.user.name, email: current.user.email, sessionId:current.session.id, workspaceId:workspaceId??null, workspaces, enrolled: current.user.twoFactorEnabled === true, mfa: current.user.twoFactorEnabled === true && active.rows[0].mfaVerifiedAt !== null, verifiedAt:active.rows[0].mfaVerifiedAt, role: membership?.role ?? null, installationOwner }
   }
   async function handle(request: Request): Promise<Response> {
     try {
@@ -117,7 +132,7 @@ export async function createIdentityService(config: IdentityConfig) {
         let current = await session(request)
         // Retries workspace creation if it failed during email confirmation; a no-op for everyone else.
         if (current && current.workspaces.length===0 && (await pool.query<{id:string|null}>('SELECT sentinel_identity.provision_open_signup_workspace($1,$2) AS id',[current.userId,current.email])).rows[0]?.id) current = await session(request)
-        return Response.json({ data: current ? { name: current.name, email: current.email, enrolled:current.enrolled, mfa:current.mfa, role:current.role, workspaceId:current.workspaceId, workspaces:current.workspaces } : null },{headers:{'Cache-Control':'no-store'}})
+        return Response.json({ data: current ? { name: current.name, email: current.email, enrolled:current.enrolled, mfa:current.mfa, role:current.role, workspaceId:current.workspaceId, workspaces:current.workspaces, ...(current.installationOwner && current.mfa ? { installationOwner:true } : {}) } : null },{headers:{'Cache-Control':'no-store'}})
       }
       const path = url.pathname.slice('/api/auth'.length)
       if (request.method !== 'POST' || !AUTH_POST.has(path)) return identityError(404,'NOT_FOUND','Authentication route not available')
@@ -289,13 +304,16 @@ export async function createIdentityService(config: IdentityConfig) {
         const totpUser=actorBefore?.userId??(typeof verifiedUser?.id==='string'?verifiedUser.id:'')
         if(!totpUser||!(await pool.query<{ok:boolean}>('SELECT sentinel_identity.claim_totp_code($1,$2) AS ok',[totpUser,typeof body.code==='string'?body.code:''])).rows[0]?.ok){
           if(!actorBefore&&typeof data.token==='string')await pool.query('DELETE FROM sentinel_identity.session WHERE token=$1',[data.token])
-          if(totpUser){await countMfaFailure(totpUser);await audit('mfa.code_reused',totpUser,false)}
+          if(totpUser){await countMfaFailure(totpUser);await audit('mfa.code_reused',totpUser,false);await recordAuthFailure(request,totpUser,null)}
           return identityError(401,'AUTH_REJECTED','That code was already used. Wait for the next code in your authenticator, then sign in again.')
         }
       }
       if (verifiesMfa && actorBefore) {
         if (result.ok) await pool.query('UPDATE sentinel_identity."twoFactor" SET "failedVerificationCount"=0,"lockedUntil"=NULL WHERE "userId"=$1',[actorBefore.userId])
         else if (result.status < 500) await countMfaFailure(actorBefore.userId)
+      }
+      if ((path === '/sign-in/email' && result.status === 401) || (verifiesMfa && !result.ok && result.status < 500 && result.status !== 429)) {
+        await recordAuthFailure(request, actorBefore?.userId ?? null, path === '/sign-in/email' ? body.email : null)
       }
       if(result.ok && verifiesMfa) {
         const cookieMap=new Map((request.headers.get('cookie')??'').split(';').map(pair=>{const i=pair.indexOf('=');return [pair.slice(0,i).trim(),pair.slice(i+1)] as [string,string]}).filter(([key])=>Boolean(key)))
@@ -338,7 +356,7 @@ export async function createIdentityService(config: IdentityConfig) {
     const current = await session(request)
     if (!current) return { response: identityError(401, 'AUTH_REQUIRED', 'Sign in to the private application') }
     if (!current.mfa || !current.role || !current.workspaceId) return { response: identityError(403, 'ACCESS_DENIED', 'Verified MFA and workspace membership are required') }
-    return { userId: current.userId, role: current.role, workspaceId: current.workspaceId, consumeBudget: (kind: WorkspaceBudgetKind) => consumeWorkspaceBudget(pool, current.workspaceId, current.userId, kind) }
+    return { userId: current.userId, role: current.role, workspaceId: current.workspaceId, installationOwner: current.installationOwner, consumeBudget: (kind: WorkspaceBudgetKind) => consumeWorkspaceBudget(pool, current.workspaceId, current.userId, kind) }
   }
   async function authorize(request: Request) {
     const member = await authorizeMember(request)
@@ -346,7 +364,7 @@ export async function createIdentityService(config: IdentityConfig) {
     const url = new URL(request.url)
     const read = request.method === 'GET' || request.method === 'HEAD'
     const path = url.pathname.slice('/api/workspace/v1'.length)
-    const caseWrite = (request.method === 'POST' && path === '/cases') || (request.method === 'PATCH' && CASE_ITEM.test(path))
+    const caseWrite = (request.method === 'POST' && path === '/cases') || (request.method === 'PATCH' && (CASE_ITEM.test(path) || FINDING_ITEM.test(path)))
     const caseReport = request.method === 'GET' && /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/report$/i.test(path)
     const permitted = member.role === 'admin' || (read && WORKSPACE_READ.has(path)) || (member.role === 'analyst' && (caseWrite || caseReport))
     if (!permitted) {
@@ -376,5 +394,61 @@ export async function createIdentityService(config: IdentityConfig) {
     const current = await session(request)
     return Boolean(current?.mfa && current.verifiedAt && Date.now() - current.verifiedAt.getTime() <= 300000 && current.role === 'admin' && current.workspaceId)
   }
-  return {handle,authorize,authorizeMember,issueInvitation,authorizeFreshWorkspaceAdmin,close:()=>pool.end()}
+  const JSON_HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }
+  async function readSmallJson(request: Request, limit: number): Promise<unknown> {
+    const declared = request.headers.get('content-length')
+    if (declared !== null && (!/^\d{1,6}$/.test(declared) || Number(declared) > limit)) return undefined
+    const reader = request.body?.getReader(); const chunks: Uint8Array[] = []; let size = 0
+    if (reader) { try { while (true) { const part = await reader.read(); if (part.done) break; size += part.value.byteLength; if (size > limit) { await reader.cancel(); return undefined } chunks.push(part.value) } } finally { reader.releaseLock() } }
+    const bytes = new Uint8Array(size); let offset = 0; for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
+    try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) } catch { return null }
+  }
+  async function submitBugReport(request: Request) {
+    const url = new URL(request.url)
+    if (request.method !== 'POST') return identityError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed')
+    if (url.origin !== config.origin || url.search || request.headers.get('origin') !== config.origin) return identityError(403, 'ORIGIN_FORBIDDEN', 'Use the configured private application origin')
+    if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers.get('content-type') ?? '')) return identityError(400, 'INVALID_REQUEST', 'Send the report as JSON')
+    const current = await session(request)
+    if (!current) return identityError(401, 'AUTH_REQUIRED', 'Sign in to report a bug')
+    if (!current.mfa) return identityError(403, 'ACCESS_DENIED', 'Verify your authenticator to report a bug')
+    const key = createHash('sha256').update(`bug-report\n${current.userId}`).digest('hex')
+    if (await overBudget([{ key, limit: 3, phase: 'account' }])) return identityError(429, 'RATE_LIMITED', 'Wait a minute before sending another report')
+    const raw = await readSmallJson(request, 4096)
+    if (raw === undefined) return identityError(413, 'BODY_TOO_LARGE', 'The report is too long')
+    const parsed = parseBugReport(raw)
+    if (!parsed.ok) return identityError(400, parsed.code, parsed.message)
+    try {
+      const id = (await pool.query<{ id: string | null }>('SELECT sentinel_identity.submit_bug_report($1,$2,$3,$4,$5) AS id', [current.userId, current.workspaceId, parsed.report.page, parsed.report.summary, parsed.report.details])).rows[0]?.id
+      if (!id) return identityError(403, 'ACCESS_DENIED', 'Confirm your email address before reporting a bug')
+    } catch (error) {
+      if ((error as { hint?: string }).hint === 'bug_report_limit') return identityError(429, 'BUG_REPORT_LIMIT', 'You have sent the most reports allowed for now. Try again later.')
+      throw error
+    }
+    await audit('bug_report.submitted', current.userId, true)
+    return Response.json({ data: { received: true } }, { status: 201, headers: JSON_HEADERS })
+  }
+  async function listBugReports(request: Request) {
+    const url = new URL(request.url)
+    if (!config.installationOwnerId) return identityError(404, 'NOT_FOUND', 'Installation administration is unavailable')
+    if (request.method !== 'GET') return identityError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed')
+    if (url.origin !== config.origin || url.search) return identityError(400, 'INVALID_REQUEST', 'Use the configured application origin')
+    const current = await session(request)
+    if (!current) return identityError(401, 'AUTH_REQUIRED', 'Sign in to continue')
+    if (!current.installationOwner) return identityError(403, 'ACCESS_DENIED', 'Installation owner access is required')
+    if (!current.mfa || !current.verifiedAt || Date.now() - current.verifiedAt.getTime() > 300_000) return identityError(403, 'FRESH_MFA_REQUIRED', 'Verify your authenticator again to read bug reports')
+    const key = createHash('sha256').update(`bug-report-list\n${current.userId}`).digest('hex')
+    if (await overBudget([{ key, limit: 15, phase: 'account' }])) return identityError(429, 'RATE_LIMITED', 'Wait a minute before refreshing bug reports')
+    const rows = (await pool.query<{ id: string; created_at: Date; reporter_name: string | null; reporter_email: string | null; workspace_id: string | null; page: string; summary: string; details: string }>('SELECT * FROM sentinel_identity.list_bug_reports(100)')).rows
+    await audit('bug_reports.viewed', current.userId, true)
+    return Response.json({ data: rows.map(row => ({ id: row.id, createdAt: row.created_at.toISOString(), reporterName: row.reporter_name, reporterEmail: row.reporter_email, workspaceId: row.workspace_id, page: row.page, summary: row.summary, details: row.details })) }, { headers: JSON_HEADERS })
+  }
+  /** Refused sign-in attempts by country for the caller's server-verified workspace. The installation owner gets the
+   * same workspace scope here, so a workspace view or report never carries other tenants' counts. */
+  async function authFailureOrigins(request: Request): Promise<{ scope: 'workspace'; countries: { country: string; failures: number }[] }> {
+    const member = await authorizeMember(request)
+    if (member.response) throw new Error('Unauthorized attack-origin request')
+    const rows = (await pool.query<{ country: string; failures: string }>('SELECT * FROM sentinel_identity.workspace_auth_failure_origins($1,$2,7)', [member.userId, member.workspaceId])).rows
+    return { scope: 'workspace', countries: rows.map(row => ({ country: row.country, failures: Number(row.failures) })) }
+  }
+  return {handle,authorize,authorizeMember,issueInvitation,authorizeFreshWorkspaceAdmin,submitBugReport,listBugReports,authFailureOrigins,close:()=>pool.end()}
 }

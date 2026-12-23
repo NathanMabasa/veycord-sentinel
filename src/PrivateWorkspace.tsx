@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   Check,
   CircleAlert,
-  CircleCheck,
   ChevronDown,
   Database,
   LockKeyhole,
@@ -13,6 +12,10 @@ import {
   Search,
   ShieldCheck,
   X,
+  CheckCheck,
+  CircleCheck,
+  Eye,
+  RotateCcw,
 } from "lucide-react";
 import type {
   StoredCase,
@@ -26,6 +29,11 @@ import type {
 } from "../server/data-model";
 import { createPrivateSamples } from "./data/private-samples";
 import { getFindingGuidance } from "./features/workspace/finding-guidance";
+import WorkspaceOverview from "./features/workspace/overview/WorkspaceOverview";
+import ReportView from "./features/workspace/ReportView";
+import { clearRecentSearches, readPreferences, rememberSearch } from "./features/workspace/preferences";
+import type { AttackOrigins } from "../server/attack-origins";
+import type { RuleSummary } from "./features/workspace/overview/mitre";
 import "./private-workspace.css";
 
 const API_BASE = "/api/private/v1";
@@ -124,33 +132,13 @@ function isoDate(value: string | null) {
       }).format(date);
 }
 
-function utcDate(value: string) {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? "Unknown"
-    : new Intl.DateTimeFormat(undefined, {
-        dateStyle: "medium",
-        timeStyle: "short",
-        timeZone: "UTC",
-      }).format(date);
-}
 
-function utcHour(value: string) {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? "Unknown"
-    : new Intl.DateTimeFormat(undefined, {
-        hour: "2-digit",
-        minute: "2-digit",
-        timeZone: "UTC",
-      }).format(date);
-}
 
 function severityLabel(value: string) {
   return value.slice(0, 1).toUpperCase() + value.slice(1);
 }
 
-type WorkspaceView = "overview" | "sources" | "events" | "findings" | "cases" | "operations";
+type WorkspaceView = "overview" | "sources" | "events" | "findings" | "cases" | "reporting" | "operations";
 type WorkspaceNavigate = (view: WorkspaceView) => void;
 
 export default function PrivateWorkspace({ sessionAccess, view = "overview", onNavigate }: { sessionAccess?: { name: string; role: 'admin' | 'analyst' | 'viewer'; workspaceId?: string }; view?: WorkspaceView; onNavigate?: WorkspaceNavigate } = {}) {
@@ -167,18 +155,25 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
   const [analytics, setAnalytics] = useState<WorkspaceAnalytics | null>(null);
   const [analyticsError, setAnalyticsError] = useState(false);
   const [events, setEvents] = useState<StoredEvent[]>([]);
+  // The Overview always shows the last 24 hours unfiltered; the Events view keeps its own filters and range.
+  const [overviewEvents, setOverviewEvents] = useState<StoredEvent[]>([]);
   const [eventsCursor, setEventsCursor] = useState<string | null>(null);
   const [findings, setFindings] = useState<StoredFinding[]>([]);
   const [sourceHealth, setSourceHealth] = useState<{ enabled: boolean; windowHours: number; sources: SourceHealth[] } | null>(null);
   const [sourceHealthError, setSourceHealthError] = useState(false);
+  const [origins, setOrigins] = useState<AttackOrigins | null>(null);
+  const [originsError, setOriginsError] = useState(false);
+  const [rules, setRules] = useState<RuleSummary[]>([]);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
   const [cases, setCases] = useState<StoredCase[]>([]);
   const [caseNotes, setCaseNotes] = useState<Record<string, string>>({});
-  const [filters, setFilters] = useState<Filters>({ q: "", source: "", severity: "", hours: 24 });
+  const [filters, setFilters] = useState<Filters>(() => ({ q: "", source: "", severity: "", hours: readPreferences().defaultHours }));
   const [queryDraft, setQueryDraft] = useState("");
   const [sourceDraft, setSourceDraft] = useState("");
   const [severityDraft, setSeverityDraft] = useState("");
-  const [hoursDraft, setHoursDraft] = useState("24");
+  const [hoursDraft, setHoursDraft] = useState(() => String(readPreferences().defaultHours));
   const [pending, setPending] = useState<string | null>(null);
+  const [findingFilter, setFindingFilter] = useState<"open" | "resolved" | "all">("open");
   const [workspaceState, setWorkspaceState] = useState<"loading" | "ready" | "error" | "disconnected">(sessionMode ? "loading" : "disconnected");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -246,7 +241,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
   );
 
   const refreshWorkspace = useCallback(
-    async (key: string, activeFilters = filters) => {
+    async (key: string, activeFilters = filters, quiet = false) => {
       cancelRequest();
       const controller = new AbortController();
       requestRef.current = controller;
@@ -256,13 +251,23 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         to: new Date().toISOString(),
       };
       eventRangeRef.current = range;
-      setPending("refresh");
-      setWorkspaceState("loading");
-      setError("");
+      if (!quiet) {
+        setPending("refresh");
+        setWorkspaceState("loading");
+        setError("");
+      }
       try {
         const analyticsRequest = requestJson<ApiData<WorkspaceAnalytics>>("/analytics", key, controller.signal).catch(() => null);
         const sourceHealthRequest = requestJson<ApiData<{ enabled: boolean; windowHours: number; sources: SourceHealth[] }>>("/source-health", key, controller.signal).catch(() => null);
-        const [nextSummary, eventPage, nextFindings, nextCases, nextOperations, nextAudit, nextAnalytics, nextSourceHealth] = await Promise.all([
+        const originsRequest = requestJson<ApiData<AttackOrigins>>("/attack-origins", key, controller.signal).catch(() => null);
+        const rulesRequest = requestJson<ApiData<RuleSummary[]>>("/rules", key, controller.signal).catch(() => null);
+        const overviewFilters: Filters = { q: "", source: "", severity: "", hours: 24 };
+        const sameAsOverview = !activeFilters.q && !activeFilters.source && !activeFilters.severity && activeFilters.hours === 24;
+        const overviewRequest = sameAsOverview ? null : loadEvents(key, overviewFilters, controller.signal, {
+          from: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+          to: new Date().toISOString(),
+        }).catch(() => null);
+        const [nextSummary, eventPage, nextFindings, nextCases, nextOperations, nextAudit, nextAnalytics, nextSourceHealth, nextOrigins, nextRules] = await Promise.all([
           requestJson<ApiData<StoreSummary>>("/summary", key, controller.signal),
           loadEvents(key, activeFilters, controller.signal, range),
           requestJson<ApiPage<StoredFinding>>("/findings", key, controller.signal),
@@ -271,7 +276,10 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
           administrator ? requestJson<ApiPage<AuditEntry>>("/audit", key, controller.signal) : Promise.resolve({data:[]}),
           analyticsRequest,
           sourceHealthRequest,
+          originsRequest,
+          rulesRequest,
         ]);
+        const overviewPage = overviewRequest ? await overviewRequest : null;
         if (sequenceRef.current !== sequence) return;
         setSummary(nextSummary.data);
         setOperations(nextOperations.data);
@@ -280,7 +288,12 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         setAnalyticsError(nextAnalytics === null);
         setSourceHealth(nextSourceHealth?.data ?? null);
         setSourceHealthError(nextSourceHealth === null);
+        setOrigins(nextOrigins?.data ?? null);
+        setOriginsError(nextOrigins === null);
+        setRules(Array.isArray(nextRules?.data) ? nextRules.data.slice(0, 200) : []);
+        setUpdatedAt(new Date().toISOString());
         setEvents(eventPage.events);
+        setOverviewEvents(sameAsOverview ? eventPage.events : overviewPage?.events ?? []);
         setEventsCursor(eventPage.nextCursor);
         setFindings(Array.isArray(nextFindings.data) ? nextFindings.data.slice(0, 100) : []);
         const nextCaseList = Array.isArray(nextCases.data) ? nextCases.data.slice(0, 100) : [];
@@ -288,12 +301,12 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         setCaseNotes((current) => Object.fromEntries(nextCaseList.map((item) => [item.id, current[item.id] ?? item.note])));
         setWorkspaceState("ready");
       } catch (caught) {
-        if (!controller.signal.aborted && sequenceRef.current === sequence) {
+        if (!controller.signal.aborted && sequenceRef.current === sequence && !quiet) {
           setWorkspaceState("error");
           reportFailure(caught);
         }
       } finally {
-        if (sequenceRef.current === sequence) setPending(null);
+        if (sequenceRef.current === sequence && !quiet) setPending(null);
       }
     },
     [cancelRequest, filters, loadEvents, requestJson, administrator],
@@ -343,6 +356,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
 
   function disconnect() {
     cancelRequest();
+    clearRecentSearches();
     setServiceKey("");
     setWorkspaceState("disconnected");
     setKeyDraft("");
@@ -352,6 +366,11 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     setAnalytics(null);
     setAnalyticsError(false);
     setEvents([]);
+    setOverviewEvents([]);
+    setOrigins(null);
+    setOriginsError(false);
+    setRules([]);
+    setUpdatedAt(null);
     setEventsCursor(null);
     setFindings([]);
     setSourceHealth(null);
@@ -368,6 +387,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
   function reportFailure(caught: unknown) {
     if (caught instanceof PrivateApiError && (caught.status === 401 || caught.status === 403)) {
       cancelRequest();
+      if (caught.status === 401) clearRecentSearches();
       setServiceKey("");
       setWorkspaceState(sessionMode ? "error" : "disconnected");
       setKeyDraft("");
@@ -377,6 +397,11 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
       setAnalytics(null);
       setAnalyticsError(false);
       setEvents([]);
+      setOverviewEvents([]);
+      setOrigins(null);
+      setOriginsError(false);
+      setRules([]);
+      setUpdatedAt(null);
       setEventsCursor(null);
       setFindings([]);
       setSourceHealth(null);
@@ -392,12 +417,25 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
 
   async function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const next = {
+    await runEventQuery({
       q: queryDraft,
       source: sourceDraft,
       severity: severityDraft,
       hours: Number(hoursDraft),
-    };
+    });
+  }
+
+  async function searchEvents(query: string, severity = "") {
+    const q = query.trim().slice(0, 120);
+    if (q) rememberSearch(q);
+    setQueryDraft(q);
+    setSourceDraft("");
+    setSeverityDraft(severity);
+    onNavigate?.("events");
+    await runEventQuery({ q, source: "", severity, hours: Number(hoursDraft) });
+  }
+
+  async function runEventQuery(next: Filters) {
     if (![1,24,168,720].includes(next.hours)) { setError("Choose a supported event time range."); return; }
     if (!serviceKey) return;
     cancelRequest();
@@ -506,6 +544,31 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     }
   }
 
+  async function triageFinding(finding: StoredFinding, status: StoredFinding["status"]) {
+    if (!serviceKey || !canWrite) return;
+    cancelRequest();
+    const controller = new AbortController();
+    requestRef.current = controller;
+    const sequence = sequenceRef.current;
+    setPending(`finding:${finding.id}`);
+    setError("");
+    try {
+      const result = await requestJson<ApiData<StoredFinding>>(
+        `/findings/${encodeURIComponent(finding.id)}`,
+        serviceKey,
+        controller.signal,
+        { method: "PATCH", body: JSON.stringify({ status }) },
+      );
+      if (sequenceRef.current !== sequence) return;
+      setFindings((items) => items.map((current) => (current.id === result.data.id ? result.data : current)));
+      setNotice(status === "resolved" ? `Resolved: ${finding.name}.` : status === "investigating" ? `Investigating: ${finding.name}.` : `Reopened: ${finding.name}.`);
+    } catch (caught) {
+      if (!controller.signal.aborted && sequenceRef.current === sequence) reportFailure(caught);
+    } finally {
+      if (sequenceRef.current === sequence) setPending(null);
+    }
+  }
+
   async function updateCase(item: StoredCase, status = item.status) {
     if (!serviceKey) return;
     cancelRequest();
@@ -573,21 +636,6 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     () => [...new Set(events.map((event) => event.source))].sort(),
     [events],
   );
-  const activityMax = Math.max(1, ...(analytics?.buckets.map((bucket) => bucket.count) ?? []));
-  const hasActivity = (analytics?.buckets.some((bucket) => bucket.count > 0) ?? false);
-  const severityRank: Record<string, number> = { high: 0, medium: 1, low: 2 };
-  const attentionFindings = [...findings].filter((finding) => finding.status !== "resolved").sort((a,b) => severityRank[a.severity]-severityRank[b.severity] || Date.parse(b.timestamp)-Date.parse(a.timestamp));
-  const openCases = [...cases].filter((item) => item.status === "open").sort((a,b) => Date.parse(b.updatedAt)-Date.parse(a.updatedAt));
-  const activeSources = sourceHealth?.sources.filter((item) => item.eventsLast24Hours > 0).length ?? 0;
-  const sourceReadiness = sourceHealthError
-    ? "Source activity could not be loaded"
-    : !sourceHealth?.enabled
-      ? "Event receiving is switched off"
-      : sourceHealth.sources.length === 0
-        ? "No event sources are registered"
-        : activeSources > 0
-          ? `${activeSources} of ${sourceHealth.sources.length} ${sourceHealth.sources.length === 1 ? "source sent" : "sources sent"} events in the last 24 hours`
-          : "No sources sent events in the last 24 hours";
   const connectionLabel = workspaceState === "ready" ? sessionMode ? "Workspace data available" : "Local data available"
     : workspaceState === "loading" ? "Loading workspace data…"
     : workspaceState === "error" ? "Workspace data unavailable" : "Not connected";
@@ -595,12 +643,12 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
 
   return (
     <section className="private-workspace" id="workspace-overview" aria-label="Private investigation workspace">
-      <header className="private-workspace__header">
-        <div className={`private-workspace__connection ${workspaceState === "ready" ? "is-connected" : ""}`}>
-          {workspaceState === "ready" ? <CircleCheck size={18} aria-hidden="true" /> : <Database size={18} aria-hidden="true" />}
+      {workspaceState !== "ready" && <header className="private-workspace__header">
+        <div className="private-workspace__connection" role="status">
+          <Database size={18} aria-hidden="true" />
           <span>{connectionLabel}</span>
         </div>
-      </header>
+      </header>}
 
       <section className="private-workspace__connect" hidden={sessionMode} aria-labelledby="private-connect-title">
         <div className="private-workspace__connect-copy">
@@ -662,7 +710,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         <section className="private-workspace__empty private-workspace__empty--setup" aria-labelledby="private-empty-title">
           <div className="private-workspace__setup-intro">
             <div className="private-workspace__empty-symbol"><Database size={21} /></div>
-            <div><p className="private-workspace__eyebrow">Your workspace</p><h2 id="private-empty-title">{view === "overview" ? "Ready for your first signal" : `Connect to load ${view === "operations" ? "operations data" : view}`}</h2>
+            <div><h2 id="private-empty-title">{view === "overview" ? "Ready for your first signal" : `Connect to load ${view === "operations" ? "operations data" : view}`}</h2>
             <p>{view === "overview" ? "Connect with your service key, then send selected server-side events. Only activity received by this workspace will appear here." : `Connect the workspace above to load ${view === "operations" ? "capacity and audit data" : view}. No sample records are shown.`}</p></div>
           </div>
           {view === "overview" && <>
@@ -682,102 +730,31 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         </section>
       ) : (
         <div className="private-workspace__content">
-          {view === "overview" && <>
-            <div className="private-workspace__overview-priority">
-              <section className="private-workspace__section private-workspace__attention" aria-labelledby="workspace-attention-title">
-                <div className="private-workspace__section-heading"><div><p className="private-workspace__eyebrow">Needs review</p><h2 id="workspace-attention-title">What needs a closer look?</h2><p>A finding is a signal to review, not proof of an attack.</p></div><span className="private-workspace__section-count" aria-label={`${attentionFindings.length} unresolved findings shown`}>{attentionFindings.length} shown</span></div>
-                {attentionFindings.length ? <ul>{attentionFindings.slice(0,3).map(finding=><li key={finding.id}><span className={`private-workspace__severity is-${finding.severity}`}>{severityLabel(finding.severity)}</span><div><strong>{finding.name}</strong><span>{finding.reason}</span></div><time dateTime={finding.timestamp}>{isoDate(finding.timestamp)}</time></li>)}</ul> : <div className="private-workspace__attention-clear"><CircleCheck size={21}/><p><strong>{findings.length ? "Nothing is waiting for review." : "No findings to review yet."}</strong><span>{findings.length ? "The findings currently loaded are resolved. Open Findings to review their history." : "New findings appear when stored events match an enabled detection rule."}</span></p></div>}
-                {onNavigate&&<button type="button" className="private-workspace__button is-secondary" onClick={()=>onNavigate("findings")}>Open findings</button>}
-              </section>
+          {view === "overview" && <WorkspaceOverview summary={summary} findings={findings} sourceHealth={sourceHealth} sourceHealthError={sourceHealthError} analytics={analytics} analyticsError={analyticsError} origins={origins} originsError={originsError} cases={cases} events={overviewEvents} rules={rules} updatedAt={updatedAt} refreshing={pending === "refresh"} ready={workspaceState === "ready"} onNavigate={onNavigate} canTriage={canWrite} triaging={pending?.startsWith("finding:") ? pending.slice(8) : null} onTriage={(finding, status) => { if (pending === null) void triageFinding(finding, status); }} onSearch={(query, severity) => { if (pending === null) void searchEvents(query, severity); }} onRefresh={(quiet) => { if (serviceKey && pending === null) void refreshWorkspace(serviceKey, filters, quiet); }} />}
 
-              <section className="private-workspace__section private-workspace__source-activity" aria-labelledby="workspace-sources-title">
-                <div className="private-workspace__section-heading"><div><p className="private-workspace__eyebrow">Sources</p><h2 id="workspace-sources-title">Have sources sent events?</h2><p>{sourceReadiness}. A quiet source may be expected; check its server if it should be sending.</p></div>{onNavigate&&<button type="button" className="private-workspace__button is-secondary" onClick={()=>onNavigate("sources")}>View sources</button>}</div>
-                {sourceHealthError ? <p className="private-workspace__analytics-empty" role="status">Try refreshing to check source activity again.</p> : !sourceHealth?.enabled ? <div className="private-workspace__empty-inline"><Database size={19}/><p>Event receiving is switched off for this installation. <a href="/account#connections">Review connection settings</a>.</p></div> : sourceHealth.sources.length ? <ul className="private-workspace__source-list">{sourceHealth.sources.slice(0,4).map(item=><li key={item.source}><div><strong>{item.source}</strong><span>{item.eventsLast24Hours.toLocaleString()} {item.eventsLast24Hours===1?'event':'events'} in 24 hours{item.lastReceivedAt?` · Last received ${isoDate(item.lastReceivedAt)}`:''}</span></div><span className={`private-workspace__source-status is-${item.eventsLast24Hours>0?'active':item.credentialStatus}`}>{item.eventsLast24Hours>0?'Seen in 24h':item.credentialStatus==='active'?'No recent events':sourceKeyLabel(item.credentialStatus)}</span></li>)}</ul> : <div className="private-workspace__empty-inline"><Database size={19}/><p>No sources or recent events are registered yet. <a href="/account#connections">Set up your first connection</a>.</p></div>}
-              </section>
-            </div>
-
-            <section className="private-workspace__overview-counts" aria-label="Workspace counts">
-              <button type="button" disabled={!onNavigate} onClick={()=>onNavigate?.("events")} aria-label={`View events. ${summary?.eventCount ?? "Unavailable"} stored.`}><span>Events stored</span><strong>{summary?.eventCount?.toLocaleString() ?? "—"}</strong><small>Open event records</small></button>
-              <button type="button" disabled={!onNavigate} onClick={()=>onNavigate?.("findings")} aria-label={`View findings. ${summary?.findingCount ?? "Unavailable"} recorded.`}><span>Findings recorded</span><strong>{summary?.findingCount?.toLocaleString() ?? "—"}</strong><small>Review rule matches</small></button>
-              <button type="button" disabled={!onNavigate} onClick={()=>onNavigate?.("cases")} aria-label={`View cases. ${summary?.openCaseCount ?? "Unavailable"} in progress.`}><span>Cases in progress</span><strong>{summary?.openCaseCount?.toLocaleString() ?? "—"}</strong><small>Continue investigations</small></button>
-              <button type="button" disabled={!onNavigate} onClick={()=>onNavigate?.("events")} aria-label={`View events. Most recent event: ${summary ? isoDate(summary.latestEventAt) : "Unavailable"}.`}><span>Most recent event</span><strong className="is-date">{summary ? isoDate(summary.latestEventAt) : "Unavailable"}</strong><small>Open event records</small></button>
-            </section>
-
-          <div className="private-workspace__overview-detail">
-          <section className="private-workspace__section private-workspace__analytics" aria-labelledby="private-analytics-title">
-            <div className="private-workspace__section-heading">
-              <div><p className="private-workspace__eyebrow">Activity</p><h2 id="private-analytics-title">Event activity</h2><p>Stored event counts by hour, source, and severity.</p></div>
-            </div>
-            {analytics ? <>
-              <p className="private-workspace__analytics-window">Window: {utcDate(analytics.from)} – {utcDate(analytics.to)} (UTC). Bars show events per hour.</p>
-              {analytics.buckets.length ? <>
-                {!hasActivity && <p className="private-workspace__analytics-empty">No stored events in this 24-hour window.</p>}
-                <figure className="private-workspace__activity-figure">
-                  <figcaption className="private-workspace__chart-summary">Peak: {hasActivity ? activityMax.toLocaleString() : "0"} events per hour</figcaption>
-                  <svg viewBox="0 0 760 210" role="img" aria-labelledby="private-activity-chart-title private-activity-chart-description" preserveAspectRatio="xMidYMid meet">
-                    <title id="private-activity-chart-title">Events per hour</title>
-                    <desc id="private-activity-chart-description">A bar chart of stored event counts per hour from {utcDate(analytics.from)} to {utcDate(analytics.to)}, with timestamps in UTC.</desc>
-                    <line x1="48" y1="22" x2="48" y2="158" className="private-workspace__chart-axis" />
-                    <line x1="48" y1="158" x2="742" y2="158" className="private-workspace__chart-axis" />
-                    {analytics.buckets.map((bucket, index) => {
-                      const slot = 694 / analytics.buckets.length;
-                      const height = bucket.count === 0 ? 0 : Math.max(2, (bucket.count / activityMax) * 122);
-                      const x = 49 + index * slot + slot * 0.2;
-                      return <rect key={`${bucket.timestamp}-${index}`} x={x} y={158 - height} width={Math.max(2, slot * 0.6)} height={height} rx="2" className="private-workspace__chart-bar" />;
-                    })}
-                  </svg>
-                  <div className="private-workspace__chart-times" aria-hidden="true"><span>{utcHour(analytics.from)}</span><span>{utcHour(analytics.to)} UTC</span></div>
-                </figure>
-                <details className="private-workspace__hourly-details"><summary>Hourly counts (UTC)</summary>
-                <ol className="private-workspace__activity-values" aria-label="Hourly event counts, timestamps in UTC" tabIndex={0}>
-                  {analytics.buckets.map((bucket, index) => <li key={`value-${bucket.timestamp}-${index}`}><time dateTime={bucket.timestamp}>{utcDate(bucket.timestamp)}</time><span>{bucket.count.toLocaleString()} {bucket.count === 1 ? "event" : "events"}</span></li>)}
-                </ol>
-                </details>
-              </> : <p className="private-workspace__analytics-empty">No hourly event data is available for this window.</p>}
-              <details className="private-workspace__breakdown-details"><summary>Source and severity breakdown</summary><div className="private-workspace__analytics-breakdowns">
-                <section aria-labelledby="private-source-counts-title">
-                  <h3 id="private-source-counts-title">Top sources</h3>
-                  {analytics.sources.length ? <ol>{analytics.sources.map((item) => <li key={item.source}><span>{item.source}</span><strong>{item.count.toLocaleString()}</strong></li>)}</ol> : <p>No source counts are available for this window.</p>}
-                </section>
-                <section aria-labelledby="private-severity-counts-title">
-                  <h3 id="private-severity-counts-title">Severity counts</h3>
-                  {analytics.severities.length ? <ul>{analytics.severities.map((item) => <li key={item.severity}><span>{severityLabel(item.severity)}</span><strong>{item.count.toLocaleString()}</strong></li>)}</ul> : <p>No severity counts are available for this window.</p>}
-                </section>
-              </div></details>
-            </> : <p className="private-workspace__analytics-empty" role={analyticsError ? "alert" : undefined}>{analyticsError ? "Event analytics could not be loaded. Refresh the workspace to try again." : pending === "refresh" ? "Loading event analytics…" : "No analytics data is available yet."}</p>}
-          </section>
-          <section className="private-workspace__section private-workspace__recent-cases" aria-labelledby="workspace-cases-title">
-            <div className="private-workspace__section-heading"><div><p className="private-workspace__eyebrow">Investigations</p><h2 id="workspace-cases-title">Open cases</h2><p>Work already being tracked by your team.</p></div>{onNavigate&&<button type="button" className="private-workspace__button is-secondary" onClick={()=>onNavigate("cases")}>View cases</button>}</div>
-            {openCases.length ? <ul>{openCases.slice(0,4).map(item=><li key={item.id}><div><strong>{item.title}</strong><span>Updated {isoDate(item.updatedAt)}</span></div><span className="private-workspace__case-status">Open</span></li>)}</ul> : <p className="private-workspace__empty-inline">No open cases. Create one from a finding when your team needs to track an investigation.</p>}
-          </section>
-          </div>
-          </>}
+          {view === "reporting" && workspaceState === "ready" && <section className="private-workspace__section" aria-label="Report"><ReportView workspaceName="This workspace" generatedBy={sessionAccess?.name ?? "Operator"} summary={summary} findings={findings} cases={cases} sources={sourceHealth?.enabled ? sourceHealth.sources : null} analytics={analytics} origins={origins} rules={rules} /></section>}
 
           {view === "sources" && <section className="private-workspace__section private-workspace__source-view" aria-labelledby="private-sources-title">
-            <div className="private-workspace__section-heading"><div><p className="private-workspace__eyebrow">Source setup</p><h2 id="private-sources-title">Sources</h2><p>Recent delivery and key state. Event counts use the last 24 hours; this does not verify the source system itself.</p></div><a className="private-workspace__button is-secondary" href="/account#connections">Manage keys</a></div>
+            <div className="private-workspace__section-heading"><div><h2 id="private-sources-title" className="sr-only">Sources</h2><p>Last 24 hours</p></div><a className="private-workspace__button is-secondary" href="/account#connections">Manage keys</a></div>
             {sourceHealthError ? <div className="private-workspace__empty-inline" role="status"><CircleAlert size={19}/><p>Source activity could not be loaded. Refresh the workspace to try again.</p></div> : !sourceHealth?.enabled ? <div className="private-workspace__empty-inline"><Database size={19}/><p>Event receiving is switched off on this installation. An installation administrator must enable it.</p></div> : sourceHealth.sources.length ? <div className="private-workspace__source-list">{sourceHealth.sources.map(item=><article key={item.source}><div><strong>{item.source}</strong><span>{item.eventsLast24Hours.toLocaleString()} {item.eventsLast24Hours===1?'event':'events'} received in the last 24 hours</span><span>{item.lastReceivedAt?`Most recent received ${isoDate(item.lastReceivedAt)}`:'No events received in the last 24 hours'}</span></div><dl><div><dt>Delivery</dt><dd className={`private-workspace__source-status is-${item.eventsLast24Hours>0?'active':'quiet'}`}>{item.eventsLast24Hours>0?'Seen in 24h':'Quiet in 24h'}</dd></div><div><dt>Source key</dt><dd>{sourceKeyLabel(item.credentialStatus)}</dd></div></dl></article>)}</div> : <div className="private-workspace__empty-inline"><Database size={19}/><p>No sources or recent events are registered yet. <a href="/account#connections">Set up your first connection</a>.</p></div>}
           </section>}
 
           {view === "events" && <section id="workspace-events" className="private-workspace__section" aria-labelledby="private-events-title">
             <div className="private-workspace__section-heading">
               <div>
-                <p className="private-workspace__eyebrow">Event records</p>
-                <h2 id="private-events-title">Events</h2>
-                <p>Stored records from the last {filters.hours < 24 ? `${filters.hours} hour` : `${filters.hours / 24} ${filters.hours === 24 ? "day" : "days"}`}, newest first.</p>
+                <h2 id="private-events-title" className="sr-only">Events</h2>
+                <p>Last {filters.hours < 24 ? `${filters.hours} hour` : `${filters.hours / 24} ${filters.hours === 24 ? "day" : "days"}`}, newest first.</p>
               </div>
-              <button
-                className="private-workspace__button is-secondary"
+              {administrator && <button
+                className="private-workspace__button is-quiet"
                 type="button"
                 onClick={() => void addSyntheticSamples()}
-                disabled={pending !== null || !administrator}
-                title="Uses only the bundled synthetic sample fixtures"
+                disabled={pending !== null}
+                title="Adds eight bundled synthetic events. No real telemetry is included."
               >
-                <Plus size={16} /> Add synthetic sample events
-              </button>
+                <Plus size={16} /> Add sample events
+              </button>}
             </div>
-            <p className="private-workspace__sample-note">
-              This explicit action sends eight bundled synthetic records to the configured local service. No real telemetry is included.
-            </p>
             <form className="private-workspace__filters" onSubmit={applyFilters}>
               <label className="private-workspace__search" htmlFor="private-event-search">
                 <Search size={17} aria-hidden="true" />
@@ -811,7 +788,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
                 <Search size={16} /> Apply filters
               </button>
             </form>
-            <p className="private-workspace__scroll-hint" id="private-table-help">Scroll across the table to review every field. Use the Details action for the full record.</p>
+            <p className="private-workspace__scroll-hint sr-only" id="private-table-help">Scroll across the table to review every field. Use the Details action for the full record.</p>
             <div className="private-workspace__table-wrap" role="region" aria-label="Stored event table" aria-describedby="private-table-help" tabIndex={0}>
               <table className="private-workspace__table">
                 <caption className="sr-only">Events stored in the local data store during the selected time range</caption>
@@ -851,10 +828,17 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
 
           {view === "findings" && <section className="private-workspace__section" aria-labelledby="private-findings-title">
             <div className="private-workspace__section-heading">
-              <div><p className="private-workspace__eyebrow">Needs review</p><h2 id="private-findings-title">Findings</h2><p>Detection results with evidence and a path into case work.</p></div>
+              <div><h2 id="private-findings-title" className="sr-only">Findings</h2></div>
+              <div className="private-workspace__segmented" role="group" aria-label="Show findings">
+                {([["open", "Open"], ["resolved", "Resolved"], ["all", "All"]] as const).map(([value, label]) => {
+                  const count = value === "all" ? findings.length : findings.filter((item) => (value === "resolved") === (item.status === "resolved")).length;
+                  return <button key={value} type="button" aria-pressed={findingFilter === value} onClick={() => setFindingFilter(value)}>{label} <span>{count}</span></button>;
+                })}
+              </div>
             </div>
+            {!findings.some((item) => findingFilter === "all" || (findingFilter === "resolved") === (item.status === "resolved")) && <div className="private-workspace__empty-inline"><CircleCheck size={19} /><p>{findingFilter === "open" ? (findings.length ? "Nothing is waiting for review. Every loaded finding is resolved." : "No findings yet. They appear when stored events match an enabled detection rule.") : findingFilter === "resolved" ? "No resolved findings yet." : "No findings yet. They appear when stored events match an enabled detection rule."}</p></div>}
             <div className="private-workspace__finding-list">
-              {findings.map((finding) => {
+              {findings.filter((item) => findingFilter === "all" || (findingFilter === "resolved") === (item.status === "resolved")).map((finding) => {
                 const guide = getFindingGuidance(finding.ruleId);
                 return (
                 <article className="private-workspace__finding" key={finding.id}>
@@ -873,10 +857,13 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
                     <p><strong>Could also be:</strong> {guide.benignReasons.join("; ")}.</p>
                   </section>}
                   <p>{finding.reason}</p>
-                  <dl><div><dt>Host</dt><dd>{finding.host || "Unknown"}</dd></div><div><dt>Rule</dt><dd className="is-mono">{finding.ruleId} · {finding.ruleVersion ? `v${finding.ruleVersion}` : "Version unknown"}</dd></div><div><dt>{finding.ruleId === "VC-007" ? "CVE" : "Technique or policy"}</dt><dd className="is-mono">{finding.techniqueId || "—"}</dd></div></dl>
+                  <dl><div><dt>Host</dt><dd>{finding.host || "Unknown"}</dd></div><div><dt>Rule</dt><dd className="is-mono">{finding.ruleId} · {finding.ruleVersion ? `v${finding.ruleVersion}` : "Version unknown"}</dd></div><div><dt>{finding.ruleId === "VC-007" ? "CVE" : "Technique or policy"}</dt><dd className="is-mono">{finding.techniqueId || "Not set"}</dd></div></dl>
                   {finding.ruleId === "VC-007" && <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noreferrer">CISA KEV catalog</a>}
                   {finding.evidence?.length > 0 && <details className="private-workspace__evidence"><summary>Evidence ({finding.evidence.length})</summary><ul>{finding.evidence.slice(0, 20).map((item, index) => <li key={`${finding.id}-${index}`}>{item}</li>)}</ul></details>}
                   <div className="private-workspace__finding-actions">
+                    {finding.status === "new" && <button className="private-workspace__button is-secondary" type="button" onClick={() => void triageFinding(finding, "investigating")} disabled={pending !== null || !canWrite}><Eye size={16} /> Start investigating</button>}
+                    {finding.status !== "resolved" ? <button className="private-workspace__button is-secondary" type="button" onClick={() => void triageFinding(finding, "resolved")} disabled={pending !== null || !canWrite}><CheckCheck size={16} /> Resolve</button>
+                      : <button className="private-workspace__button is-quiet" type="button" onClick={() => void triageFinding(finding, "new")} disabled={pending !== null || !canWrite}><RotateCcw size={16} /> Reopen</button>}
                     <button className="private-workspace__button is-secondary" type="button" onClick={() => { setCaseFinding(finding); setCaseTitle(`Review: ${finding.name}`); setCaseNote(""); }} disabled={pending !== null || !canWrite}>
                       <Plus size={16} /> Create case
                     </button>
@@ -889,7 +876,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
           </section>}
 
           {view === "cases" && <section className="private-workspace__section" aria-labelledby="private-cases-title">
-            <div className="private-workspace__section-heading"><div><p className="private-workspace__eyebrow">Investigations</p><h2 id="private-cases-title">Cases</h2><p>Update investigation notes and case status in the local data store.</p></div></div>
+            <div className="private-workspace__section-heading"><div><h2 id="private-cases-title" className="sr-only">Cases</h2></div></div>
             <div className="private-workspace__case-list">
               {cases.map((item) => (
                 <article className="private-workspace__case" key={item.id}>
@@ -917,7 +904,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
 
           {view === "operations" && administrator && <section className="private-workspace__section private-workspace__operations" aria-labelledby="private-operations-title">
             <div className="private-workspace__section-heading">
-              <div><p className="private-workspace__eyebrow">Capacity</p><h2 id="private-operations-title">Operations</h2><p>Usage and retention values reported by the configured data store.</p></div>
+              <div><h2 id="private-operations-title">Capacity</h2></div>
             </div>
             {operations ? <>
               <dl className="private-workspace__operation-grid">
@@ -934,7 +921,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
           </section>}
 
           {view === "operations" && administrator && <section className="private-workspace__section private-workspace__audit" aria-labelledby="private-audit-title">
-            <div className="private-workspace__section-heading"><div><p className="private-workspace__eyebrow">Activity</p><h2 id="private-audit-title">Recent audit activity</h2><p>Latest recorded actions for this configured workspace.</p></div></div>
+            <div className="private-workspace__section-heading"><div><h2 id="private-audit-title">Recent audit activity</h2></div></div>
             {audit.length ? <ol className="private-workspace__audit-list">
               {audit.map((entry) => <li key={entry.id}>
                 <div><strong>{auditActionLabel(entry.action)}</strong><time dateTime={entry.occurredAt}>{isoDate(entry.occurredAt)}</time></div>
@@ -950,7 +937,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
 
       <dialog ref={caseDialogRef} className="private-workspace__case-dialog" onCancel={() => setCaseFinding(null)} onClose={() => setCaseFinding(null)} aria-labelledby="private-create-case-title">
           {caseFinding && <>
-            <div className="private-workspace__dialog-heading"><div><p className="private-workspace__eyebrow">Linked investigation</p><h2 id="private-create-case-title">Create a case</h2></div><button className="private-workspace__icon-button" type="button" aria-label="Close create case dialog" onClick={() => setCaseFinding(null)}><X size={19} /></button></div>
+            <div className="private-workspace__dialog-heading"><div><h2 id="private-create-case-title">Create a case</h2></div><button className="private-workspace__icon-button" type="button" aria-label="Close create case dialog" onClick={() => setCaseFinding(null)}><X size={19} /></button></div>
             <p className="private-workspace__dialog-context">This case will be linked to <strong>{caseFinding.name}</strong>.</p>
             <form onSubmit={createCase}>
               <label htmlFor="private-case-title">Case title</label>
@@ -965,7 +952,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
 
       <dialog ref={dialogRef} className="private-workspace__event-dialog" onCancel={() => setSelectedEvent(null)} onClose={() => setSelectedEvent(null)} aria-labelledby="private-event-detail-title">
         {selectedEvent && <>
-          <div className="private-workspace__dialog-heading"><div><p className="private-workspace__eyebrow">Stored event</p><h2 id="private-event-detail-title">{selectedEvent.event}</h2></div><button className="private-workspace__icon-button" type="button" aria-label="Close event details" onClick={() => setSelectedEvent(null)}><X size={19} /></button></div>
+          <div className="private-workspace__dialog-heading"><div><h2 id="private-event-detail-title">{selectedEvent.event}</h2></div><button className="private-workspace__icon-button" type="button" aria-label="Close event details" onClick={() => setSelectedEvent(null)}><X size={19} /></button></div>
           <dl className="private-workspace__detail-grid"><div><dt>Timestamp</dt><dd>{isoDate(selectedEvent.timestamp)}</dd></div><div><dt>Source</dt><dd>{selectedEvent.source}</dd></div><div><dt>Host</dt><dd>{selectedEvent.host}</dd></div><div><dt>Severity</dt><dd>{severityLabel(selectedEvent.severity)}</dd></div><div><dt>Event ID</dt><dd className="is-mono">{selectedEvent.eventId}</dd></div><div><dt>Record ID</dt><dd className="is-mono">{selectedEvent.id}</dd></div></dl>
           {selectedEvent.attributes && <section><h3>Normalized attributes</h3><pre>{JSON.stringify(selectedEvent.attributes, null, 2)}</pre></section>}
           {selectedEvent.raw && <section><h3>Raw record</h3><pre>{selectedEvent.raw}</pre></section>}
@@ -990,5 +977,7 @@ function auditActionLabel(action: AuditEntry["action"]) {
     case "limits.updated": return "Workspace limits updated";
     case "collector.issued": return "Collector credential issued";
     case "collector.revoked": return "Collector credential revoked";
+    case "case.reported": return "Case report generated";
+    case "finding.triaged": return "Finding triaged";
   }
 }
