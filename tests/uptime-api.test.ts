@@ -22,7 +22,7 @@ function api(options: { listed?: string[]; check?: ((url: string) => Promise<Che
     removeUptimeMonitor: async id => id === ID,
     readUptimeAlerts: async () => true,
   }
-  const app = createPrivateApi({ store: {} as DataStore, token: 'A'.repeat(43), prefix: '/api/workspace/v1', authenticate: async (_c, next) => { await next() }, consumeBudget: async () => ({ allowed: true, retryAfterSeconds: 1 }), uptime: { store, check: options.check === undefined ? async () => up : options.check, emailAlerts: false } } as Parameters<typeof createPrivateApi>[0])
+  const app = createPrivateApi({ store: {} as DataStore, token: 'A'.repeat(43), prefix: '/api/workspace/v1', authenticate: async (c, next) => { c.set('workspaceId', c.req.header('x-test-verified-workspace')); await next() }, consumeBudget: async () => ({ allowed: true, retryAfterSeconds: 1 }), uptime: { store, check: options.check === undefined ? async () => up : options.check, emailAlerts: false } } as Parameters<typeof createPrivateApi>[0])
   const add = (body: unknown, headers: Record<string, string> = {}) => app.request('/api/workspace/v1/uptime/monitors', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
   return { app, add, calls }
 }
@@ -57,7 +57,7 @@ test('a full list or a repeated website causes no visit, and one workspace adds 
   assert.equal(asked, 0)
   const waiting: ((result: CheckResult) => void)[] = []
   const { add } = api({ check: () => new Promise(done => { waiting.push(done) }) })
-  const from = (workspace: number) => add({ url: 'https://example.com' }, { 'x-veycord-workspace-id': `w${workspace}` })
+  const from = (workspace: number) => add({ url: 'https://example.com' }, { 'x-test-verified-workspace': `w${workspace}`, 'x-veycord-workspace-id': 'the header alone decides nothing' })
   const open = [1, 2, 3, 4].map(from)
   while (waiting.length < 4) await new Promise(done => setImmediate(done))
   assert.deepEqual([(await from(1)).status, (await from(5)).status], [503, 503])

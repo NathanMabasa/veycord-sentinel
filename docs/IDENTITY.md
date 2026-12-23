@@ -100,6 +100,8 @@ The command creates the college workspace and an admin invitation that expires i
 
 Without `SENTINEL_OPEN_SIGNUP=true` there is no self-service signup: the server checks an unexpired, unused invitation bound to the submitted email before it creates a user row. Invalid invitation attempts are rejected without writing one audit row per request, so unauthenticated requests cannot fill the permanent audit table. Signup and resend require server-validated Turnstile; verified email is required before invite redemption creates workspace membership. TOTP/MFA is required before workspace data access. Provider setup, schema migration, deployment and a live confirmation attempt remain release gates; do not describe the deployed service as email-verified until those gates pass.
 
+Under **People in this workspace** on the Account page, an administrator sees members and open invitations, changes access, removes a person or cancels an invitation. Each change needs a current authenticator code and is written to the workspace audit log. A removed person loses access on their next request. Nobody can change their own access, so a workspace always keeps an administrator.
+
 After the first college admin enrolls MFA, they can create analyst, viewer, or administrator invitations from Account → Invite a colleague. The generated link is shown once and must be shared out-of-band with the invited person. Accounts can belong to multiple colleges; the workspace selector changes request context only after the server verifies the active membership.
 
 `npm run identity:operator -- provision` remains available for offline installation recovery and bootstrap. It is not the college signup flow.

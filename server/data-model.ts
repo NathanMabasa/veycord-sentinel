@@ -26,21 +26,24 @@ export type DetectionMatch = {
   evidence: string[]
 }
 export type StoredEvent = EventInput & { id: string; receivedAt: string }
-export type StoredFinding = DetectionMatch & { id: string; eventId: string; timestamp: string; host: string; status: 'new' | 'investigating' | 'resolved' }
+export type StoredFinding = DetectionMatch & { id: string; eventId: string; timestamp: string; host: string; source: string; status: 'new' | 'investigating' | 'resolved' }
 export type CaseDisposition = 'undetermined' | 'benign' | 'confirmed' | 'escalated'
 export type StoredCase = { id: string; title: string; note: string; status: 'open' | 'closed'; disposition: CaseDisposition; assigneeId: string | null; assigneeName: string | null; version: number; findingId: string | null; createdAt: string; updatedAt: string }
 export type CaseActivity = { id: string; kind: 'created' | 'note' | 'status' | 'disposition' | 'assignment' | 'evidence'; actorId: string | null; actorName: string; occurredAt: string; summary: string; findingId: string | null; eventId: string | null }
 export type CaseReport = { generatedAt: string; case: StoredCase; activity: CaseActivity[]; linkedFinding: StoredFinding | null; linkedEvent: StoredEvent | null }
 export type WorkspaceMember = { id: string; name: string; role: 'admin' | 'analyst' | 'viewer' }
 export type CollectorSource = { id: string; source: string; createdAt: string; expiresAt: string; revokedAt: string | null }
-export type SourceHealth = { source: string; eventsLast24Hours: number; lastReceivedAt: string | null; credentialStatus: 'active' | 'expired' | 'revoked' | 'unmanaged' }
+export type SourceHealth = { source: string; eventsLast24Hours: number; lastReceivedAt: string | null; credentialStatus: 'active' | 'expired' | 'revoked' | 'unmanaged'; /** The latest end date among keys nobody has revoked. */ credentialExpiresAt: string | null }
 export type EventQuery = { q?: string; source?: string; severity?: SeverityLevel; from: string; to: string; limit: number; cursor?: string }
 export type PageResult<T> = { data: T[]; nextCursor: string | null }
 export type StoreSummary = { eventCount: number; findingCount: number; openCaseCount: number; latestEventAt: string | null }
+/** `skipped` counts failed sign-ins that were acknowledged but not kept, because the workspace is filling up. */
+export type IngestResult = { accepted: number; duplicates: number; findings: number; skipped?: number }
+
 export interface DataStore {
   ping(): Promise<void>
   summary(): Promise<StoreSummary>
-  ingest(events: EventInput[], matches: DetectionMatch[][]): Promise<{ accepted: number; duplicates: number; findings: number }>
+  ingest(events: EventInput[], matches: DetectionMatch[][]): Promise<IngestResult>
   listEvents(query: EventQuery): Promise<PageResult<StoredEvent>>
   listFindings(limit: number): Promise<StoredFinding[]>
   updateFindingStatus(id: string, status: StoredFinding['status']): Promise<StoredFinding | null>
@@ -50,6 +53,11 @@ export interface DataStore {
   listSourceHealth(): Promise<SourceHealth[]>
   issueCollectorSource(input: { source: string; tokenHash: string; ttlHours: number; id: string }): Promise<CollectorSource | null>
   revokeCollectorSource(id: string): Promise<boolean>
+  /** Runs made-up failed sign-ins through the real storage and detection path, then undoes all of it. */
+  practiceAttack(): Promise<StoredFinding>
+  failedSignInThreshold(): Promise<number>
+  /** False when the caller is not an administrator or the audit log is full. */
+  setFailedSignInThreshold(threshold: number): Promise<boolean>
   createCase(input: { title: string; note: string; findingId?: string }, actorId?: string): Promise<StoredCase>
   updateCase(id: string, patch: { note?: string; status?: 'open' | 'closed'; disposition?: CaseDisposition; assigneeId?: string | null; version: number }, actorId?: string): Promise<StoredCase | null>
   caseReport(id: string): Promise<CaseReport | null>
@@ -127,7 +135,7 @@ export type OperationsStatus = {
 export type AuditEntry = {
   id: string
   occurredAt: string
-  action: 'events.ingested' | 'case.created' | 'case.updated' | 'case.reported' | 'retention.applied' | 'limits.updated' | 'collector.issued' | 'collector.revoked' | 'finding.triaged' | 'endpoint.code_issued' | 'endpoint.enrolled' | 'endpoint.approved' | 'endpoint.revoked' | 'uptime.added' | 'uptime.removed'
+  action: 'events.ingested' | 'case.created' | 'case.updated' | 'case.reported' | 'retention.applied' | 'limits.updated' | 'collector.issued' | 'collector.revoked' | 'finding.triaged' | 'endpoint.code_issued' | 'endpoint.enrolled' | 'endpoint.approved' | 'endpoint.revoked' | 'uptime.added' | 'uptime.removed' | 'member.invited' | 'member.invite_cancelled' | 'member.changed' | 'member.removed'
   actor: 'operator-service' | 'maintenance' | 'user' | 'collector' | 'endpoint'
   resourceId: string | null
   details: Record<string, string | number | boolean | null>

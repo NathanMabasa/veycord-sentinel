@@ -1,12 +1,18 @@
 # Authored detection catalog and revision policy
 
-Batch005 implements the metadata/revision slice of SEN-209C. Six experimental authored rules run synchronously against each accepted event. These are deterministic examples, not a comprehensive detection engine. The public demo has a separate presentation catalog; it does not run this PostgreSQL pipeline.
+Batch005 implements the metadata/revision slice of SEN-209C. Six experimental authored rules run synchronously against each accepted event. A seventh, VC-008, counts failed sign-ins (see below). These are deterministic examples, not a comprehensive detection engine. The public demo has a separate presentation catalog; it does not run this PostgreSQL pipeline.
 
 ## Inspect what runs
 
 `GET /api/private/v1/rules` returns the current catalog in a `data` array. Use the same bearer authentication as other private routes; never put a key in a URL. No query parameters or client workspace selection are accepted. The shared authenticated read limit and no-store headers apply. The route does not query the database: availability of metadata does not establish database or collection health.
 
 Each record includes ID, per-rule semantic version (numeric major.minor.patch only; no leading zeros, prerelease/build suffixes or components above 999999), name, owner, Apache-2.0 license, authored origin, experimental status, single-event evaluation mode, severity, required normalized attributes, rationale, false-positive guidance, technique mapping, and primary reference URLs. Predicates are excluded. Source of truth: `server/detections.ts`; behavior fixtures: `tests/detections.test.ts`. Current revision for each VC-001 through VC-006 is `1.0.0`.
+
+## Counting failed sign-ins (VC-008)
+
+One finding is raised when one connected app reports five failed sign-ins within five minutes. A failed sign-in is an event with the attribute `category: authentication` and either the outcome `failure`, `failed` or `denied`, or the action `login_failed`. Events that already carry a `failureCount` are left to VC-002. Counting happens inside the same transaction that saves the events, for the app that owns the key, and never across workspaces. While an attack continues, no second finding is created for the same period.
+
+An administrator can raise the number to at most 25 under **Settings**, for the whole workspace. The rule cannot say which account was targeted, because the connection code sends no personal details. **Practice attack** on the Get started page sends clearly labelled made-up events through the same path.
 
 ## Preserve historical evidence
 

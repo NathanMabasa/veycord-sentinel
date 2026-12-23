@@ -9,7 +9,7 @@ COMPOSE=(sudo docker compose -f infra/compose.production.yml)
   echo "Required runtime/operations environment files are missing; no deployment was run." >&2
   exit 1
 }
-[[ -f db/migrations/009_workspace_collector_management.sql && -f db/identity/011_attack_origins_and_bug_reports.sql && -f db/migrations/010_event_country.sql && -f db/migrations/011_finding_triage.sql && -f db/migrations/014_uptime.sql ]] || {
+[[ -f db/migrations/009_workspace_collector_management.sql && -f db/identity/011_attack_origins_and_bug_reports.sql && -f db/migrations/010_event_country.sql && -f db/migrations/011_finding_triage.sql && -f db/migrations/014_uptime.sql && -f db/migrations/015_failed_sign_ins.sql && -f db/migrations/016_fair_limits.sql && -f db/identity/013_team_management.sql ]] || {
   echo "Required application migrations are missing; no deployment was run." >&2
   exit 1
 }
@@ -89,6 +89,17 @@ ls -1t "$backup_dir"/pre-private-app-update-*.dump 2>/dev/null | tail -n +4 | wh
   rm -f -- "$old_backup"
 done
 
+# The app only starts on the accounts version it was built for. Remember it, so a failed deployment can return to it.
+accounts_sql() { "${COMPOSE[@]}" exec -T database psql -X -v ON_ERROR_STOP=1 -h /var/run/postgresql -p 54329 -U postgres -d veycord -Atc "$1" < /dev/null; }
+accounts_version=$(accounts_sql 'SELECT COALESCE(max(version), 0) FROM sentinel_identity.schema_version')
+# Versions before 11 cannot be applied twice, so returning to one would block the next deployment.
+[[ "$accounts_version" =~ ^[0-9]+$ ]] && (( accounts_version >= 11 )) || { echo "The accounts version could not be read or is older than 11; no migration was run." >&2; exit 1; }
+restore_accounts_version() {
+  accounts_sql "DELETE FROM sentinel_identity.schema_version WHERE version > $accounts_version" >/dev/null ||
+    echo "The accounts version could not be put back to $accounts_version. The previous app will not restart until it is." >&2
+}
+trap '(( $? == 0 )) || restore_accounts_version' EXIT
+
 # Apply additive telemetry and identity migrations before rebuilding the app.
 "${COMPOSE[@]}" --profile operations build operations
 "${COMPOSE[@]}" --profile operations run --rm operations run db:migrate
@@ -103,6 +114,7 @@ deploy_ok=0
 app_started=0
 rollback_image=""
 restore_runtime() {
+  if (( deploy_ok == 0 )); then restore_accounts_version; fi
   if (( deploy_ok == 0 )) && [[ -f "$runtime_previous" ]]; then
     mv -f "$runtime_previous" .env.runtime
     echo "Deployment did not complete; the previous runtime settings were restored." >&2
@@ -212,3 +224,8 @@ echo "Disk: $(df -h / | awk 'NR == 2 { print $4 " free, " $5 " used" }')"
 printf 'Private app deployment healthy. Login HTTP %s; favicon type %s. Private pre-migration backup: %s\n' \
   "$login_status" "$favicon_type" "$backup_file"
 echo "Collector intake is enabled with the existing per-credential limits. Open sign-up: $expected_signup. Use synthetic data for the trial."
+# Last, and separate from the update itself: if a service cannot sign in with its password, only this step is undone.
+VEYCORD_SOURCE_DIR="$ROOT" bash scripts/require-database-passwords.sh || {
+  echo "The app was updated, but the step that makes database logins need a password did not finish. Fix the message above and run scripts/require-database-passwords.sh again." >&2
+  exit 1
+}

@@ -49,7 +49,7 @@ test('security policy covers pages, assets and API errors; no inline script allo
 })
 
 test('plugin ZIP download has a safe content contract', async () => {
-  const response = await request('/downloads/veycord-sentinel-wordpress-0.1.0.zip')
+  const response = await request('/downloads/veycord-sentinel-wordpress-0.1.1.zip')
   assert.equal(response.status, 200)
   assert.match(response.headers.get('content-type'), /application\/zip/)
   assert.match(response.headers.get('content-disposition'), /attachment/)

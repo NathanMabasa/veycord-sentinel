@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { starterRules } from '../server/detections.ts';
+import { listRuleCatalog } from '../server/detections.ts';
 import { getFindingGuidance } from '../src/features/workspace/finding-guidance.ts';
 
 test('every starter finding has a plain-language explanation and actionable review steps', () => {
-  for (const rule of starterRules) {
+  for (const rule of listRuleCatalog()) {
     const guide = getFindingGuidance(rule.id);
     assert.ok(guide, `${rule.id} is missing plain-language guidance`);
     assert.ok(guide.meaning.length > 20);

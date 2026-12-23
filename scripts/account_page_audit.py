@@ -178,5 +178,39 @@ with sync_playwright() as p:
     check('reduced motion stops the picture moving', page.evaluate("document.getAnimations().filter(a=>(a.animationName||'').startsWith('auth-dot')).length") == 0)
     page.context.close()
     check('no browser errors', not errors)
+    # The team panel: the real rules are covered by tests/two-accounts.test.ts.
+    WORKSPACE = '00000000-0000-4000-8000-000000000001'
+    signed_in = {**SESSION, 'enrolled': True, 'mfa': True, 'role': 'admin', 'workspaceId': WORKSPACE, 'workspaces': [{'workspaceId': WORKSPACE, 'name': 'Synthetic shop', 'role': 'admin'}]}
+    page, state = open_page(browser, CLOSED, session=signed_in)
+    team = {'members': [{'id': 'a', 'name': 'Thandi', 'email': 'thandi@example.test', 'role': 'admin', 'you': True}, {'id': 'b', 'name': 'Sipho', 'email': 'sipho@example.test', 'role': 'analyst', 'you': False}, {'id': 'c', 'name': 'Lerato', 'email': 'lerato@example.test', 'role': 'removed', 'you': False}],
+            'invitations': [{'email': 'guest@example.test', 'role': 'viewer', 'expiresAt': '2027-01-02T00:00:00.000Z'}]}
+    def workspace(route):
+        path, sent = urlparse(route.request.url).path.removeprefix('/api/workspace/v1'), route.request
+        if sent.method == 'POST' and path.startswith('/team/'):
+            body = sent.post_data_json; state['posts'].append((path, body))
+            if path == '/team/invitations/cancel': team['invitations'].clear()
+            for person in team['members']: person['role'] = body['role'] if person['id'] == body.get('memberId') else person['role']
+        data = team if path == '/team' else {'enabled': True, 'sources': []} if path == '/sources' else {}
+        route.fulfill(status=200, content_type='application/json', body=json.dumps({'data': data}))
+    page.route('**/api/workspace/v1/**', workspace)
+    page.goto(origin + '/account', wait_until='networkidle')
+    panel = page.locator('.team'); expect(panel.get_by_text('sipho@example.test')).to_be_visible()
+    check('nobody is offered a change to their own access', panel.get_by_label('Access for Thandi').count() == 0)
+    def confirm(button, done):
+        panel.get_by_label('Current authenticator code').fill('123456'); panel.get_by_role('button', name=button, exact=True).click()
+        expect(panel.get_by_text(done)).to_be_visible()
+    panel.get_by_label('Access for Sipho').select_option('viewer')
+    page.evaluate((Path(__file__).resolve().parents[1] / 'node_modules/axe-core/axe.min.js').read_text())
+    found = page.evaluate("async () => (await axe.run('.team', {runOnly: {type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}})).violations.map(v => [v.id, v.nodes.map(n => n.target.join(' ') + ' ' + n.failureSummary)])")
+    check(f'the team panel has no axe violations: {found}', not found)
+    for width in (1440, 390, 320):
+        page.set_viewport_size({'width': width, 'height': 900}); wide = page.evaluate('w => [...document.querySelectorAll("body *")].filter(e => e.getBoundingClientRect().right > w + 1).slice(-6).map(e => e.tagName + "." + e.className + " " + Math.round(e.getBoundingClientRect().right))', width); check(f'team fits {width}px: {wide}', fits(page, width)); panel.screenshot(path=str(output / f'team-{width}.png'))
+    confirm('Change access', 'Sipho is now a viewer.')
+    panel.get_by_role('button', name='Remove Sipho', exact=True).click(); panel.get_by_role('button', name='Keep as it is').click()
+    check('keeping changes nothing', state['posts'][-1] == ('/team/members', {'memberId': 'b', 'role': 'viewer'}))
+    panel.get_by_role('button', name='Remove Sipho', exact=True).click(); confirm('Remove person', 'Sipho was removed.')
+    panel.get_by_role('button', name='Give access to Lerato', exact=True).click(); confirm('Give access', 'Lerato can view this workspace again.')
+    panel.get_by_role('button', name='Cancel the invitation for guest@example.test').click(); confirm('Cancel invitation', 'was cancelled')
+    page.context.close()
     browser.close()
 print(json.dumps({'passed': True, 'checks': len(checks)}))

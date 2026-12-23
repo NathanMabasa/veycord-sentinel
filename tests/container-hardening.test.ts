@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
@@ -36,4 +37,32 @@ test('no production service can use up the server memory, processes or disk with
   for (const service of services) for (const limit of [/^ {4}mem_limit: \d+m$/m, /^ {4}pids_limit: \d+$/m, /^ {8}max-size: "10m"$/m, /^ {8}max-file: "5"$/m]) assert.match(service, limit, service.split(':')[0]);
   const running = services.filter((service) => !service.startsWith('operations:')).reduce((total, service) => total + Number(/mem_limit: (\d+)m/.exec(service)![1]), 0);
   assert.ok(running <= 2560, 'the services that keep running must leave room on a 4 GB server for the system and other applications');
+});
+
+test('a failed deployment returns the accounts version, and database passwords are required last', async () => {
+  const script = await readRepoFile('scripts/deploy-trial-app-update.sh');
+  const order = ['accounts_version=$(', "trap '(( $? == 0 )) || restore_accounts_version' EXIT", 'run identity:setup', 'if (( deploy_ok == 0 )); then restore_accounts_version; fi', '\ndeploy_ok=1\n', 'bash scripts/require-database-passwords.sh'].map((step) => script.indexOf(step));
+  assert.ok(order.every((place, index) => place > (order[index - 1] ?? 0)), order.join());
+  assert.match(await readRepoFile('infra/compose.production.yml'), /POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256/);
+});
+
+test('public files never name the server address or its operator account', async () => {
+  for (const file of ['docs/RACKZAR-CLOUDFLARE-DEPLOYMENT.md', 'docs/SERVER-HARDENING.md']) {
+    const text = await readRepoFile(file);
+    assert.doesNotMatch(text, /veycord-admin|id_ed25519/, file);
+    // Private, loopback and documentation ranges are fine.
+    const addresses = (text.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) ?? []).filter((ip) => !/^(?:10|127|0|192\.168|172\.(?:1[6-9]|2\d|3[01])|192\.0\.2|198\.51\.100|203\.0\.113)\./.test(ip));
+    assert.deepEqual(addresses, [], file);
+  }
+});
+
+test('any failure after the accounts version is read puts that version back', async () => {
+  const script = await readRepoFile('scripts/deploy-trial-app-update.sh');
+  const part = script.slice(script.indexOf('accounts_sql() {'), script.indexOf('# Apply additive telemetry'));
+  const run = (version: string, ending: string) => spawnSync('bash', ['-c', `set -Eeuo pipefail\nstub() { echo "$*" >&2; echo ${version}; }\nCOMPOSE=(stub)\n${part}\n${ending}`], { encoding: 'utf8' });
+  const failed = run('12', 'false');
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /DELETE FROM sentinel_identity\.schema_version WHERE version > 12/);
+  assert.doesNotMatch(run('12', 'true').stderr, /DELETE/);
+  assert.match(run('10', 'true').stderr, /no migration was run/);
 });

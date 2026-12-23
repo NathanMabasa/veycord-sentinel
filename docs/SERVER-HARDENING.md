@@ -1,6 +1,6 @@
 # VPS hardening runbook (Phase 1)
 
-Operator runbook for the Rackzar VPS that hosts `app.veycordsentinel.com`. Run each part from an SSH session as `veycord-admin`. Paste the **Check** output into the deployment record; a part is done only when its check passes.
+Operator runbook for the Rackzar VPS that hosts `app.veycordsentinel.com`. **Before pasting anything, replace `OPERATOR` with the name of your own administrator account on the server.** Pasting `AllowUsers OPERATOR` unchanged locks you out. Run each part from an SSH session as that account. Paste the **Check** output into the deployment record; a part is done only when its check passes.
 
 Scope: the host, Docker, SSH, patching, firewall, audit logging and off-server backups. Cloudflare WAF, rate rules and the origin-auth header are Phase 2 (see the end of this file).
 
@@ -21,7 +21,7 @@ LoginGraceTime 30
 X11Forwarding no
 AllowAgentForwarding no
 AllowTcpForwarding no
-AllowUsers veycord-admin
+AllowUsers OPERATOR
 EOF
 sudo sshd -t && sudo systemctl reload ssh
 ```
@@ -98,8 +98,8 @@ sudo tee /etc/audit/rules.d/60-veycord.rules >/dev/null <<'EOF'
 -w /etc/group -p wa -k identity
 -w /etc/docker/ -p wa -k docker
 -w /etc/cloudflared/ -p wa -k cloudflared
--w /home/veycord-admin/veycord-trial/source/.env.runtime -p wa -k veycord-secrets
--w /home/veycord-admin/veycord-trial/source/.env.ops -p rwa -k veycord-secrets
+-w /home/OPERATOR/veycord-trial/source/.env.runtime -p wa -k veycord-secrets
+-w /home/OPERATOR/veycord-trial/source/.env.ops -p rwa -k veycord-secrets
 EOF
 sudo augenrules --load
 ```
@@ -130,7 +130,7 @@ getent group docker
 sudo docker ps --format '{{.Names}} {{.Status}}'
 ```
 
-Expected: `true`, `veycord-admin` is **not** in the `docker` group (membership is root-equivalent; keep using `sudo docker`), and both containers healthy.
+Expected: `true`, `OPERATOR` is **not** in the `docker` group (membership is root-equivalent; keep using `sudo docker`), and both containers healthy.
 
 ## Part 5: encrypted off-server backups
 
@@ -196,7 +196,7 @@ sudo tee /usr/local/sbin/veycord-backup >/dev/null <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-source_dir=/home/veycord-admin/veycord-trial/source
+source_dir=/home/OPERATOR/veycord-trial/source
 local_dir=/var/backups/veycord
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 dump="$local_dir/veycord-$stamp.dump"
@@ -329,7 +329,7 @@ Memory and disk are shared by everything on the server, so each application need
 - [ ] Part 1: `sshd -T` and `ss` output pasted, new-session login tested
 - [ ] Part 2: unattended-upgrades enabled and the stack recovered after one reboot
 - [ ] Part 3: fail2ban jail and audit rules loaded
-- [ ] Part 4: Docker `live-restore` on, `veycord-admin` not in `docker` group
+- [ ] Part 4: Docker `live-restore` on, `OPERATOR` not in `docker` group
 - [ ] Part 5: one backup in R2, delete refused by the lock, private key only in the password manager
 - [ ] Part 5.4: one restore drill passed and recorded
 - [ ] Part 6: uptime alert received at least once in a test

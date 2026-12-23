@@ -178,6 +178,8 @@ function boundedString(
     value.length <= max &&
     // PostgreSQL text and jsonb refuse NUL, so it must be a client error here, not a retryable storage failure.
     !value.includes("\u0000") &&
+    // jsonb also refuses half of a surrogate pair.
+    !/\p{Surrogate}/u.test(value) &&
     (!required || value.trim().length > 0)
   );
 }

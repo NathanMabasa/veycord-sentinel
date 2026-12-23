@@ -25,7 +25,9 @@ export function makeIdentity(config: IdentityConfig, pool: Pool, options: Identi
       url.hash = new URLSearchParams({ 'confirm-email': token }).toString()
       // Resends cannot flood an inbox: one every 5 minutes and 5 a day per account.
       if (!(await pool.query<{ ok: boolean }>('SELECT sentinel_identity.claim_verification_send($1) AS ok', [user.email])).rows[0]?.ok) return
-      await options.mailer!.send(user.email, url.toString())
+      // Not awaited: a slow or failing mail service would otherwise answer differently for an address that has a sign-up
+      // waiting, which reveals it. The failure is recorded for the operator instead.
+      void options.mailer!.send(user.email, url.toString()).catch(() => pool.query('INSERT INTO sentinel_identity.security_audit(action,user_id,success) VALUES($1,$2,false)', ['sign-up.confirmation_email', user.id])).catch(() => undefined)
     },
     // Runs once the link's signature is valid and before the address is marked confirmed. Only a pending self-service
     // account, whose confirmation is bound to the browser that signed up, keeps its sign-up password. For any other

@@ -50,7 +50,7 @@ export async function exerciseCollectorIntegration(admin:Pool,runtimeUrl:string,
     assert.equal(audit.actor,'collector');assert.equal(audit.resource_id,credential.id);assert.equal(audit.details.collectorId,credential.id)
     assert.ok(!JSON.stringify(audit).includes(credential.token))
     for(const path of ['/api/private/v1/summary','/api/private/v1/cases']) assert.equal((await gateway.fetch(new Request('http://localhost'+path,{headers:{authorization:`Bearer ${credential.token}`}}))).status,401)
-    assert.equal((await send({events:[{...event,eventId:'spoofed',source:'other-source'}]})).status,400)
+    assert.equal((await send({events:[{...event,eventId:'spoofed',source:'other-source'}]})).status,403)
     assert.equal((await send({events:[event],workspaceId:randomUUID()})).status,400)
     assert.equal((await send(undefined,newCollectorToken())).status,401)
     const routedEvent={...event,eventId:'tenant-routing-cross-gateway'}

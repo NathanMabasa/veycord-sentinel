@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Veycord Sentinel
  * Description: Keep a small local WordPress activity log, or connect selected security events to your own Veycord Sentinel workspace.
- * Version: 0.1.0
+ * Version: 0.1.1
  * Requires at least: 6.4
  * Requires PHP: 7.4
  * License: GPL-3.0-or-later
@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'VEYCORD_SENTINEL_PLUGIN_VERSION', '0.1.0' );
+define( 'VEYCORD_SENTINEL_PLUGIN_VERSION', '0.1.1' );
 define( 'VEYCORD_SENTINEL_OPTION', 'veycord_sentinel_settings' );
 define( 'VEYCORD_SENTINEL_HISTORY_OPTION', 'veycord_sentinel_local_history' );
 define( 'VEYCORD_SENTINEL_QUEUE_OPTION', 'veycord_sentinel_event_queue' );
@@ -245,7 +245,7 @@ function veycord_sentinel_render_settings_page() {
 			<p role="status"><?php echo esc_html( $status['last_error'] ); ?></p>
 		<?php endif; ?>
 		<?php if ( ! empty( $status['dropped'] ) ) : ?>
-			<p><?php printf( esc_html__( 'Events dropped because the queue was full or busy: %d. These events cannot be recovered from the plugin.', 'veycord-sentinel' ), absint( $status['dropped'] ) ); ?></p>
+			<p><?php printf( esc_html__( 'Events dropped because the queue was full or busy, or because Sentinel could not accept them: %d. These events cannot be recovered from the plugin.', 'veycord-sentinel' ), absint( $status['dropped'] ) ); ?></p>
 		<?php endif; ?>
 		<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post">
 			<input type="hidden" name="action" value="veycord_sentinel_test">
@@ -267,7 +267,7 @@ function veycord_sentinel_render_settings_page() {
 			</form>
 		<?php endif; ?>
 		<p><?php echo esc_html__( 'Standalone mode includes a recent activity list and simple counts. Connecting to Sentinel adds its workspace-wide event search, authored security checks, findings, and investigation cases. Those features use the private Sentinel installation; this plugin does not add them locally.', 'veycord-sentinel' ); ?></p>
-		<p><?php echo esc_html__( 'WordPress Cron sends queued batches when the site is visited. Low-traffic sites should configure a real system scheduler. The queue holds at most 100 events; overflow is dropped and shown as a count.', 'veycord-sentinel' ); ?></p>
+		<p><?php echo esc_html__( 'WordPress Cron sends queued batches when the site is visited. Low-traffic sites should configure a real system scheduler. The queue holds at most 100 events; when it is full, the oldest failed sign-ins are dropped first and shown as a count.', 'veycord-sentinel' ); ?></p>
 	</div>
 	<?php
 }
@@ -345,18 +345,17 @@ function veycord_sentinel_queue_event( $event_name, $severity, $category, $actio
 			$history = get_option( VEYCORD_SENTINEL_HISTORY_OPTION, array() );
 			$history = is_array( $history ) ? $history : array();
 			$history[] = $event;
-			update_option( VEYCORD_SENTINEL_HISTORY_OPTION, array_slice( $history, -VEYCORD_SENTINEL_MAX_QUEUE ), false );
+			update_option( VEYCORD_SENTINEL_HISTORY_OPTION, veycord_sentinel_make_room( $history ), false );
 		}
 		if ( $send_enabled ) {
 			$queue = get_option( VEYCORD_SENTINEL_QUEUE_OPTION, array() );
 			$queue = is_array( $queue ) ? $queue : array();
-			if ( count( $queue ) >= VEYCORD_SENTINEL_MAX_QUEUE ) {
+			$event['source'] = $config['source'];
+			$queue[] = $event;
+			if ( count( $queue ) > VEYCORD_SENTINEL_MAX_QUEUE ) {
 				veycord_sentinel_increment_dropped();
-			} else {
-				$event['source'] = $config['source'];
-				$queue[] = $event;
-				update_option( VEYCORD_SENTINEL_QUEUE_OPTION, $queue, false );
 			}
+			update_option( VEYCORD_SENTINEL_QUEUE_OPTION, veycord_sentinel_make_room( $queue ), false );
 		}
 	} finally {
 		delete_option( VEYCORD_SENTINEL_QUEUE_LOCK );
@@ -364,6 +363,24 @@ function veycord_sentinel_queue_event( $event_name, $severity, $category, $actio
 	if ( $send_enabled ) {
 		veycord_sentinel_schedule_flush( 60 );
 	}
+}
+
+/**
+ * Anyone can cause failed sign-ins, so the oldest of those make room first. Otherwise a flood of them
+ * could push out the one record that matters, such as a new account or plugin.
+ */
+function veycord_sentinel_make_room( $events ) {
+	while ( count( $events ) > VEYCORD_SENTINEL_MAX_QUEUE ) {
+		$oldest = 0;
+		foreach ( $events as $index => $event ) {
+			if ( isset( $event['attributes']['action'] ) && 'login_failed' === $event['attributes']['action'] ) {
+				$oldest = $index;
+				break;
+			}
+		}
+		array_splice( $events, $oldest, 1 );
+	}
+	return $events;
 }
 
 function veycord_sentinel_acquire_lock( $name, $attempts = 1 ) {
@@ -378,6 +395,13 @@ function veycord_sentinel_acquire_lock( $name, $attempts = 1 ) {
 		usleep( 10000 );
 	}
 	return false;
+}
+
+function veycord_sentinel_set_batch_size( $size ) {
+	$status = get_option( VEYCORD_SENTINEL_STATUS_OPTION, array() );
+	$status = is_array( $status ) ? $status : array();
+	$status['batch'] = absint( $size );
+	update_option( VEYCORD_SENTINEL_STATUS_OPTION, $status, false );
 }
 
 function veycord_sentinel_increment_dropped() {
@@ -403,7 +427,9 @@ function veycord_sentinel_flush_queue() {
 		if ( is_wp_error( $config ) || ! is_array( $queue ) || empty( $queue ) ) {
 			return;
 		}
-		$batch = array_slice( $queue, 0, VEYCORD_SENTINEL_MAX_QUEUE );
+		$status = get_option( VEYCORD_SENTINEL_STATUS_OPTION, array() );
+		$size  = is_array( $status ) && ! empty( $status['batch'] ) ? absint( $status['batch'] ) : VEYCORD_SENTINEL_MAX_QUEUE;
+		$batch = array_slice( $queue, 0, $size );
 		$result = wp_remote_post(
 			$config['url'],
 			array(
@@ -433,7 +459,17 @@ function veycord_sentinel_flush_queue() {
 			if ( in_array( $code, array( 408, 429, 500, 502, 503, 504 ), true ) ) {
 				veycord_sentinel_schedule_flush( veycord_sentinel_retry_delay( $result ) );
 			}
-			return;
+			if ( 400 !== $code ) {
+				return;
+			}
+			// One bad event spoils its batch. Smaller batches find it, so only that event is given up.
+			if ( count( $batch ) > 1 ) {
+				veycord_sentinel_set_batch_size( (int) ceil( count( $batch ) / 2 ) );
+				veycord_sentinel_schedule_flush( 10 );
+				return;
+			}
+			veycord_sentinel_set_batch_size( 0 );
+			veycord_sentinel_increment_dropped();
 		}
 		$sent_ids = array_column( $batch, 'eventId' );
 		$remaining = $queue;
@@ -451,8 +487,10 @@ function veycord_sentinel_flush_queue() {
 		}
 		$status = get_option( VEYCORD_SENTINEL_STATUS_OPTION, array() );
 		$status = is_array( $status ) ? $status : array();
-		$status['last_success'] = gmdate( 'Y-m-d H:i:s' );
-		unset( $status['last_error'] );
+		if ( 202 === $code ) {
+			$status['last_success'] = gmdate( 'Y-m-d H:i:s' );
+			unset( $status['last_error'] );
+		}
 		update_option( VEYCORD_SENTINEL_STATUS_OPTION, $status, false );
 		if ( ! empty( $remaining ) ) {
 			veycord_sentinel_schedule_flush( 60 );

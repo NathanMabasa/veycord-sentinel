@@ -848,3 +848,7 @@
 .workspace-app__content .private-workspace__severity, .workspace-app__content .private-workspace__source-status, .workspace-app__content .private-workspace__case-status { border-radius: 3px; }
 
 .siem-table th, .workspace-app__content .private-workspace__table th { text-transform: none; letter-spacing: 0; font-size: 12px; }
+
+.key-reminders { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-bottom: 20px; padding: 14px 18px; border-left: 3px solid #ff6a00; background: #131b25; color: #e3e9f1; }
+.key-reminders ul { margin: 0; padding: 0; list-style: none; }
+.private-workspace__heading-tools { display: flex; flex-wrap: wrap; gap: 10px; }

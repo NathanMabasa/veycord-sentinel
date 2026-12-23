@@ -9,6 +9,8 @@ services:
       POSTGRES_DB: veycord
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
+      # For new databases. The image otherwise accepts any login from this server without a password.
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
     command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-c", "port=54329", "-c", "password_encryption=scram-sha-256", "-c", "temp_file_limit=1GB", "-c", "max_wal_size=1GB"]
     secrets:
       - postgres_admin_password

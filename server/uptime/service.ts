@@ -5,17 +5,19 @@ import type { CheckResult } from './checker.js'
 export const MAX_PARALLEL_CHECKS = 20
 
 /** The checker's only door: one question in, one small answer out. It holds no database login, key or customer data. */
-export function createCheckerApp(check: (url: string, trial: boolean) => Promise<CheckResult>) {
+export function createCheckerApp(check: (url: string, trial: boolean, group: string) => Promise<CheckResult>) {
   const app = new Hono()
   let running = 0
   app.post('/check', bodyLimit({ maxSize: 2048, onError: c => c.json({ error: 'too_large' }, 413) }), async c => {
     // A web page can post text/plain across origins without permission, but not JSON.
     if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'invalid' }, 415)
-    const body = await c.req.json().catch(() => null) as { url?: unknown; trial?: unknown } | null
+    const body = await c.req.json().catch(() => null) as { url?: unknown; trial?: unknown; group?: unknown } | null
     if (typeof body?.url !== 'string') return c.json({ error: 'invalid' }, 400)
+    const group = body.group ?? ''
+    if (typeof group !== 'string' || group.length > 64) return c.json({ error: 'invalid' }, 400)
     if (running >= MAX_PARALLEL_CHECKS) return c.json({ error: 'busy' }, 503)
     running += 1
-    try { return c.json(await check(body.url, body.trial === true)) } finally { running -= 1 }
+    try { return c.json(await check(body.url, body.trial === true, group)) } finally { running -= 1 }
   })
   app.notFound(c => c.json({ error: 'not_found' }, 404))
   app.onError((_error, c) => c.json({ error: 'failed' }, 500))

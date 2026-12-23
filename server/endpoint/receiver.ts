@@ -13,6 +13,8 @@ export const LOG_BODY_READS_PER_WORKSPACE = 4
 export const ENROL_BODY_READS = 4
 export const ENROLMENTS_PER_MINUTE = { network: 5, wideNetwork: 15, everyone: 30 } as const
 const BODY_READ_TIMEOUT_MS = 10_000
+// Enrolment is small and needs no key, so a stalled one gives its place back quickly.
+const ENROL_READ_TIMEOUT_MS = 3_000
 const MINUTE_MS = 60_000
 const MAX_TRACKED = 10_000
 
@@ -63,7 +65,7 @@ export function createEndpointReceiver(store: EndpointReceiverStore, options: En
     if ((declared !== undefined && Number(declared) > limit) || c.req.header('content-encoding') !== undefined) throw new BodyLimitError()
     if (!/^application\/json\b/i.test(c.req.header('content-type') ?? '')) throw new ValidationError()
     // Program arguments can hold any bytes. A strict decoder would refuse the batch, and the device would resend it forever.
-    return readBoundedJson(c.req.raw, limit, BODY_READ_TIMEOUT_MS, { tolerateInvalidUtf8: true })
+    return readBoundedJson(c.req.raw, limit, limit === MAX_ENROL_BYTES ? ENROL_READ_TIMEOUT_MS : BODY_READ_TIMEOUT_MS, { tolerateInvalidUtf8: true })
   }
   const withBodySlot = async <T>(counter: { held: number }, limit: number, run: () => Promise<T>) => {
     const result = await withSlot(counter, limit, run)

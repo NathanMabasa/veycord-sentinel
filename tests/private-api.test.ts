@@ -136,7 +136,7 @@ class FakeStore implements DataStore {
     if (this.fail) throw new Error("database secret");
     if (id !== FINDING_ID) return null;
     this.triaged.push({ id, status });
-    return { id, eventId: "evt-1", ruleId: "VC-002", ruleVersion: "1.0.0", name: "Synthetic finding", severity: "medium", techniqueId: "T1110", reason: "Synthetic", evidence: [], timestamp: "2026-01-01T00:00:00.000Z", host: "host.example.test", status };
+    return { id, eventId: "evt-1", ruleId: "VC-002", ruleVersion: "1.0.0", name: "Synthetic finding", severity: "medium", techniqueId: "T1110", reason: "Synthetic", evidence: [], timestamp: "2026-01-01T00:00:00.000Z", host: "host.example.test", source: "synthetic-auth", status };
   }
   async attackOrigins(): Promise<{ country: string; count: number }[]> {
     this.calls += 1;
@@ -146,13 +146,17 @@ class FakeStore implements DataStore {
   async listSourceHealth(): Promise<SourceHealth[]> {
     this.calls += 1;
     if (this.fail) throw new Error("database secret");
-    return [{ source: "synthetic-auth", eventsLast24Hours: 2, lastReceivedAt: "2026-12-12T10:00:00.000Z", credentialStatus: "active" }];
+    return [{ source: "synthetic-auth", eventsLast24Hours: 2, lastReceivedAt: "2026-12-12T10:00:00.000Z", credentialStatus: "active", credentialExpiresAt: "2027-01-01T00:00:00.000Z" }];
   }
   async listCases(_limit: number): Promise<StoredCase[]> {
     this.calls += 1;
     if (this.fail) throw new Error("database secret");
     return [];
   }
+  threshold = 5;
+  async practiceAttack(): Promise<StoredFinding> { return (await this.updateFindingStatus(FINDING_ID, "new"))!; }
+  async failedSignInThreshold() { return this.threshold; }
+  async setFailedSignInThreshold(threshold: number) { if (threshold === 25) return false; this.threshold = threshold; return true; }
   async listMembers() { return []; }
   async listCollectorSources() { return []; }
   async issueCollectorSource(input: { source:string; tokenHash:string; ttlHours:number; id:string }) {
@@ -581,7 +585,7 @@ test("rule catalog is authenticated, bounded, non-executable, uncached, and reje
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
   const { data } = await response.json();
-  assert.equal(data.length, 6);
+  assert.equal(data.length, 7);
   assert.ok(data.every((rule: Record<string, unknown>) => rule.version === "1.0.0" && !("matches" in rule)));
   assert.equal(store.calls, 0);
   for (let index = 0; index < 59; index++) await api.fetch(request("/api/private/v1/rules", { headers: auth }));
@@ -687,4 +691,30 @@ test("findings can be triaged with a status-only body and nothing else", async (
   assert.equal(failed.status, 503);
   assert.doesNotMatch(await failed.text(), /database secret/);
   assert.equal(store.triaged.length, 1);
+});
+
+test("the practice attack and the failed sign-in limit accept only their exact requests", async () => {
+  const store = new FakeStore();
+  const withoutAccounts = createPrivateApi({ store, token: TOKEN });
+  assert.equal((await withoutAccounts.fetch(request("/api/private/v1/practice-attack", { method: "POST", headers: auth }))).status, 404);
+  const api = createPrivateApi({ store, token: TOKEN, manageCollector: async () => true });
+  const change = (body: unknown, extra: RequestInit = {}) => api.fetch(request("/api/private/v1/detection-settings", { ...json(body), method: "PATCH", ...extra }));
+  for (const body of [{}, null, [], { failedSignInThreshold: "10" }, { failedSignInThreshold: 4 }, { failedSignInThreshold: 26 }, { failedSignInThreshold: 5.5 }, { failedSignInThreshold: 10, workspaceId: "other" }]) {
+    assert.equal((await change(body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal(store.threshold, 5);
+  assert.equal((await change({ failedSignInThreshold: 10 })).status, 200);
+  assert.equal(store.threshold, 10);
+  assert.equal((await change({ failedSignInThreshold: 25 })).status, 409);
+  const foreign = { headers: { ...auth, Origin: "https://foreign.example", "Content-Type": "application/json" } };
+  assert.equal((await change({ failedSignInThreshold: 6 }, foreign)).status, 403, "another site cannot change the limit");
+  assert.equal(store.threshold, 10);
+});
+
+test("half a surrogate pair is refused, because the database can never store it", async () => {
+  const api = createPrivateApi({ store: new FakeStore(), token: TOKEN });
+  const event = { eventId: "broken-1", timestamp: new Date().toISOString(), event: "Text", source: "shop", host: "shop", severity: "low" };
+  const send = (item: unknown) => api.fetch(request("/api/private/v1/events", json({ events: [item] })));
+  assert.equal((await send({ ...event, attributes: { note: "\ud800" } })).status, 400);
+  assert.equal((await send({ ...event, attributes: { note: "fine \u{1f600}" } })).status, 202);
 });

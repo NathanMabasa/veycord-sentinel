@@ -17,7 +17,7 @@ const publicGuides = ['WEB-APP-INTEGRATION.md', 'WORDPRESS-INTEGRATION.md', 'OSV
 await mkdir(path.join(clientDirectory, 'docs'), { recursive: true })
 for (const guide of publicGuides) await copyFile(path.resolve('docs', guide), path.join(clientDirectory, 'docs', guide))
 // Built from the committed plugin source so the published download always matches what is reviewed in Git.
-const wordpressDownloadPath = path.join(clientDirectory, 'downloads', 'veycord-sentinel-wordpress-0.1.0.zip')
+const wordpressDownloadPath = path.join(clientDirectory, 'downloads', 'veycord-sentinel-wordpress-0.1.1.zip')
 await mkdir(path.dirname(wordpressDownloadPath), { recursive: true })
 await writeFile(wordpressDownloadPath, await zipDirectory('integrations/wordpress/veycord-sentinel', 'veycord-sentinel'))
 types['.md'] = 'text/markdown; charset=utf-8'

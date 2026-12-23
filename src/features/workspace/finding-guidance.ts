@@ -48,6 +48,12 @@ const guidance: Record<string, FindingGuidance> = {
     nextSteps: ["Confirm the package and version in the deployed build.", "Review the scanner and vendor guidance for a fix or mitigation.", "Check the catalog version and retrieval time in the evidence."],
     benignReasons: ["The scanned dependency is not present in the deployed build", "A vendor backported a fix without changing the displayed version"],
   },
+  "VC-008": {
+    meaning: "Several sign-ins failed on the same app within five minutes. Veycord counted them for you.",
+    whyItMatters: "Someone may be guessing a password. It can also be a person who forgot theirs, or an app with an old password saved.",
+    nextSteps: ["If this was you testing, resolve it.", "If not, check in your app whether a sign-in worked straight afterwards."],
+    benignReasons: ["Someone who forgot their password", "An app or service still using an old password"],
+  },
   "VC-WEB-001": {
     meaning: "A web server started a child process outside the baseline supplied by your host source.",
     whyItMatters: "Unexpected activity under a web worker may deserve a review of the process tree.",

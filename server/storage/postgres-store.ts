@@ -8,6 +8,7 @@ import type {
   DataStore,
   DetectionMatch,
   EventInput,
+  IngestResult,
   EventQuery,
   PageResult,
   WorkspaceAnalytics,
@@ -42,6 +43,7 @@ import { COLLECTOR_SOURCE_PATTERN } from '../collector-contract.js'
 import { endpointCondition } from '../endpoint/condition.js'
 import type { CheckResult } from '../uptime/checker.js'
 import { isCheckReason } from '../uptime/reasons.js'
+import { FAILED_SIGN_IN_WINDOW_MINUTES, failedSignInRule } from '../detections.js'
 
 const MAX_BATCH = 200
 const MAX_BATCH_BYTES = 1_048_576
@@ -74,9 +76,12 @@ export class StorageOperationError extends Error {
   }
 }
 
+/** The key is valid, but it was made for another app. The sender must keep its events and fix its settings. */
+export class CollectorSourceError extends StoreInputError {}
+
 export class StoreQuotaError extends Error {
-  constructor() {
-    super('Workspace quota exceeded')
+  constructor(message = 'Workspace capacity reached') {
+    super(message)
     this.name = 'StoreQuotaError'
   }
 }
@@ -101,6 +106,30 @@ type PgEventRow = {
   raw: string | null
 }
 
+/** One app may fill this much of a workspace while other apps are connected. */
+const SOURCE_SHARE = 0.8
+/**
+ * Anyone can cause failed sign-ins through a customer's own login form, so they must not fill the workspace. Past half
+ * full, only as many are kept as a finding needs. Past three quarters, those an existing finding covers are not kept
+ * either. An attack without a finding is always kept, or filling the space would switch the detection off.
+ */
+const THIN_SIGN_INS_AT = 0.5
+const COVERED_SIGN_INS_AT = 0.75
+const isFailedSignIn = ({ outcome, attributes }: EventInput) => String(attributes?.category).toLowerCase() === 'authentication' && attributes?.failureCount == null
+  && (['failure', 'failed', 'denied'].includes(String(outcome).toLowerCase()) || String(attributes?.action).toLowerCase() === 'login_failed')
+/** Must match the index condition in db/migrations/015_failed_sign_ins.sql. The alias is a constant, never input. */
+const failedSignIn = (alias: 'e' | 'p' | 'o') => `lower(${alias}.attributes->>'category') = 'authentication'
+  AND (lower(${alias}.outcome) IN ('failure','failed','denied') OR lower(${alias}.attributes->>'action') = 'login_failed')
+  AND ${alias}.attributes->>'failureCount' IS NULL`
+/** An open finding covers an hour around its event, a resolved one only its own window. Arguments are constants, never input. */
+const coveredByFinding = (source: string, time: string, minutes: string, rule: string) => `EXISTS (
+  SELECT 1 FROM events o JOIN findings f ON f.workspace_id = o.workspace_id AND f.event_uuid = o.id AND f.rule_id = ${rule}
+   WHERE o.workspace_id = $1 AND o.source = ${source} AND ${failedSignIn('o')}
+     AND o.timestamp BETWEEN ${time} - interval '1 hour' AND ${time} + interval '1 hour'
+     AND (f.status <> 'resolved' OR o.timestamp BETWEEN ${time} - make_interval(mins => ${minutes}) AND ${time} + make_interval(mins => ${minutes})))`
+/** Capitals and a space cannot appear in a real source key, so practice never meets real activity. */
+const PRACTICE_SOURCE = 'Practice app'
+
 type PgFindingRow = {
   id: string
   rule_id: string
@@ -114,6 +143,7 @@ type PgFindingRow = {
   event_id: string
   timestamp: Date
   host: string
+  source: string
 }
 
 type PgCaseRow = {
@@ -258,6 +288,7 @@ function findingFromRow(row: PgFindingRow): StoredFinding {
     eventId: row.event_id,
     timestamp: row.timestamp.toISOString(),
     host: row.host,
+    source: row.source,
     status: row.status,
   }
 }
@@ -476,7 +507,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
     })
   }
 
-  async ingest(events: EventInput[], matches: DetectionMatch[][]): Promise<{ accepted: number; duplicates: number; findings: number }> {
+  async ingest(events: EventInput[], matches: DetectionMatch[][]): Promise<IngestResult> {
     return this.ingestBatch(events, matches)
   }
 
@@ -485,7 +516,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
     return this.ingestBatch(events, matches, hash)
   }
 
-  private async ingestBatch(events: EventInput[], matches: DetectionMatch[][], collectorHash?: string): Promise<{ accepted: number; duplicates: number; findings: number }> {
+  private async ingestBatch(events: EventInput[], matches: DetectionMatch[][], collectorHash?: string): Promise<IngestResult> {
     if (!Array.isArray(events) || events.length > MAX_BATCH || !Array.isArray(matches) || matches.length !== events.length) throw new StoreInputError()
     let batchBytes = 0
     let batchFindingCount = 0
@@ -502,70 +533,180 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
       batchBytes += Buffer.byteLength(JSON.stringify(matches[index]), 'utf8')
     })
     if (batchBytes > MAX_BATCH_BYTES || batchFindingCount > MAX_BATCH_FINDINGS) throw new StoreInputError()
-    return this.withWorkspace(async (client) => {
-      await this.lockWorkspaceWrites(client)
-      let collectorId: string | undefined
-      if (collectorHash) {
-        const credential = (await client.query<{ id: string; source: string }>(
-          `SELECT id, source FROM collector_credentials WHERE workspace_id=$1 AND token_hash=$2
-             AND revoked_at IS NULL AND expires_at > clock_timestamp() FOR SHARE`, [this.workspaceId, collectorHash],
-        )).rows[0]
-        if (!credential) throw new CollectorDeniedError()
-        if (events.some(event => event.source !== credential.source)) throw new StoreInputError()
-        collectorId = credential.id
+    return this.withWorkspace(client => this.storeBatch(client, events, matches, collectorHash))
+  }
+
+  private async storeBatch(client: PoolClient, events: EventInput[], matches: DetectionMatch[][], collectorHash?: string): Promise<IngestResult> {
+    await this.lockWorkspaceWrites(client)
+    let collectorId: string | undefined
+    let collectorSource: string | undefined
+    if (collectorHash) {
+      const credential = (await client.query<{ id: string; source: string }>(
+        `SELECT id, source FROM collector_credentials WHERE workspace_id=$1 AND token_hash=$2
+           AND revoked_at IS NULL AND expires_at > clock_timestamp() FOR SHARE`, [this.workspaceId, collectorHash],
+      )).rows[0]
+      if (!credential) throw new CollectorDeniedError()
+      if (events.some(event => event.source !== credential.source)) throw new CollectorSourceError()
+      collectorId = credential.id
+      // With other apps connected, one key may fill four fifths of the space, so a stolen one cannot silence the rest.
+      const shared = await client.query(`SELECT 1 FROM collector_credentials WHERE workspace_id=$1 AND source<>$2 AND revoked_at IS NULL AND expires_at > clock_timestamp() LIMIT 1`, [this.workspaceId, credential.source])
+      if (shared.rowCount) collectorSource = credential.source
+    }
+    const limits = await this.getWorkspaceLimits(client)
+    const usage = await client.query<{ event_count: string; event_bytes: string; source_count: string; source_bytes: string }>(
+      `SELECT count(*) AS event_count, COALESCE(sum(quota_bytes), 0) AS event_bytes, count(*) FILTER (WHERE source = $2) AS source_count,
+              COALESCE(sum(quota_bytes) FILTER (WHERE source = $2), 0) AS source_bytes FROM events WHERE workspace_id = $1`,
+      [this.workspaceId, collectorSource ?? null],
+    )
+    let eventCount = Number(usage.rows[0].event_count)
+    let eventBytes = Number(usage.rows[0].event_bytes)
+    const sourceCount = Number(usage.rows[0].source_count)
+    const sourceBytes = Number(usage.rows[0].source_bytes)
+    let accepted = 0
+    let duplicates = 0
+    let findings = 0
+    let acceptedBytes = 0
+    let skipped = 0
+    const stored: string[] = []
+    for (let index = 0; index < events.length; index += 1) {
+      const input = events[index]
+      const fullness = Math.max(eventCount / limits.maxEvents, eventBytes / limits.maxEventBytes)
+      if (collectorId && fullness >= THIN_SIGN_INS_AT && isFailedSignIn(input) && await this.enoughFailedSignIns(client, input, fullness >= COVERED_SIGN_INS_AT)) {
+        skipped += 1
+        continue
       }
-      const limits = await this.getWorkspaceLimits(client)
-      const usage = await client.query<{ event_count: string; event_bytes: string }>(
-        `SELECT count(*) AS event_count, COALESCE(sum(quota_bytes), 0) AS event_bytes FROM events WHERE workspace_id = $1`,
-        [this.workspaceId],
+      const inserted = await client.query<{ id: string; quota_bytes: string }>(
+        `INSERT INTO events (id, workspace_id, event_id, timestamp, event, source, host, event_user, src_ip, severity, outcome, attributes, raw, src_country, quota_bytes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14,
+           octet_length(jsonb_build_object(
+             'eventId', $3::varchar,
+             'timestamp', to_char($4 AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+             'event', $5::varchar, 'source', $6::varchar, 'host', $7::varchar, 'user', $8::varchar, 'srcIp', $9::varchar,
+             'severity', $10::varchar, 'outcome', $11::varchar, 'attributes', $12::jsonb, 'raw', $13::text
+           )::text))
+         ON CONFLICT (workspace_id, source, event_id) DO NOTHING
+         RETURNING id, quota_bytes`,
+        [randomUUID(), this.workspaceId, input.eventId, input.timestamp, input.event, input.source, input.host,
+          input.user ?? null, input.srcIp ?? null, input.severity, input.outcome ?? null,
+          JSON.stringify(input.attributes ?? {}), input.raw ?? null, this.resolveCountry(input.srcIp)],
       )
-      let eventCount = Number(usage.rows[0].event_count)
-      let eventBytes = Number(usage.rows[0].event_bytes)
-      let accepted = 0
-      let duplicates = 0
-      let findings = 0
-      let acceptedBytes = 0
-      for (let index = 0; index < events.length; index += 1) {
-        const input = events[index]
-        const inserted = await client.query<{ id: string; quota_bytes: string }>(
-          `INSERT INTO events (id, workspace_id, event_id, timestamp, event, source, host, event_user, src_ip, severity, outcome, attributes, raw, src_country, quota_bytes)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14,
-             octet_length(jsonb_build_object(
-               'eventId', $3::varchar,
-               'timestamp', to_char($4 AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-               'event', $5::varchar, 'source', $6::varchar, 'host', $7::varchar, 'user', $8::varchar, 'srcIp', $9::varchar,
-               'severity', $10::varchar, 'outcome', $11::varchar, 'attributes', $12::jsonb, 'raw', $13::text
-             )::text))
-           ON CONFLICT (workspace_id, source, event_id) DO NOTHING
-           RETURNING id, quota_bytes`,
-          [randomUUID(), this.workspaceId, input.eventId, input.timestamp, input.event, input.source, input.host,
-            input.user ?? null, input.srcIp ?? null, input.severity, input.outcome ?? null,
-            JSON.stringify(input.attributes ?? {}), input.raw ?? null, this.resolveCountry(input.srcIp)],
-        )
-        if (inserted.rowCount === 0) {
-          duplicates += 1
-          continue
-        }
-        const bytes = Number(inserted.rows[0].quota_bytes)
-        if (eventCount + 1 > limits.maxEvents || eventBytes + bytes > limits.maxEventBytes) throw new StoreQuotaError()
-        eventCount += 1
-        eventBytes += bytes
-        acceptedBytes += bytes
-        accepted += 1
-        for (const match of matches[index]) {
-          const finding = await client.query(
-            `INSERT INTO findings (id, workspace_id, event_uuid, rule_id, name, severity, technique_id, reason, evidence, rule_version)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
-             ON CONFLICT (workspace_id, event_uuid, rule_id) DO NOTHING`,
-            [randomUUID(), this.workspaceId, inserted.rows[0].id, match.ruleId, match.name, match.severity,
-              match.techniqueId, match.reason, JSON.stringify(match.evidence), match.ruleVersion ?? null],
-          )
-          findings += finding.rowCount ?? 0
-        }
+      if (inserted.rowCount === 0) {
+        duplicates += 1
+        continue
       }
-      if (accepted > 0) await this.appendAudit(client, 'events.ingested', collectorId ? 'collector' : 'operator-service', collectorId ?? null, { accepted, duplicates, findings, bytes: acceptedBytes, ...(collectorId ? { collectorId } : {}) })
-      return { accepted, duplicates, findings }
+      const bytes = Number(inserted.rows[0].quota_bytes)
+      if (eventCount + 1 > limits.maxEvents || eventBytes + bytes > limits.maxEventBytes) throw new StoreQuotaError()
+      if (collectorSource && (sourceCount + accepted + 1 > limits.maxEvents * SOURCE_SHARE || sourceBytes + acceptedBytes + bytes > limits.maxEventBytes * SOURCE_SHARE)) throw new StoreQuotaError('This app has used its share of the workspace. The rest is kept for your other apps.')
+      eventCount += 1
+      eventBytes += bytes
+      acceptedBytes += bytes
+      accepted += 1
+      stored.push(inserted.rows[0].id)
+      for (const match of matches[index]) {
+        const finding = await client.query(
+          `INSERT INTO findings (id, workspace_id, event_uuid, rule_id, name, severity, technique_id, reason, evidence, rule_version)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
+           ON CONFLICT (workspace_id, event_uuid, rule_id) DO NOTHING`,
+          [randomUUID(), this.workspaceId, inserted.rows[0].id, match.ruleId, match.name, match.severity,
+            match.techniqueId, match.reason, JSON.stringify(match.evidence), match.ruleVersion ?? null],
+        )
+        findings += finding.rowCount ?? 0
+      }
+    }
+    findings += await this.raiseFailedSignIns(client, stored)
+    if (accepted > 0) await this.appendAudit(client, 'events.ingested', collectorId ? 'collector' : 'operator-service', collectorId ?? null, { accepted, duplicates, findings, bytes: acceptedBytes, ...(collectorId ? { collectorId } : {}) })
+    return { accepted, duplicates, findings, ...(skipped ? { skipped } : {}) }
+  }
+
+  private async enoughFailedSignIns(client: PoolClient, input: EventInput, coveredToo: boolean): Promise<boolean> {
+    const result = await client.query<{ enough: boolean }>(
+      `SELECT (SELECT count(*) FROM (SELECT 1 FROM events p WHERE p.workspace_id = $1 AND p.source = $2 AND ${failedSignIn('p')}
+                 AND p.timestamp > $3::timestamptz - make_interval(mins => $4) AND p.timestamp <= $3::timestamptz
+               LIMIT w.failed_sign_in_threshold) counted) >= w.failed_sign_in_threshold
+                OR ($5 AND ${coveredByFinding('$2', '$3::timestamptz', '$4', '$6')}) AS enough FROM workspaces w WHERE w.id = $1`,
+      [this.workspaceId, input.source, input.timestamp, FAILED_SIGN_IN_WINDOW_MINUTES, coveredToo, failedSignInRule.id],
+    )
+    return result.rows[0]?.enough === true
+  }
+
+  /**
+   * One finding per source while failed sign-ins continue, not one per event. An unresolved finding covers the next hour.
+   * A resolved one covers only its own window, so marking a test as expected cannot hide a real attack that follows.
+   * Windows end at each new event: one that arrives late can miss a window that ended after it.
+   */
+  private async raiseFailedSignIns(client: PoolClient, stored: string[]): Promise<number> {
+    let raised = 0
+    // A sender that was offline can deliver several attacks at once. Each round finds the next one that is not covered.
+    while (stored.length > 0 && raised < stored.length) {
+      const found = await this.raiseNextFailedSignIns(client, stored)
+      if (!found) break
+      raised += found
+    }
+    return raised
+  }
+
+  private async raiseNextFailedSignIns(client: PoolClient, stored: string[]): Promise<number> {
+    const reached = await client.query<{ id: string; source: string; threshold: number }>(
+      `SELECT DISTINCT ON (e.source) e.id, e.source, w.failed_sign_in_threshold AS threshold
+         FROM events e JOIN workspaces w ON w.id = e.workspace_id
+        WHERE e.workspace_id = $1 AND e.id = ANY($2::uuid[]) AND ${failedSignIn('e')}
+          AND (SELECT count(*) FROM (
+                SELECT 1 FROM events p WHERE p.workspace_id = $1 AND p.source = e.source AND ${failedSignIn('p')}
+                   AND p.timestamp > e.timestamp - make_interval(mins => $3) AND p.timestamp <= e.timestamp
+                 LIMIT w.failed_sign_in_threshold) counted) >= w.failed_sign_in_threshold
+          AND NOT ${coveredByFinding('e.source', 'e.timestamp', '$3', '$4')}
+        ORDER BY e.source, e.timestamp, e.id`,
+      [this.workspaceId, stored, FAILED_SIGN_IN_WINDOW_MINUTES, failedSignInRule.id],
+    )
+    for (const row of reached.rows) {
+      await client.query(
+        `INSERT INTO findings (id, workspace_id, event_uuid, rule_id, name, severity, technique_id, reason, evidence, rule_version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)`,
+        [randomUUID(), this.workspaceId, row.id, failedSignInRule.id, failedSignInRule.name, failedSignInRule.severity, failedSignInRule.techniqueId, failedSignInRule.rationale,
+          JSON.stringify([`Source: ${row.source}`, `Failed sign-ins: at least ${row.threshold}`, `Time window: ${FAILED_SIGN_IN_WINDOW_MINUTES} minutes`]), failedSignInRule.version],
+      )
+    }
+    return reached.rows.length
+  }
+
+  async practiceAttack(): Promise<StoredFinding> {
+    return this.withWorkspace(async client => {
+      await client.query('SAVEPOINT practice')
+      try {
+        const count = await this.readFailedSignInThreshold(client)
+        const now = Date.now()
+        const events: EventInput[] = Array.from({ length: count }, (_, index) => ({
+          eventId: randomUUID(), timestamp: new Date(now - (count - 1 - index) * 10_000).toISOString(), event: 'A sign-in attempt failed',
+          source: PRACTICE_SOURCE, host: PRACTICE_SOURCE, severity: 'medium', outcome: 'failure', attributes: { category: 'authentication', action: 'login_failed' },
+        }))
+        await this.storeBatch(client, events, events.map(() => []))
+        const result = await client.query<PgFindingRow>(
+          `SELECT f.id, f.rule_id, f.rule_version, f.name, f.severity, f.technique_id, f.reason, f.evidence, f.status,
+                  e.event_id, e.timestamp, e.host, e.source
+             FROM findings f JOIN events e ON e.workspace_id = f.workspace_id AND e.id = f.event_uuid
+            WHERE f.workspace_id = $1 AND e.source = $2`, [this.workspaceId, PRACTICE_SOURCE])
+        if (!result.rows[0]) throw new StorageOperationError()
+        return findingFromRow(result.rows[0])
+      } finally {
+        await client.query('ROLLBACK TO SAVEPOINT practice')
+      }
     })
+  }
+
+  async failedSignInThreshold(): Promise<number> {
+    return this.withWorkspace(client => this.readFailedSignInThreshold(client))
+  }
+
+  private async readFailedSignInThreshold(client: PoolClient): Promise<number> {
+    const row = (await client.query<{ threshold: number }>('SELECT failed_sign_in_threshold AS threshold FROM workspaces WHERE id = $1', [this.workspaceId])).rows[0]
+    if (!row) throw new StorageOperationError()
+    return row.threshold
+  }
+
+  async setFailedSignInThreshold(threshold: number): Promise<boolean> {
+    if (!Number.isInteger(threshold) || threshold < 5 || threshold > 25) throw new StoreInputError()
+    return this.withWorkspace(async client => (await client.query<{ changed: boolean }>(
+      'SELECT public.set_failed_sign_in_threshold($1,$2) AS changed', [threshold, this.actorContext.getStore() ?? null])).rows[0]?.changed ?? false)
   }
 
   async listEvents(query: EventQuery): Promise<PageResult<StoredEvent>> {
@@ -621,7 +762,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
     return this.withWorkspace(async (client) => {
       const result = await client.query<PgFindingRow>(
         `SELECT f.id, f.rule_id, f.rule_version, f.name, f.severity, f.technique_id, f.reason, f.evidence, f.status,
-                e.event_id, e.timestamp, e.host
+                e.event_id, e.timestamp, e.host, e.source
            FROM findings f JOIN events e ON e.workspace_id = f.workspace_id AND e.id = f.event_uuid
           WHERE f.workspace_id = $1 ORDER BY f.created_at DESC, f.id DESC LIMIT $2`,
         [this.workspaceId, limit],
@@ -644,7 +785,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
       }
       const result = await client.query<PgFindingRow>(
         `SELECT f.id, f.rule_id, f.rule_version, f.name, f.severity, f.technique_id, f.reason, f.evidence, f.status,
-                e.event_id, e.timestamp, e.host
+                e.event_id, e.timestamp, e.host, e.source
            FROM findings f JOIN events e ON e.workspace_id = f.workspace_id AND e.id = f.event_uuid
           WHERE f.workspace_id = $1 AND f.id = $2`,
         [this.workspaceId, id],
@@ -845,7 +986,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
 
   async listSourceHealth(): Promise<SourceHealth[]> {
     return this.withWorkspace(async client => {
-      const result = await client.query<{ source: string; events_last_24_hours: number; last_received_at: Date | null; credential_status: SourceHealth['credentialStatus'] }>(`
+      const result = await client.query<{ source: string; events_last_24_hours: number; last_received_at: Date | null; credential_status: SourceHealth['credentialStatus']; credential_expires_at: Date | null }>(`
         WITH recent_events AS (
           SELECT source, count(*)::integer AS events_last_24_hours, max(received_at) AS last_received_at
             FROM events
@@ -857,7 +998,8 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
                    WHEN bool_or(revoked_at IS NULL AND expires_at > statement_timestamp()) THEN 'active'
                    WHEN bool_or(revoked_at IS NULL AND expires_at <= statement_timestamp()) THEN 'expired'
                    ELSE 'revoked'
-                 END AS credential_status
+                 END AS credential_status,
+                 max(expires_at) FILTER (WHERE revoked_at IS NULL) AS credential_expires_at
             FROM collector_credentials
            WHERE workspace_id = $1
            GROUP BY source
@@ -869,7 +1011,8 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
         SELECT names.source,
                COALESCE(events.events_last_24_hours, 0)::integer AS events_last_24_hours,
                events.last_received_at,
-               COALESCE(credentials.credential_status, 'unmanaged') AS credential_status
+               COALESCE(credentials.credential_status, 'unmanaged') AS credential_status,
+               credentials.credential_expires_at
           FROM source_names names
           LEFT JOIN recent_events events USING (source)
           LEFT JOIN credentials USING (source)
@@ -881,6 +1024,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
         eventsLast24Hours: row.events_last_24_hours,
         lastReceivedAt: row.last_received_at?.toISOString() ?? null,
         credentialStatus: row.credential_status,
+        credentialExpiresAt: row.credential_expires_at?.toISOString() ?? null,
       }))
     })
   }
@@ -1053,7 +1197,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
       let linkedFinding: StoredFinding | null = null
       let linkedEvent: StoredEvent | null = null
       if (row.finding_id) {
-        const f = await client.query<PgFindingRow>('SELECT f.id,f.rule_id,f.rule_version,f.name,f.severity,f.technique_id,f.reason,f.evidence,f.status,e.event_id,e.timestamp,e.host FROM findings f JOIN events e ON e.workspace_id=f.workspace_id AND e.id=f.event_uuid WHERE f.workspace_id=$1 AND f.id=$2', [this.workspaceId, row.finding_id])
+        const f = await client.query<PgFindingRow>('SELECT f.id,f.rule_id,f.rule_version,f.name,f.severity,f.technique_id,f.reason,f.evidence,f.status,e.event_id,e.timestamp,e.host,e.source FROM findings f JOIN events e ON e.workspace_id=f.workspace_id AND e.id=f.event_uuid WHERE f.workspace_id=$1 AND f.id=$2', [this.workspaceId, row.finding_id])
         if (f.rows[0]) {
           linkedFinding = findingFromRow(f.rows[0])
           const e = await client.query<PgEventRow>('SELECT e.id,e.event_id,e.timestamp,e.received_at,e.event,e.source,e.host,e.event_user,e.src_ip,e.severity,e.outcome,e.attributes,e.raw FROM events e JOIN findings f ON f.workspace_id=e.workspace_id AND f.event_uuid=e.id WHERE f.workspace_id=$1 AND f.id=$2', [this.workspaceId, row.finding_id])

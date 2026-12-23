@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { UptimeEmail, UptimeSchedule } from '../data-model.js'
 import type { CheckResult } from './checker.js'
 import { isCheckReason } from './reasons.js'
@@ -29,9 +30,9 @@ export function parseCheckResult(value: unknown): CheckResult | null {
 }
 
 export function createCheckerClient(endpoint: URL, fetcher: typeof fetch = fetch) {
-  return async (url: string, trial = false): Promise<CheckResult | null> => {
+  return async (url: string, trial = false, workspaceId = ''): Promise<CheckResult | null> => {
     try {
-      const response = await fetcher(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, trial }), redirect: 'error', signal: AbortSignal.timeout(20_000) })
+      const response = await fetcher(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, trial, group: workspaceId && createHash('sha256').update(`uptime\n${workspaceId}`).digest('hex') }), redirect: 'error', signal: AbortSignal.timeout(20_000) })
       if (!response.ok) { await response.body?.cancel(); return null }
       const reader = response.body?.getReader(), decoder = new TextDecoder()
       if (!reader) return null
@@ -47,7 +48,7 @@ export function createCheckerClient(endpoint: URL, fetcher: typeof fetch = fetch
 
 type Parts = {
   store: UptimeSchedule
-  check: (url: string) => Promise<CheckResult | null>
+  check: (url: string, trial?: boolean, workspaceId?: string) => Promise<CheckResult | null>
   /** How many people were and were not reached. Null when email is not set up. */
   notify: ((email: UptimeEmail) => Promise<{ sent: number; failed: number }>) | null
   alert?: (event: string) => void
@@ -61,7 +62,7 @@ export function createUptimeSchedule({ store, check, notify, alert = () => {} }:
       const due = await store.claimUptimeChecks(BATCH)
       let unanswered = 0, inconclusive = 0
       const outcomes = await Promise.allSettled(due.map(async item => {
-        const result = await check(item.url)
+        const result = await check(item.url, false, item.workspaceId)
         if (!result) unanswered += 1
         else if (result.outcome === 'unknown') inconclusive += 1
         await store.recordUptimeCheck(item, result ?? { outcome: 'unknown' })

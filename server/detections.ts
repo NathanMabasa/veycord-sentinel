@@ -2,13 +2,14 @@ import type { DetectionMatch, EventInput, SeverityLevel } from './data-model.js'
 
 export type RuleMetadata = {
   version: string; owner: string; license: string; status: 'experimental'; origin: 'authored'
-  evaluation: 'single-event'; references: string[]
+  evaluation: 'single-event' | 'multi-event'; references: string[]
 }
 type StarterRule = RuleMetadata & {
   id: string; name: string; severity: SeverityLevel; techniqueId: string
   requiredFields: string[]; rationale: string; falsePositives: string[]
   matches: (event: EventInput) => boolean
 }
+type RuleDescription = Omit<StarterRule, 'matches'>
 const text = (event: EventInput, key: string) => typeof event.attributes?.[key] === 'string' ? String(event.attributes[key]).toLowerCase() : ''
 const is = (event: EventInput, key: string, value: string) => text(event, key) === value
 
@@ -22,19 +23,28 @@ const ruleDefinitions = [
   { version:'1.0.0', id:'VC-006',name:'Audit log cleared',severity:'high',techniqueId:'T1070.001',requiredFields:['category','action'],rationale:'A source reported audit log clearing. Review the actor, authorization, maintenance reason and surrounding activity.',falsePositives:['Authorized maintenance','Lab resets'],matches:e=>is(e,'category','audit') && is(e,'action','cleared') },
 ] satisfies Omit<StarterRule, Exclude<keyof RuleMetadata, 'version'>>[]
 
+const authored = { owner: 'Veycord Sentinel maintainers', license: 'Apache-2.0', status: 'experimental', origin: 'authored' } as const
+
 export const starterRules: readonly StarterRule[] = ruleDefinitions.map(rule => ({
   ...rule,
-  owner: 'Veycord Sentinel maintainers',
-  license: 'Apache-2.0',
-  status: 'experimental',
-  origin: 'authored',
+  ...authored,
   evaluation: 'single-event',
   references: [`https://attack.mitre.org/techniques/${rule.techniqueId.replace('.', '/')}/`],
 }))
 
+export const FAILED_SIGN_IN_WINDOW_MINUTES = 5
+/** Counted in PostgreSQL while events are stored (see raiseFailedSignIns), because one event alone cannot show it. */
+export const failedSignInRule: RuleDescription = {
+  ...authored, version: '1.0.0', id: 'VC-008', name: 'Repeated failed sign-ins', severity: 'medium', techniqueId: 'T1110',
+  evaluation: 'multi-event', requiredFields: ['category', 'outcome'],
+  rationale: `Separate failed sign-ins from one source reached the workspace limit within ${FAILED_SIGN_IN_WINDOW_MINUTES} minutes. This can be password guessing. It does not show which account was targeted or that anyone got in.`,
+  falsePositives: ['Someone who forgot their password', 'An app or device with an old password saved', 'A busy app with ordinary typing mistakes'],
+  references: ['https://attack.mitre.org/techniques/T1110/'],
+}
+
 /** Explicit serialization keeps executable predicates out of the API contract. */
 export function listRuleCatalog() {
-  return starterRules.map(({ matches: _predicate, ...metadata }) => ({
+  return [...starterRules.map(({ matches: _predicate, ...metadata }) => metadata), failedSignInRule].map(metadata => ({
     ...metadata,
     requiredFields: [...metadata.requiredFields],
     falsePositives: [...metadata.falsePositives],

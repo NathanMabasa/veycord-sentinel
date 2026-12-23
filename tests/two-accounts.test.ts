@@ -1,0 +1,286 @@
+import assert from 'node:assert/strict'
+import { createHmac, randomUUID } from 'node:crypto'
+import { execFile as execCallback } from 'node:child_process'
+import { promisify } from 'node:util'
+import { test } from 'node:test'
+import { createGateway } from '../server/gateway.js'
+import { identityFixture } from './helpers/identity-fixture.js'
+
+const execFile = promisify(execCallback)
+function totp(secret: string) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+  let bits = ''
+  for (const letter of secret.replace(/=+$/, '')) bits += alphabet.indexOf(letter).toString(2).padStart(5, '0')
+  const counter = Buffer.alloc(8)
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)))
+  const digest = createHmac('sha1', Buffer.from((bits.match(/.{8}/g) ?? []).map(byte => parseInt(byte, 2)))).update(counter).digest()
+  return String((digest.readUInt32BE(digest[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0')
+}
+
+/**
+ * Two strangers sign up through the public form. Each is an administrator, so nothing but the workspace boundary
+ * stands between them: every route is tried with the other person's identifiers, and the other person's rows are
+ * compared before and after.
+ */
+test('two people who sign up separately can never read or change each other\'s data', { timeout: 120_000 }, async t => {
+  try { await execFile('initdb', ['--version']); await execFile('pg_ctl', ['--version']) } catch {
+    if (process.env.CI || process.env.GITHUB_ACTIONS) throw new Error('PostgreSQL binaries required in CI')
+    t.skip('PostgreSQL binaries unavailable; account isolation not exercised'); return
+  }
+  const fixture = await identityFixture()
+  const { admin, env } = fixture
+  const origin = env.SENTINEL_AUTH_ORIGIN!
+  const gateway = createGateway({ ...env, SENTINEL_COLLECTOR_ENABLED: 'true', SENTINEL_ENDPOINTS_ENABLED: 'true', SENTINEL_OPEN_SIGNUP: 'true', SENTINEL_OPEN_SIGNUP_DAILY_LIMIT: '5',
+    SENTINEL_TURNSTILE_SITE_KEY: 'synthetic_site_key_000000', SENTINEL_TURNSTILE_SECRET: 'synthetic_turnstile_secret_000',
+    SENTINEL_CLOUDFLARE_ACCOUNT_ID: '0123456789abcdef0123456789abcdef', SENTINEL_CLOUDFLARE_EMAIL_TOKEN: 'synthetic-email-token-0000000', SENTINEL_EMAIL_FROM: 'accounts@veycordsentinel.com' })
+  const mail: { to: string; text: string }[] = []
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    const target = input instanceof Request ? input.url : String(input)
+    if (target.startsWith('https://challenges.cloudflare.com/')) return Response.json({ success: true, hostname: new URL(origin).hostname, action: 'signup' })
+    if (target.startsWith('https://api.cloudflare.com/')) { const message = JSON.parse(String(init?.body)); mail.push(message); return Response.json({ success: true, result: { delivered: [message.to] } }) }
+    throw new Error('No outbound request is expected here')
+  }
+  const resetBudgets = () => admin.query('TRUNCATE sentinel_identity."rateLimit",sentinel_identity.request_budget,sentinel_identity.workspace_budget,sentinel_identity.totp_codes_used')
+
+  class Person {
+    cookies = new Map<string, string>()
+    workspace = ''
+    readonly marker = `private-${randomUUID().slice(0, 13)}`
+    ids: Record<string, string> = {}
+    key = ''
+    constructor(readonly name: string) {}
+    async request(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST', workspace: string | null = this.workspace) {
+      const response = await gateway.fetch(new Request(origin + path, { method, headers: {
+        cookie: [...this.cookies].map(pair => pair.join('=')).join('; '), ...(method === 'GET' ? {} : { origin }), ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(workspace ? { 'x-veycord-workspace-id': workspace } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }))
+      for (const cookie of response.headers.getSetCookie()) { const [name, ...value] = cookie.split(';')[0].split('='); this.cookies.set(name, value.join('=')) }
+      return response
+    }
+    async join() {
+      const email = `${this.name}@strangers.example.test`, password = `synthetic-password-${this.name}`
+      const { termsVersion } = (await (await this.request('/api/auth/config')).json()).data
+      assert.equal((await this.request('/api/auth/sign-up/email', { email, name: this.marker, password, workspaceName: this.marker, acceptedTerms: termsVersion, turnstileToken: 'synthetic' })).status, 200)
+      for (let i = 0; i < 100 && !mail.some(item => item.to === email); i++) await new Promise(resolve => setTimeout(resolve, 20))
+      const link = mail.find(item => item.to === email)!.text.match(/https?:\/\/\S+/)![0]
+      assert.equal((await this.request('/api/auth/confirm-email', { token: new URLSearchParams(new URL(link).hash.slice(1)).get('confirm-email') })).status, 200)
+      assert.equal((await this.request('/api/auth/sign-in/email', { email, password })).status, 200)
+      const setup = await (await this.request('/api/auth/two-factor/enable', { password, method: 'totp' })).json()
+      assert.equal((await this.request('/api/auth/two-factor/verify-totp', { code: totp(new URL(setup.totpURI).searchParams.get('secret')!) })).status, 200)
+      const membership = (await admin.query('SELECT m.workspace_id,m.user_id FROM sentinel_identity.memberships m JOIN sentinel_identity."user" u ON u.id=m.user_id WHERE u.email=$1', [email])).rows[0]
+      this.workspace = membership.workspace_id; this.ids.person = membership.user_id
+    }
+    async send(events: Record<string, unknown>[]) {
+      return gateway.fetch(new Request(`${origin}/api/collector/v1/events`, { method: 'POST', headers: { authorization: `Bearer ${this.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ events }) }))
+    }
+    failedSignIn = (index: number) => ({ eventId: `failed-${index}`, timestamp: new Date(Date.now() - 60_000 + index * 1000).toISOString(), event: this.marker, source: 'shop', host: this.marker, severity: 'medium', outcome: 'failure', attributes: { category: 'authentication' } })
+    async fill() {
+      const data = async (response: Response, status: number) => { const body = await response.json(); assert.equal(response.status, status, JSON.stringify(body)); return body.data }
+      const source = await data(await this.request('/api/workspace/v1/sources', { source: 'shop', ttlHours: 2160 }), 201)
+      this.key = source.token; this.ids.source = source.id
+      const sent = await data(await this.send([0, 1, 2, 3, 4].map(this.failedSignIn)), 202)
+      assert.deepEqual(sent, { accepted: 5, duplicates: 0, findings: 1 })
+      this.ids.finding = (await data(await this.request('/api/workspace/v1/findings'), 200))[0].id
+      this.ids.case = (await data(await this.request('/api/workspace/v1/cases', { title: this.marker, note: this.marker, findingId: this.ids.finding }), 201)).id
+      this.ids.guest = `${this.name}-guest@guests.example.test`
+      await data(await this.request('/api/workspace/v1/invitations', { email: this.ids.guest, role: 'admin' }), 201)
+      this.ids.monitor = randomUUID(); this.ids.endpoint = randomUUID()
+      await admin.query('INSERT INTO public.uptime_monitors(id,workspace_id,url,host) VALUES($1,$2,$3,$4)', [this.ids.monitor, this.workspace, `https://${this.marker}.example.test/`, `${this.marker}.example.test`])
+      await admin.query("INSERT INTO public.uptime_alerts(id,workspace_id,monitor_id,kind) VALUES($1,$2,$3,'down')", [this.ids.alert = randomUUID(), this.workspace, this.ids.monitor])
+      await admin.query("INSERT INTO public.endpoints(id,workspace_id,host_name,platform,os_version,agent_version,status) VALUES($1,$2,$3,'macos','macOS 27','5.24.1','pending')", [this.ids.endpoint, this.workspace, this.marker])
+    }
+  }
+  /** Every row the workspace owns, except request counters that its own key moves. */
+  async function rows(workspace: string) {
+    const tables = (await admin.query("SELECT table_schema s, table_name t FROM information_schema.columns WHERE column_name='workspace_id' AND table_schema IN ('public','sentinel_identity') AND table_name NOT IN ('collector_credentials','workspace_budget') ORDER BY 1,2")).rows
+    assert.ok(tables.length >= 14, 'the table scan found too few tables to be trusted')
+    const result: Record<string, string> = {}
+    for (const { s, t: name } of tables) result[`${s}.${name}`] = (await admin.query(`SELECT count(*) || ':' || COALESCE(md5(string_agg(x::text, '|' ORDER BY x::text)),'') AS value FROM ${s}."${name}" x WHERE workspace_id=$1`, [workspace])).rows[0].value
+    result.keys = JSON.stringify((await admin.query('SELECT id,source,expires_at,revoked_at FROM public.collector_credentials WHERE workspace_id=$1 ORDER BY id', [workspace])).rows)
+    result.workspace = JSON.stringify((await admin.query('SELECT * FROM public.workspaces WHERE id=$1', [workspace])).rows)
+    return result
+  }
+  const reads = ['health', 'summary', 'rules', 'analytics', 'attack-origins', 'operations', 'audit', 'events', 'findings', 'source-health', 'cases', 'members', 'sources', 'endpoints', 'uptime', 'detection-settings', 'team']
+
+  try {
+    // A failed deployment removes the newest version's row and applies it again later.
+    await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version = 13')
+    await fixture.setup()
+    await admin.query('TRUNCATE sentinel_identity.open_signup_daily,sentinel_identity.verification_sends')
+    const alice = new Person('alice'), bob = new Person('bob')
+    for (const person of [alice, bob]) { await resetBudgets(); await person.join(); await person.fill() }
+    assert.notEqual(alice.workspace, bob.workspace)
+    const everyRole = [[alice, bob], [bob, alice]] as const
+
+    await t.test('each person sees their own data and nothing of the other\'s', async () => {
+      for (const [me, other] of everyRole) {
+        await resetBudgets()
+        let seen = ''
+        for (const route of reads) {
+          const response = await me.request(`/api/workspace/v1/${route}`)
+          assert.equal(response.status, 200, route)
+          seen += await response.text()
+        }
+        seen += await (await me.request('/api/session/v1')).text()
+        assert.ok(seen.includes(me.marker))
+        for (const secret of [other.marker, other.workspace, other.key, ...Object.values(other.ids)]) assert.ok(!seen.includes(secret))
+      }
+    })
+    await t.test('naming the other workspace is refused on every route, for reading and writing', async () => {
+      const before = await rows(alice.workspace)
+      for (const route of reads) {
+        await resetBudgets()
+        const response = await bob.request(`/api/workspace/v1/${route}`, undefined, 'GET', alice.workspace)
+        assert.equal(response.status, 403, route)
+        assert.ok(!(await response.text()).includes(alice.marker))
+      }
+      const session = await (await bob.request('/api/session/v1', undefined, 'GET', alice.workspace)).json()
+      assert.equal(session.data.role, null)
+      assert.ok(!JSON.stringify(session).includes(alice.marker))
+      assert.deepEqual(await rows(alice.workspace), before)
+    })
+    await t.test('the other person\'s identifiers change nothing and look like unknown ones', async () => {
+      const before = await rows(alice.workspace)
+      const attempts = (ids: Record<string, string>): [string, string, unknown?][] => [
+        ['PATCH', `findings/${ids.finding}`, { status: 'resolved' }], ['PATCH', `cases/${ids.case}`, { note: 'changed', version: 1 }], ['GET', `cases/${ids.case}/report`],
+        ['POST', 'cases', { title: 'Borrowed finding', note: '', findingId: ids.finding }], ['DELETE', `sources/${ids.source}`],
+        ['GET', `endpoints/${ids.endpoint}/processes`], ['POST', `endpoints/${ids.endpoint}/approve`], ['POST', `endpoints/${ids.endpoint}/revoke`],
+        ['DELETE', `uptime/monitors/${ids.monitor}`], ['POST', 'uptime/alerts/read', { newest: ids.alert }],
+        ['POST', 'team/members', { memberId: ids.person, role: 'removed' }], ['POST', 'team/members', { memberId: ids.person, role: 'viewer' }], ['POST', 'team/invitations/cancel', { email: ids.guest }],
+      ]
+      const unknown = attempts({ finding: randomUUID(), case: randomUUID(), source: randomUUID(), endpoint: randomUUID(), monitor: randomUUID(), alert: randomUUID(), person: 'nobody', guest: 'nobody@guests.example.test' })
+      for (const [index, [method, path, body]] of attempts(alice.ids).entries()) {
+        await resetBudgets()
+        const response = await bob.request(`/api/workspace/v1/${path}`, body, method)
+        const text = await response.text()
+        const stranger = await bob.request(`/api/workspace/v1/${unknown[index][1]}`, unknown[index][2], method)
+        // Marking alerts as read answers the same way for any identifier; the row comparison below proves it did nothing.
+        if (path !== 'uptime/alerts/read') assert.ok(response.status >= 400, `${method} ${path}: ${response.status}`)
+        assert.equal(response.status, stranger.status, `${method} ${path} must not reveal that the record exists`)
+        assert.equal(text, await stranger.text())
+        await resetBudgets()
+        assert.equal((await bob.request(`/api/workspace/v1/${path}`, body, method, alice.workspace)).status, 403, `${method} ${path}`)
+      }
+      assert.deepEqual(await rows(alice.workspace), before)
+    })
+    await t.test('an administrator can cancel an invitation and remove a colleague at once, but not themselves', async () => {
+      await resetBudgets()
+      const team = async () => (await (await alice.request('/api/workspace/v1/team')).json()).data
+      const change = (person: Person, memberId: string, role: string) => person.request('/api/workspace/v1/team/members', { memberId, role })
+      assert.deepEqual((await team()).invitations.map((item: { email: string; role: string }) => [item.email, item.role]), [[alice.ids.guest, 'admin']])
+      assert.equal((await alice.request('/api/workspace/v1/team/invitations/cancel', { email: alice.ids.guest })).status, 200)
+      assert.equal((await alice.request('/api/workspace/v1/team/invitations/cancel', { email: alice.ids.guest })).status, 404)
+      assert.deepEqual((await team()).invitations, [])
+
+      await admin.query("INSERT INTO sentinel_identity.memberships(user_id,workspace_id,role) VALUES($1,$2,'admin')", [bob.ids.person, alice.workspace])
+      const visit = () => bob.request('/api/workspace/v1/events', undefined, 'GET', alice.workspace)
+      assert.equal((await visit()).status, 200)
+      assert.equal((await change(alice, alice.ids.person, 'viewer')).status, 409, 'nobody changes their own access')
+      assert.equal((await change(alice, bob.ids.person, 'viewer')).status, 200)
+      assert.equal((await bob.request('/api/workspace/v1/team', undefined, 'GET', alice.workspace)).status, 403, 'email addresses are for administrators')
+      await resetBudgets()
+      assert.equal((await change(alice, bob.ids.person, 'admin')).status, 200)
+      // Both try to remove the other in the same moment: one wins and an administrator is left.
+      const [first, second] = await Promise.all([change(alice, bob.ids.person, 'removed'), bob.request('/api/workspace/v1/team/members', { memberId: alice.ids.person, role: 'removed' }, 'POST', alice.workspace)])
+      assert.equal([first, second].filter(reply => reply.status === 200).length, 1)
+      assert.equal((await admin.query("SELECT count(*) FROM sentinel_identity.memberships WHERE workspace_id=$1 AND active AND role='admin'", [alice.workspace])).rows[0].count, '1')
+      await admin.query('UPDATE sentinel_identity.memberships SET active=(user_id=$2), role=$3 WHERE workspace_id=$1', [alice.workspace, alice.ids.person, 'admin'])
+      assert.equal((await visit()).status, 403, 'removal takes effect on the next request')
+      assert.ok((await team()).members.some((item: { id: string; role: string }) => item.id === bob.ids.person && item.role === 'removed'))
+      assert.equal((await change(alice, bob.ids.person, 'admin')).status, 200, 'someone removed by mistake can be let back in')
+      await resetBudgets()
+      assert.equal((await bob.request('/api/workspace/v1/invitations', { email: 'backdoor@guests.example.test', role: 'admin' }, 'POST', alice.workspace)).status, 201)
+      assert.equal((await change(alice, bob.ids.person, 'removed')).status, 200)
+      assert.deepEqual((await team()).invitations, [], 'invitations end with the administrator who sent them')
+      const log = JSON.stringify((await (await alice.request('/api/workspace/v1/audit')).json()).data)
+      for (const action of ['member.invited', 'member.invite_cancelled', 'member.changed', 'member.removed']) assert.ok(log.includes(action), action)
+      await admin.query("UPDATE sentinel_identity.session SET \"mfaVerifiedAt\"=now()-interval '6 minutes' WHERE \"userId\"=$1", [alice.ids.person])
+      assert.equal((await change(alice, bob.ids.person, 'viewer')).status, 403, 'an older check is not enough')
+      await admin.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now() WHERE "userId"=$1', [alice.ids.person])
+      await admin.query('DELETE FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2', [bob.ids.person, alice.workspace])
+    })
+    await t.test('one key cannot use up the room of the other apps', async () => {
+      await resetBudgets()
+      const second = (await (await bob.request('/api/workspace/v1/sources', { source: 'blog', ttlHours: 24 })).json()).data.token
+      const { max_events: maximum } = (await admin.query('SELECT max_events FROM public.workspaces WHERE id=$1', [bob.workspace])).rows[0]
+      const used = Number((await admin.query('SELECT count(*) FROM public.events WHERE workspace_id=$1', [bob.workspace])).rows[0].count)
+      await admin.query('UPDATE public.workspaces SET max_events=$2 WHERE id=$1', [bob.workspace, used + 5])
+      const flood = await bob.send(Array.from({ length: 5 }, (_, index) => ({ ...bob.failedSignIn(100 + index), outcome: 'success', attributes: { category: 'web' } })))
+      assert.equal(flood.status, 409)
+      bob.key = second
+      assert.equal((await bob.send([{ ...bob.failedSignIn(200), source: 'blog' }])).status, 202)
+      await admin.query('UPDATE public.workspaces SET max_events=$2 WHERE id=$1', [bob.workspace, maximum])
+    })
+    await t.test('a flood through a login form leaves room for other events, and still raises a finding', async () => {
+      await resetBudgets()
+      const count = async () => Number((await admin.query('SELECT count(*) FROM public.events WHERE workspace_id=$1', [bob.workspace])).rows[0].count)
+      const { max_events: maximum } = (await admin.query('SELECT max_events FROM public.workspaces WHERE id=$1', [bob.workspace])).rows[0]
+      const used = await count()
+      await admin.query('UPDATE public.workspaces SET max_events=$2 WHERE id=$1', [bob.workspace, used * 2])
+      const attempt = (index: number) => ({ ...bob.failedSignIn(0), eventId: `flood-${index}`, source: 'blog', timestamp: new Date(Date.now() - 30_000).toISOString() })
+      const reply = await bob.send(Array.from({ length: 100 }, (_, index) => attempt(index)))
+      assert.equal(reply.status, 202)
+      const { data } = await reply.json()
+      assert.equal(data.accepted + data.skipped, 100); assert.ok(data.accepted <= 5, JSON.stringify(data))
+      const other = await bob.send([{ ...attempt(200), outcome: 'success', attributes: { category: 'web' } }])
+      assert.equal(other.status, 202)
+      assert.equal((await bob.send([{ ...attempt(201), source: 'shop' }])).status, 403, 'a wrong name is told apart from bad data')
+      await admin.query('UPDATE public.workspaces SET max_events=$2 WHERE id=$1', [bob.workspace, maximum])
+      const burst = (minutes: number) => Array.from({ length: 5 }, (_, index) => ({ ...attempt(1000 + minutes * 10 + index), timestamp: new Date(Date.now() - minutes * 60_000 + index * 1000).toISOString() }))
+      assert.equal((await (await bob.send([...burst(400), ...burst(200)])).json()).data.findings, 2, 'two attacks in one delivery are two findings')
+      const attack = (from: number, minutes: number) => Array.from({ length: 20 }, (_, index) => ({ ...attempt(from + index), timestamp: new Date(Date.now() - minutes * 60_000 + index * 1000).toISOString() }))
+      assert.equal((await bob.send(Array.from({ length: 100 }, (_, index) => ({ ...attempt(500 + index), outcome: 'success', attributes: { category: 'web' } })))).status, 202)
+      await admin.query('UPDATE public.workspaces SET max_events=$2 WHERE id=$1', [bob.workspace, Math.floor(await count() / 0.78)])
+      const fresh = (await (await bob.send(attack(300, 900))).json()).data
+      assert.equal(fresh.findings, 1, 'filling the workspace does not switch the detection off'); assert.equal(fresh.accepted, 5)
+      const covered = (await (await bob.send(attack(400, 880))).json()).data
+      assert.deepEqual([covered.accepted, covered.skipped], [0, 20], 'an open finding already tells this story')
+      await admin.query('UPDATE public.workspaces SET max_events=$2 WHERE id=$1', [bob.workspace, maximum])
+    })
+    await t.test('a flood of refused sign-ins never costs an important entry or a new workspace', async () => {
+      await admin.query('ALTER TABLE sentinel_identity.security_audit DISABLE TRIGGER identity_audit_capacity')
+      await admin.query("INSERT INTO sentinel_identity.security_audit(action,success,occurred_at) SELECT 'sign-in.email',false,now()-make_interval(secs=>n) FROM generate_series(1,100000) n")
+      await admin.query("INSERT INTO sentinel_identity.security_audit(action,success,occurred_at) VALUES('signup_invite.issued',true,now()-interval '90 days')")
+      await admin.query('ALTER TABLE sentinel_identity.security_audit ENABLE TRIGGER identity_audit_capacity')
+      await admin.query('TRUNCATE sentinel_identity.open_signup_daily')
+      const carol = new Person('carol')
+      await resetBudgets(); await carol.join()
+      assert.ok(carol.workspace, 'a full log does not stop a new workspace')
+      for (let pass = 0; pass < 10; pass++) await admin.query('SELECT sentinel_identity.purge_identity_retention()')
+      const left = (await admin.query("SELECT count(*) FILTER (WHERE NOT success) AS refused, count(*) FILTER (WHERE action='signup_invite.issued' AND occurred_at<now()-interval '80 days') AS kept FROM sentinel_identity.security_audit")).rows[0]
+      assert.ok(Number(left.refused) <= 60_000, left.refused); assert.equal(left.kept, '1')
+    })
+    await t.test('settings, practice and same-named sources stay inside one workspace', async () => {
+      await resetBudgets()
+      const alices = await rows(alice.workspace), bobs = await rows(bob.workspace)
+      const practice = await (await bob.request('/api/workspace/v1/practice-attack', undefined, 'POST')).json()
+      assert.equal(practice.data.ruleId, 'VC-008')
+      assert.deepEqual(await rows(bob.workspace), bobs, 'a practice attack leaves nothing behind')
+      assert.equal((await bob.request('/api/workspace/v1/detection-settings', { failedSignInThreshold: 20 }, 'PATCH')).status, 200)
+      assert.equal((await (await bob.request('/api/workspace/v1/detection-settings')).json()).data.failedSignInThreshold, 20)
+      assert.equal((await (await alice.request('/api/workspace/v1/detection-settings')).json()).data.failedSignInThreshold, 5)
+      assert.equal((await bob.send([{ ...bob.failedSignIn(50), source: 'blog' }])).status, 202)
+      assert.deepEqual(await rows(alice.workspace), alices)
+    })
+    await t.test('interleaved requests on shared connections never mix', async () => {
+      await resetBudgets()
+      await Promise.all(Array.from({ length: 80 }, async (_, index) => {
+        const [me, other] = everyRole[index % 2]
+        const text = await (await me.request(`/api/workspace/v1/${['events', 'findings', 'cases', 'uptime'][index % 8 >> 1]}`)).text()
+        assert.ok(text.includes(me.marker) && !text.includes(other.marker))
+      }))
+    })
+    await t.test('no route lets one person into the other\'s workspace, even as an invited guest elsewhere', async () => {
+      await resetBudgets()
+      const invited = await bob.request('/api/workspace/v1/invitations', { email: 'alice@strangers.example.test', role: 'viewer' })
+      assert.ok([201, 409].includes(invited.status), String(invited.status))
+      assert.equal((await admin.query('SELECT count(*) FROM sentinel_identity.memberships WHERE workspace_id=$1', [bob.workspace])).rows[0].count, '1', 'an invitation alone gives no access')
+      assert.equal((await bob.request('/api/workspace/v1/invitations', { email: 'bob@strangers.example.test', role: 'admin' }, 'POST', alice.workspace)).status, 403)
+      assert.equal((await admin.query('SELECT count(*) FROM sentinel_identity.memberships WHERE workspace_id=$1', [alice.workspace])).rows[0].count, '1')
+    })
+  } finally {
+    globalThis.fetch = realFetch
+    await gateway.close()
+    await fixture.close()
+  }
+})

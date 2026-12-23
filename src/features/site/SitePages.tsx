@@ -561,7 +561,7 @@ export function DocsPage() {
           <section id="wordpress">
             <h2>Connect WordPress</h2>
             <p>Install the plugin ZIP, set the private collector URL and credential in wp-config.php, then enable delivery in WordPress settings. Events stay local until the site administrator explicitly enables sending.</p>
-            <a className="button button-primary" href="/downloads/veycord-sentinel-wordpress-0.1.0.zip" download>Download the WordPress plugin <Download size={16}/></a>
+            <a className="button button-primary" href="/downloads/veycord-sentinel-wordpress-0.1.1.zip" download>Download the WordPress plugin <Download size={16}/></a>
           </section>
           <section id="limits">
             <h2>Know the current limits</h2>
