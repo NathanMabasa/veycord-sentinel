@@ -5,11 +5,11 @@
       "passed": true
     },
     {
-      "name": "disconnected screen asks for a key",
+      "name": "a signed-in person reaches the workspace without entering a key",
       "passed": true
     },
     {
-      "name": "service key is absent from browser storage after connecting",
+      "name": "operator token never reaches browser storage or the page",
       "passed": true
     },
     {
@@ -73,19 +73,23 @@
       "passed": true
     },
     {
-      "name": "disconnect clears the key",
+      "name": "an ended session removes stored events from the page",
       "passed": true
     },
     {
-      "name": "disconnect clears recent searches",
+      "name": "an ended session clears recent searches",
       "passed": true
     },
     {
-      "name": "service key is absent from browser storage after reconnecting",
+      "name": "an ended session offers one sign-in link",
       "passed": true
     },
     {
-      "name": "database case survives reconnect",
+      "name": "a signed-out visit goes straight to sign-in",
+      "passed": true
+    },
+    {
+      "name": "database case survives signing in again",
       "passed": true
     },
     {

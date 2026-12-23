@@ -84,6 +84,10 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       const verified=await client.request('/api/auth/two-factor/verify-totp',{code:totp(secret)});assert.equal(verified.status,200)
       assert.ok(verified.headers.getSetCookie().some(cookie=>/session_token=/.test(cookie)&&/HttpOnly/i.test(cookie)&&/SameSite=Lax/i.test(cookie)))
       assert.equal((await client.request('/api/workspace/v1/summary')).status,200)
+      assert.equal((await client.request('/api/workspace/v1/endpoints')).status,200)
+      // 404 means the role passed and the device is unknown; viewers never reach process activity.
+      assert.equal((await client.request('/api/workspace/v1/endpoints/11111111-1111-4111-8111-111111111111/processes')).status,role==='viewer'?403:404)
+      if(role!=='admin')assert.equal((await client.request('/api/workspace/v1/endpoints/11111111-1111-4111-8111-111111111111/revoke',{})).status,403)
       const metadata=await (await client.request('/api/session/v1')).json();assert.equal(metadata.data.role,role);assert.equal(metadata.data.mfa,true);assert.ok(!JSON.stringify(metadata).includes('token'))
       users[role]={email,password,id,secret,codes:setup.backupCodes,client}
     })

@@ -11,8 +11,9 @@ import { TERMS_VERSION } from './terms.js'
 import type { CountryOf } from '../geo/country-lookup.js'
 import { parseBugReport } from './bug-report.js'
 
-const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/attack-origins', '/events', '/findings', '/source-health', '/cases', '/members', '/sources'])
+const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/attack-origins', '/events', '/findings', '/source-health', '/cases', '/members', '/sources', '/endpoints'])
 const CASE_ITEM = /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const ENDPOINT_PROCESSES = /^\/endpoints\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/processes$/i
 const FINDING_ITEM = /^\/findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/request-password-reset','/reset-password','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions'])
 export type WorkspaceRole = 'admin' | 'analyst' | 'viewer'
@@ -366,7 +367,9 @@ export async function createIdentityService(config: IdentityConfig, options: { c
     const path = url.pathname.slice('/api/workspace/v1'.length)
     const caseWrite = (request.method === 'POST' && path === '/cases') || (request.method === 'PATCH' && (CASE_ITEM.test(path) || FINDING_ITEM.test(path)))
     const caseReport = request.method === 'GET' && /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/report$/i.test(path)
-    const permitted = member.role === 'admin' || (read && WORKSPACE_READ.has(path)) || (member.role === 'analyst' && (caseWrite || caseReport))
+    // Command lines can hold personal data, so viewers see the device list but not process activity.
+    const endpointProcesses = read && ENDPOINT_PROCESSES.test(path)
+    const permitted = member.role === 'admin' || (read && WORKSPACE_READ.has(path)) || (member.role === 'analyst' && (caseWrite || caseReport || endpointProcesses))
     if (!permitted) {
       // security_audit has an installation-wide cap, so unthrottled denials from one viewer could fill it and block every sign-in audit.
       if (!(await overBudget([{ key: createHash('sha256').update(`workspace-denied-audit\n${member.userId}`).digest('hex'), limit: 1, phase: 'account' }]))) await audit('workspace.denied', member.userId, false)

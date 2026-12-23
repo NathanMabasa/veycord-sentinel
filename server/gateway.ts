@@ -31,6 +31,7 @@ export function createGateway(env: ServerEnvironment = process.env) {
   let collectorApp: ReturnType<typeof createCollectorApi> | undefined
   let stopKevRefresh: (() => void) | undefined
   if (env.SENTINEL_COLLECTOR_ENABLED !== undefined && !['true','false'].includes(env.SENTINEL_COLLECTOR_ENABLED)) throw new Error('Collector configuration is invalid')
+  if (env.SENTINEL_ENDPOINTS_ENABLED !== undefined && !['true','false'].includes(env.SENTINEL_ENDPOINTS_ENABLED)) throw new Error('Endpoint configuration is invalid')
   if (env.SENTINEL_COLLECTOR_ENABLED === 'true' && env.SENTINEL_PRIVATE_ENABLED !== 'true') throw new Error('Collector requires the private workspace')
   if (env.SENTINEL_PRIVATE_ENABLED && !['true','false'].includes(env.SENTINEL_PRIVATE_ENABLED)) throw new Error('Private workspace configuration is invalid')
   if (env.SENTINEL_PRIVATE_ENABLED === 'true') {
@@ -54,7 +55,7 @@ export function createGateway(env: ServerEnvironment = process.env) {
         c.set('workspaceBudget', authorization.consumeBudget)
         await dataStore.runInWorkspace(authorization.workspaceId, async()=>dataStore.runAsActor(authorization.userId, async()=>{await next()}))
       } catch { return identityError(503,'WORKSPACE_UNAVAILABLE','The private workspace is temporarily unavailable') }
-    },issueInvitation:async(request,input)=> (await getIdentity()).issueInvitation(request,input),manageCollector:async request=>(await getIdentity()).authorizeFreshWorkspaceAdmin(request),collectorEnabled:env.SENTINEL_COLLECTOR_ENABLED==='true',geoConfigured:geo.configured,signInOrigins:async request=>(await getIdentity()).authFailureOrigins(request),consumeBudget:async(kind,c)=>{
+    },issueInvitation:async(request,input)=> (await getIdentity()).issueInvitation(request,input),manageCollector:async request=>(await getIdentity()).authorizeFreshWorkspaceAdmin(request),collectorEnabled:env.SENTINEL_COLLECTOR_ENABLED==='true',endpoints:{store:dataStore,enabled:env.SENTINEL_ENDPOINTS_ENABLED==='true'},geoConfigured:geo.configured,signInOrigins:async request=>(await getIdentity()).authFailureOrigins(request),consumeBudget:async(kind,c)=>{
       const consume=c.get('workspaceBudget') as BudgetConsumer | undefined
       if(!consume)throw new Error('Verified workspace budget missing')
       return consume(kind)

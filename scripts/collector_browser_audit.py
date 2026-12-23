@@ -3,16 +3,16 @@ import json
 import os
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
+from audit_session import use_synthetic_session
 
 root = Path(__file__).resolve().parents[1]
 (root / ".data").mkdir(exist_ok=True)
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
-    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    use_synthetic_session(context, os.environ["VEYCORD_AUDIT_URL"], os.environ["SENTINEL_AUDIT_TOKEN"])
+    page = context.new_page()
     page.goto(os.environ["VEYCORD_AUDIT_URL"] + "/workspace", wait_until="networkidle")
-    page.get_by_label("Service key", exact=True).fill(os.environ["SENTINEL_AUDIT_TOKEN"])
-    page.get_by_role("button", name="Connect", exact=True).click()
-    expect(page.get_by_role("button", name="Disconnect", exact=True)).to_be_visible()
     page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Operations", exact=True).click()
     audit = page.get_by_role("region", name="Recent audit activity", exact=True)
     expect(audit.get_by_text("Collector credential issued", exact=True)).to_be_visible()

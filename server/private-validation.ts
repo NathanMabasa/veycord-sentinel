@@ -1,5 +1,5 @@
 import { isIP } from "node:net";
-import type { EventInput, EventQuery } from "./data-model.js";
+import type { EndpointProcessQuery, EventInput, EventQuery } from "./data-model.js";
 
 export const MAX_BODY_BYTES = 256 * 1024;
 export const MAX_BATCH_EVENTS = 100;
@@ -8,6 +8,21 @@ export const DEFAULT_PAGE_LIMIT = 50;
 export const MAX_TIME_RANGE_MS = 31 * 24 * 60 * 60 * 1000;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** Defaults to the last 24 hours, newest first. */
+export function parseEndpointProcessQuery(params: URLSearchParams): EndpointProcessQuery {
+  for (const name of params.keys()) if (!["from", "to", "limit", "cursor"].includes(name) || params.getAll(name).length !== 1) throw new ValidationError();
+  // A cursor belongs to one exact range, and a default range moves with the clock, so the caller must repeat it.
+  if (params.has("cursor") && !(params.has("from") && params.has("to"))) throw new ValidationError();
+  const to = params.get("to") ?? new Date().toISOString();
+  const end = parseRfc3339(to);
+  if (end === null) throw new ValidationError();
+  const from = params.get("from") ?? new Date(end - 24 * 60 * 60 * 1000).toISOString();
+  const start = parseRfc3339(from);
+  const limit = params.get("limit") ?? String(DEFAULT_PAGE_LIMIT);
+  if (start === null || start > end || end - start > MAX_TIME_RANGE_MS || !/^[1-9]\d{0,2}$/.test(limit) || Number(limit) > MAX_PAGE_LIMIT) throw new ValidationError();
+  return { from: new Date(start).toISOString(), to: new Date(end).toISOString(), limit: Number(limit), cursor: params.get("cursor") ?? undefined };
+}
 
 export class ValidationError extends Error {
   constructor() {

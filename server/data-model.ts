@@ -59,6 +59,25 @@ export interface DataStore {
   close(): Promise<void>
 }
 
+export type Endpoint = {
+  id: string; hostName: string; platform: 'macos' | 'windows' | 'linux'; osVersion: string; agentVersion: string
+  status: 'pending' | 'active' | 'revoked'; enrolledAt: string; approvedAt: string | null; revokedAt: string | null
+  lastSeenAt: string | null; droppedEvents: number
+}
+export type EndpointProcess = {
+  id: string; startedAt: string; receivedAt: string; pid: number; parentPid: number | null; path: string; commandLine: string
+  redacted: boolean; userName: string | null; signingId: string | null; codeDirectoryHash: string | null
+}
+export type EndpointProcessQuery = { from: string; to: string; limit: number; cursor?: string }
+export interface EndpointStore {
+  listEndpoints(): Promise<Endpoint[]>
+  listEndpointProcesses(id: string, query: EndpointProcessQuery): Promise<PageResult<EndpointProcess>>
+  /** Null when the caller is not an administrator or a workspace limit is reached. */
+  issueEndpointEnrolment(input: { id: string; codeHash: string }): Promise<{ expiresAt: string } | null>
+  approveEndpoint(id: string): Promise<boolean>
+  revokeEndpoint(id: string): Promise<boolean>
+}
+
 export type WorkspaceLimits = { maxEvents: number; maxEventBytes: number; maxCases: number; maxAuditEntries: number; retentionDays: number }
 export type OperationsStatus = {
   limits: WorkspaceLimits
@@ -68,8 +87,8 @@ export type OperationsStatus = {
 export type AuditEntry = {
   id: string
   occurredAt: string
-  action: 'events.ingested' | 'case.created' | 'case.updated' | 'case.reported' | 'retention.applied' | 'limits.updated' | 'collector.issued' | 'collector.revoked' | 'finding.triaged'
-  actor: 'operator-service' | 'maintenance' | 'user' | 'collector'
+  action: 'events.ingested' | 'case.created' | 'case.updated' | 'case.reported' | 'retention.applied' | 'limits.updated' | 'collector.issued' | 'collector.revoked' | 'finding.triaged' | 'endpoint.code_issued' | 'endpoint.enrolled' | 'endpoint.approved' | 'endpoint.revoked'
+  actor: 'operator-service' | 'maintenance' | 'user' | 'collector' | 'endpoint'
   resourceId: string | null
   details: Record<string, string | number | boolean | null>
 }

@@ -45,8 +45,6 @@ with sync_playwright() as p:
     page.on('response',lambda response:responses.append({'path':urlparse(response.url).path,'status':response.status}))
     try:
         page.goto(origin+'/workspace',wait_until='networkidle')
-        expect(page.get_by_role('heading',name='Sign in to your workspace',exact=True)).to_be_visible()
-        page.get_by_role('link',name='Continue to account sign-in',exact=True).click()
         expect(page.get_by_role('heading',name='Welcome back. Sign in to your workspace.',exact=True)).to_be_visible()
         check('workspace routes to the real account screen',page.url.endswith('/account'))
         page.get_by_label('Email address',exact=True).fill(fixture['email'])
