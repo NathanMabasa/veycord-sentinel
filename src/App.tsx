@@ -49,7 +49,7 @@ function App() {
     <Route path="/integrations" element={<ConnectionsPage />} />
     <Route path="/connections/http" element={<HttpSetupPage />} />
     <Route path="/docs" element={<DocsPage />} />
-    <Route path="/docs/api" element={<PageFrame eyebrow="API REFERENCE" title="Inspect the API, one request at a time." lead="Exercise the local synthetic-data read routes and inspect the exact JSON response."><ApiExplorer /></PageFrame>} />
+    <Route path="/docs/api" element={<PageFrame eyebrow="API REFERENCE" title="Inspect the API, one request at a time." lead="Run a request against sample data and see the exact JSON it returns."><ApiExplorer /></PageFrame>} />
     <Route path="/demo" element={<Suspense fallback={<p role="status">Loading the synthetic demo…</p>}><Console /></Suspense>} />
     <Route path="/roadmap" element={<RoadmapPage />} />
     <Route path="/security" element={<SecurityPage />} />
