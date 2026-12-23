@@ -74,6 +74,7 @@ export async function createIdentityService(config: IdentityConfig) {
         if((deleted.rowCount??0)<5000)break
       }
       await pool.query('SELECT sentinel_identity.purge_expired_open_signups()')
+      await pool.query('SELECT sentinel_identity.purge_identity_retention()')
     } catch { /* A missed sweep only delays cleanup; the next pass retries. */ }
   }
   async function notifyExistingUser(user:{id:string;email:string;name:string}) {
@@ -277,11 +278,24 @@ export async function createIdentityService(config: IdentityConfig) {
           await audit('sign-up.pending_email_verification',userId,true)
         }
       }
+      // Same counter and thresholds as Better Auth's sign-in lockout (10 failures, 15 minutes).
+      const countMfaFailure=(userId:string)=>pool.query(`UPDATE sentinel_identity."twoFactor" SET "failedVerificationCount"=COALESCE("failedVerificationCount",0)+1,
+          "lockedUntil"=CASE WHEN COALESCE("failedVerificationCount",0)+1>=10 THEN now()+interval '15 minutes' ELSE "lockedUntil" END WHERE "userId"=$1`,[userId])
+      if(path==='/two-factor/verify-totp'&&result.ok){
+        // Better Auth accepts a TOTP code for its whole window, so a code seen once (over a shoulder, in a proxy log or
+        // a phishing relay) would work again. Each code counts once per account. A reused code is a failed attempt: it
+        // is checked before the step-up counter reset below, and it never yields a session or MFA assurance.
+        const verifiedUser=data.user as {id?:unknown}|undefined
+        const totpUser=actorBefore?.userId??(typeof verifiedUser?.id==='string'?verifiedUser.id:'')
+        if(!totpUser||!(await pool.query<{ok:boolean}>('SELECT sentinel_identity.claim_totp_code($1,$2) AS ok',[totpUser,typeof body.code==='string'?body.code:''])).rows[0]?.ok){
+          if(!actorBefore&&typeof data.token==='string')await pool.query('DELETE FROM sentinel_identity.session WHERE token=$1',[data.token])
+          if(totpUser){await countMfaFailure(totpUser);await audit('mfa.code_reused',totpUser,false)}
+          return identityError(401,'AUTH_REJECTED','That code was already used. Wait for the next code in your authenticator, then sign in again.')
+        }
+      }
       if (verifiesMfa && actorBefore) {
-        // Same counter and thresholds as Better Auth's sign-in lockout (10 failures, 15 minutes).
         if (result.ok) await pool.query('UPDATE sentinel_identity."twoFactor" SET "failedVerificationCount"=0,"lockedUntil"=NULL WHERE "userId"=$1',[actorBefore.userId])
-        else if (result.status < 500) await pool.query(`UPDATE sentinel_identity."twoFactor" SET "failedVerificationCount"=COALESCE("failedVerificationCount",0)+1,
-          "lockedUntil"=CASE WHEN COALESCE("failedVerificationCount",0)+1>=10 THEN now()+interval '15 minutes' ELSE "lockedUntil" END WHERE "userId"=$1`,[actorBefore.userId])
+        else if (result.status < 500) await countMfaFailure(actorBefore.userId)
       }
       if(result.ok && verifiesMfa) {
         const cookieMap=new Map((request.headers.get('cookie')??'').split(';').map(pair=>{const i=pair.indexOf('=');return [pair.slice(0,i).trim(),pair.slice(i+1)] as [string,string]}).filter(([key])=>Boolean(key)))
@@ -348,7 +362,9 @@ export async function createIdentityService(config: IdentityConfig) {
     if(!current?.mfa||!current.verifiedAt||Date.now()-current.verifiedAt.getTime()>300000||current.role!=='admin'||!current.workspaceId)return null
     const token=randomBytes(32).toString('base64url')
     const hash=createHash('sha256').update(token).digest('hex')
-    const expiry=(await pool.query<{expires_at:Date|null}>('SELECT sentinel_identity.issue_signup_invite($1,$2,$3,$4,$5) AS expires_at',[current.userId,current.workspaceId,input.email.trim().toLowerCase(),input.role,hash])).rows[0]?.expires_at
+    let expiry:Date|null|undefined
+    try{expiry=(await pool.query<{expires_at:Date|null}>('SELECT sentinel_identity.issue_signup_invite($1,$2,$3,$4,$5) AS expires_at',[current.userId,current.workspaceId,input.email.trim().toLowerCase(),input.role,hash])).rows[0]?.expires_at}
+    catch(error){if((error as {hint?:string}).hint!=='invitation_limit')throw error;await audit('signup_invite.limit_reached',current.userId,false);return 'limit' as const}
     if(!expiry)return null
     const name=(await pool.query<{name:string}>('SELECT name FROM sentinel_identity.workspace_directory WHERE workspace_id=$1',[current.workspaceId])).rows[0]?.name??'College workspace'
     await audit('signup_invite.issued',current.userId,true)

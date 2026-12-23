@@ -28,7 +28,8 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
   const fixture=await identityFixture();const {admin,env,operator}=fixture;const origin=env.SENTINEL_AUTH_ORIGIN
   const gateway=createGateway(env)
   // Each scenario starts with fresh limiter state in this disposable test database.
-  const resetBudgets=()=>admin.query('TRUNCATE sentinel_identity."rateLimit",sentinel_identity.request_budget')
+  // Clearing used authenticator codes stands in for waiting for the next 30-second step, as budgets do for the next minute.
+  const resetBudgets=()=>admin.query('TRUNCATE sentinel_identity."rateLimit",sentinel_identity.request_budget,sentinel_identity.totp_codes_used')
   // Budgets are per database-clock minute, so a test that counts to a limit must not straddle a minute boundary.
   const freshMinute=async()=>{const left=Number((await admin.query("SELECT extract(epoch FROM date_trunc('minute',now())+interval '1 minute'-now()) AS left")).rows[0].left);if(left<20)await new Promise(resolve=>setTimeout(resolve,left*1000+250))}
   t.beforeEach(async()=>{await resetBudgets();await admin.query('TRUNCATE sentinel_identity.workspace_budget')})
@@ -45,12 +46,12 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
   async function signIn(role:string){await resetBudgets();const user=users[role];const client=new Client();const login=await client.request('/api/auth/sign-in/email',{email:user.email,password:user.password,trustDevice:true});assert.equal(login.status,200);assert.equal((await login.json()).twoFactorRedirect,true);assert.equal((await client.request('/api/workspace/v1/summary')).status,401);assert.equal((await client.request('/api/auth/two-factor/verify-totp',{code:totp(user.secret),trustDevice:true})).status,200);return client}
   try {
     await t.test('identity schema upgrades from version one, is idempotent and rejects unknown versions',async()=>{
-      await admin.query('DROP FUNCTION IF EXISTS sentinel_identity.signup_invite_valid(text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.issue_signup_invite(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.reserve_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_reserved_signup_invite(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_open_signup_slot(integer);DROP FUNCTION IF EXISTS sentinel_identity.release_open_signup_slot();DROP FUNCTION IF EXISTS sentinel_identity.release_unconfirmed_open_signup(text);DROP FUNCTION IF EXISTS sentinel_identity.open_signup_confirmation_allowed(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_verification_send(text);DROP FUNCTION IF EXISTS sentinel_identity.claim_password_reset_send(text);DROP FUNCTION IF EXISTS sentinel_identity.record_open_signup(text,text,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.provision_open_signup_workspace(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_expired_open_signups();DROP FUNCTION IF EXISTS sentinel_identity.claim_existing_account_notice(text);DROP TABLE IF EXISTS sentinel_identity.open_signups,sentinel_identity.open_signup_daily,sentinel_identity.existing_account_notices,sentinel_identity.verification_sends,sentinel_identity.password_reset_sends;DROP TABLE IF EXISTS sentinel_identity.signup_invites CASCADE;DROP TABLE IF EXISTS sentinel_identity.workspace_directory CASCADE;DROP TABLE sentinel_identity.workspace_budget');await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version>1')
+      await admin.query('DROP FUNCTION IF EXISTS sentinel_identity.signup_invite_valid(text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.issue_signup_invite(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.reserve_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_reserved_signup_invite(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_open_signup_slot(integer);DROP FUNCTION IF EXISTS sentinel_identity.release_open_signup_slot();DROP FUNCTION IF EXISTS sentinel_identity.release_unconfirmed_open_signup(text);DROP FUNCTION IF EXISTS sentinel_identity.open_signup_confirmation_allowed(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_verification_send(text);DROP FUNCTION IF EXISTS sentinel_identity.claim_password_reset_send(text);DROP FUNCTION IF EXISTS sentinel_identity.record_open_signup(text,text,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.provision_open_signup_workspace(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_expired_open_signups();DROP FUNCTION IF EXISTS sentinel_identity.claim_existing_account_notice(text);DROP TABLE IF EXISTS sentinel_identity.open_signups,sentinel_identity.open_signup_daily,sentinel_identity.existing_account_notices,sentinel_identity.verification_sends,sentinel_identity.password_reset_sends,sentinel_identity.totp_codes_used;DROP FUNCTION IF EXISTS sentinel_identity.claim_totp_code(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_identity_retention();DROP TABLE IF EXISTS sentinel_identity.signup_invites CASCADE;DROP TABLE IF EXISTS sentinel_identity.workspace_directory CASCADE;DROP TABLE sentinel_identity.workspace_budget');await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version>1')
       await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)
       await fixture.setup();await fixture.setup()
-      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8,9])
-      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (10)')
-      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=10')}
+      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8,9,10])
+      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (11)')
+      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=11')}
     })
     await t.test('anonymous, alternative routes, origin, content type and body bounds fail closed',async()=>{
       const client=new Client();assert.equal((await client.request('/api/workspace/v1/summary')).status,401)
@@ -220,6 +221,13 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         const signUpWith=async(inviteToken:string,address:string)=>{const response=await new Client(signupGateway).request('/api/auth/sign-up/email',{inviteToken,email:address,name:'Synthetic invitee',password:randomBytes(24).toString('base64url'),turnstileToken:'synthetic-pass'});return {status:response.status,body:await response.json() as unknown}}
         const existingResult=await signUpWith(existingToken,users.viewer.email),newResult=await signUpWith(newToken,newAddress)
         assert.deepEqual(existingResult,newResult,'an invitation to an address that already has an account answers exactly like one to a new address')
+        const pending=Number((await admin.query('SELECT count(*) FROM sentinel_identity.signup_invites WHERE workspace_id=$1 AND redeemed_at IS NULL AND expires_at>now()',[workspace])).rows[0].count)
+        const filler=Array.from({length:50-pending},()=>randomBytes(32).toString('hex'))
+        await admin.query("INSERT INTO sentinel_identity.signup_invites(token_hash,email,workspace_id,role,expires_at) SELECT h,'filler@college.example.test',$1,'viewer',now()+interval '1 day' FROM unnest($2::text[]) h",[workspace,filler])
+        try{
+          const capped=await client.request('/api/workspace/v1/invitations',{email:'one-too-many@college.example.test',role:'viewer'},{'x-veycord-workspace-id':workspace})
+          assert.equal(capped.status,429,'one workspace cannot hold more than 50 pending invitations');assert.equal((await capped.json()).error.code,'INVITATION_LIMIT')
+        } finally { await admin.query('DELETE FROM sentinel_identity.signup_invites WHERE token_hash=ANY($1::text[])',[filler]) }
         assert.equal(newResult.status,200)
         const existingInvite=(await admin.query('SELECT reserved_user_id,redeemed_at FROM sentinel_identity.signup_invites WHERE token_hash=$1',[createHash('sha256').update(existingToken).digest('hex')])).rows[0]
         assert.deepEqual(existingInvite,{reserved_user_id:null,redeemed_at:null},'the invitation for an existing account is not consumed')
@@ -466,6 +474,7 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       try{
         const enabledAdmin=new Client(enabledGateway)
         const adminUser=users.admin
+        await resetBudgets()
         const login=await enabledAdmin.request('/api/auth/sign-in/email',{email:adminUser.email,password:adminUser.password})
         assert.equal(login.status,200)
         const verify=await enabledAdmin.request('/api/auth/two-factor/verify-totp',{code:totp(adminUser.secret)})
@@ -499,6 +508,7 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         assert.equal(revoked.status,403,'stale MFA must also block revocation')
         assert.equal((await admin.query('SELECT revoked_at FROM public.collector_credentials WHERE workspace_id=$1 AND id=$2',[fixture.workspaceId,issuedBody.data.id])).rows[0].revoked_at,null)
         const freshAdmin=new Client(enabledGateway)
+        await resetBudgets()
         assert.equal((await freshAdmin.request('/api/auth/sign-in/email',{email:adminUser.email,password:adminUser.password})).status,200)
         assert.equal((await freshAdmin.request('/api/auth/two-factor/verify-totp',{code:totp(adminUser.secret)})).status,200)
         const revoke=await freshAdmin.request(`/api/workspace/v1/sources/${issuedBody.data.id}`,undefined,{origin},'DELETE')
@@ -744,6 +754,43 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       } finally {
         await admin.query('UPDATE sentinel_identity."twoFactor" SET "failedVerificationCount"=0,"lockedUntil"=NULL WHERE "userId"=$1',[user.id])
         await resetBudgets()
+      }
+    })
+    await t.test('an authenticator code is accepted once per account',async()=>{
+      await resetBudgets()
+      const user=users.analyst,code=totp(user.secret)
+      const first=new Client();assert.equal((await first.request('/api/auth/sign-in/email',{email:user.email,password:user.password})).status,200)
+      assert.equal((await first.request('/api/auth/two-factor/verify-totp',{code})).status,200)
+      const before=Number((await admin.query('SELECT count(*) FROM sentinel_identity.session WHERE "userId"=$1',[user.id])).rows[0].count)
+      const second=new Client();assert.equal((await second.request('/api/auth/sign-in/email',{email:user.email,password:user.password})).status,200)
+      const replay=await second.request('/api/auth/two-factor/verify-totp',{code})
+      assert.equal(replay.status,401,'a code that already signed someone in is refused');assert.equal((await replay.json()).error.code,'AUTH_REJECTED')
+      assert.deepEqual(replay.headers.getSetCookie().filter(cookie=>/session_token=[^;]/.test(cookie)),[],'a refused replay sets no session cookie')
+      assert.equal((await admin.query('SELECT "failedVerificationCount" AS failed FROM sentinel_identity."twoFactor" WHERE "userId"=$1',[user.id])).rows[0].failed,1,'a reused code counts as a failed attempt instead of clearing the lockout count')
+      await admin.query('UPDATE sentinel_identity."twoFactor" SET "failedVerificationCount"=0 WHERE "userId"=$1',[user.id])
+      assert.equal((await second.request('/api/workspace/v1/summary')).status,401)
+      assert.equal(Number((await admin.query('SELECT count(*) FROM sentinel_identity.session WHERE "userId"=$1',[user.id])).rows[0].count),before,'the replayed sign-in leaves no session behind')
+      assert.equal((await admin.query("SELECT count(*)::int AS count FROM sentinel_identity.security_audit WHERE action='mfa.code_reused' AND user_id=$1",[user.id])).rows[0].count,1)
+      await resetBudgets()
+    })
+    await t.test('identity retention removes only rows past their window',async()=>{
+      const marker=randomUUID()
+      const oldOrphan=`orphan-${marker}`,youngOrphan=`young-${marker}`,expiredInvite=randomBytes(32).toString('hex'),liveInvite=randomBytes(32).toString('hex')
+      await admin.query(`INSERT INTO sentinel_identity.security_audit(action,user_id,success,occurred_at) VALUES ('retention.test',$1,true,now()-interval '366 days'),('retention.test',$1,true,now()-interval '364 days')`,[marker])
+      await admin.query(`INSERT INTO sentinel_identity."user"(id,name,email,"emailVerified","createdAt","updatedAt") VALUES ($1,'Synthetic orphan',$1||'@example.test',false,now()-interval '9 days',now()),($2,'Synthetic young',$2||'@example.test',false,now()-interval '2 days',now())`,[oldOrphan,youngOrphan])
+      await admin.query(`INSERT INTO sentinel_identity.signup_invites(token_hash,email,workspace_id,role,created_at,expires_at) VALUES ($1,'expired@example.test',$3,'viewer',now()-interval '9 days',now()-interval '2 days'),($2,'live@example.test',$3,'viewer',now(),now()+interval '1 day')`,[expiredInvite,liveInvite,fixture.workspaceId])
+      try{
+        assert.equal((await admin.query("SELECT has_function_privilege('sentinel_identity_app','sentinel_identity.purge_identity_retention()','EXECUTE') AS ok")).rows[0].ok,true)
+        assert.equal((await admin.query("SELECT has_function_privilege('sentinel_identity_app','sentinel_identity.claim_totp_code(text,text)','EXECUTE') AS ok")).rows[0].ok,true)
+        assert.ok((await admin.query('SELECT sentinel_identity.purge_identity_retention() AS removed')).rows[0].removed>=3)
+        assert.deepEqual((await admin.query("SELECT occurred_at>now()-interval '365 days' AS recent FROM sentinel_identity.security_audit WHERE user_id=$1",[marker])).rows,[{recent:true}],'audit older than a year goes, younger stays')
+        assert.deepEqual((await admin.query('SELECT id FROM sentinel_identity."user" WHERE id=ANY($1) ORDER BY id',[[oldOrphan,youngOrphan]])).rows,[{id:youngOrphan}],'only unconfirmed accounts past the invitation lifetime go')
+        assert.deepEqual((await admin.query('SELECT token_hash FROM sentinel_identity.signup_invites WHERE token_hash=ANY($1)',[[expiredInvite,liveInvite]])).rows.map(row=>row.token_hash.trim()),[liveInvite])
+        for(const role of Object.keys(users))assert.equal((await admin.query('SELECT 1 FROM sentinel_identity."user" WHERE id=$1',[users[role].id])).rowCount,1,'confirmed members are never purged')
+      } finally {
+        await admin.query('DELETE FROM sentinel_identity.security_audit WHERE user_id=$1',[marker])
+        await admin.query('DELETE FROM sentinel_identity."user" WHERE id=ANY($1)',[[oldOrphan,youngOrphan]])
+        await admin.query('DELETE FROM sentinel_identity.signup_invites WHERE token_hash=ANY($1)',[[expiredInvite,liveInvite]])
       }
     })
     await t.test('password changes and offline MFA recovery revoke sessions',async()=>{
