@@ -3,9 +3,12 @@ The page sees a synthetic session; this test proxy adds the operator token, so t
 """
 import json
 
+def synthetic_session(role='admin'):
+    return {'name':'Synthetic Auditor','email':'auditor@example.test','role':role,'workspaceId':'00000000-0000-4000-8000-000000000001','mfa':True,'workspaces':[{'workspaceId':'00000000-0000-4000-8000-000000000001','workspaceName':'Synthetic workspace','role':role}]}
+
 def use_synthetic_session(context, base, token, role='admin'):
     state={'signed_in':True}
-    session={'name':'Synthetic Auditor','email':'auditor@example.test','role':role,'workspaceId':'00000000-0000-4000-8000-000000000001','mfa':True,'workspaces':[{'workspaceId':'00000000-0000-4000-8000-000000000001','workspaceName':'Synthetic workspace','role':role}]}
+    session=synthetic_session(role)
     context.route('**/api/session/v1',lambda route:route.fulfill(status=200,content_type='application/json',body=json.dumps({'data':session if state['signed_in'] else None})))
     def forward(route):
         if not state['signed_in']:
