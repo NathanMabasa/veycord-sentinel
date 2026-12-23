@@ -189,6 +189,9 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
 
   useEffect(() => () => cancelRequest(), [cancelRequest]);
 
+  // A result message belongs to the page where the action happened.
+  useEffect(() => { setNotice(""); }, [view]);
+
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import React from "react";
 import { ArrowRight, Database, BookOpen, Download, ExternalLink, Github, Globe2, HardDrive, LayoutDashboard, LockKeyhole, Menu, Shield, ShieldAlert, RadioTower } from "lucide-react";
 import { Link, NavLink, useLocation, useParams } from "react-router-dom";
@@ -13,13 +13,40 @@ const signInUrl = "https://app.veycordsentinel.com/account";
 // The private application still renders this header around its account and workspace states.
 
 function PublicHeader() {
+  const header = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const openMenus = () => [...(header.current?.querySelectorAll("details") ?? [])].filter(menu => menu.open);
+    const closeOthers = (event: Event) => {
+      for (const menu of openMenus()) if (!(event.target instanceof Node && menu.contains(event.target))) menu.open = false;
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      for (const menu of openMenus()) {
+        if (menu.contains(document.activeElement)) menu.querySelector("summary")?.focus();
+        menu.open = false;
+      }
+    };
+    const closeOnLink = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest(".vs-header details a")) for (const menu of openMenus()) menu.open = false;
+    };
+    document.addEventListener("click", closeOnLink);
+    document.addEventListener("pointerdown", closeOthers);
+    document.addEventListener("focusin", closeOthers);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("click", closeOnLink);
+      document.removeEventListener("pointerdown", closeOthers);
+      document.removeEventListener("focusin", closeOthers);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, []);
   return (
     <>
       <div className="vs-bulletin">
         <span>South African threat briefings, with the source attached.</span>
         <Link to="/threat-briefings">Read the latest <ArrowRight size={13} /></Link>
       </div>
-      <header className="vs-header">
+      <header className="vs-header" ref={header}>
         <Brand />
         <nav className="vs-nav" aria-label="Main navigation">
           <details className="vs-nav-group">
