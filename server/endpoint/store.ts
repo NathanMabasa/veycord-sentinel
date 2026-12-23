@@ -1,7 +1,7 @@
 import { Pool } from 'pg'
 import type { PoolClient } from 'pg'
 import { makePoolOptions } from '../storage/postgres-store.js'
-import type { Enrolment, ProcessRow } from './contract.js'
+import type { Enrolment, HealthReason, ProcessRow } from './contract.js'
 
 export type EndpointAccess = null | { status: 'pending' | 'active' | 'revoked'; allowed: boolean; retryAfterSeconds: number; workspaceKey: string }
 export type EndpointIngest = { accepted: number; duplicates: number; dropped: number }
@@ -10,9 +10,10 @@ export interface EndpointReceiverStore {
   authorize(keyHash: string): Promise<EndpointAccess>
   /** Null when the device was revoked between the authorization check and this write. */
   ingest(keyHash: string, rows: ProcessRow[], dropped: number): Promise<EndpointIngest | null>
+  reportHealth(keyHash: string, reason: HealthReason): Promise<void>
 }
 
-/** The receiver's whole view of the database: three functions, no tables. */
+/** The receiver's whole view of the database: four functions, no tables. */
 export class PostgresEndpointStore implements EndpointReceiverStore {
   private readonly pool: Pool
   private roleChecked = false
@@ -52,6 +53,10 @@ export class PostgresEndpointStore implements EndpointReceiverStore {
 
   ingest(keyHash: string, rows: ProcessRow[], dropped: number) {
     return this.run(async client => (await client.query<EndpointIngest>('SELECT * FROM public.ingest_endpoint_processes($1,$2::jsonb,$3)', [keyHash, JSON.stringify(rows), dropped])).rows[0] ?? null)
+  }
+
+  reportHealth(keyHash: string, reason: HealthReason) {
+    return this.run(async client => { await client.query('SELECT public.report_endpoint_health($1,$2)', [keyHash, reason]) })
   }
 
   close() { return this.pool.end() }

@@ -56,7 +56,7 @@ test('devices can only append to their own workspace, once, within limits', asyn
     assert.ok(tables.length > 15)
     for (const { name } of tables) await assert.rejects(endpointRole.query(`SELECT 1 FROM ${name} LIMIT 1`), { code: '42501' }, name)
     const callable = (await admin.query<{ name: string }>("SELECT p.proname AS name FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE p.prosecdef AND n.nspname IN ('public','sentinel_identity') AND has_function_privilege('sentinel_endpoint',p.oid,'EXECUTE') ORDER BY 1")).rows
-    assert.deepEqual(callable.map(item => item.name), ['authorize_endpoint', 'enroll_endpoint', 'ingest_endpoint_processes'])
+    assert.deepEqual(callable.map(item => item.name), ['authorize_endpoint', 'enroll_endpoint', 'ingest_endpoint_processes', 'report_endpoint_health'])
     for (const sql of ['SELECT * FROM endpoint_credentials', 'SELECT * FROM endpoint_enrolments', "UPDATE endpoints SET status='active'", 'DELETE FROM endpoint_processes', "SELECT * FROM authorize_endpoint('x')"]) await assert.rejects(appRole.query(sql), { code: '42501' }, sql)
     assert.equal((await appRole.query('SELECT * FROM endpoints')).rowCount, 0)
   })
@@ -120,6 +120,36 @@ test('devices can only append to their own workspace, once, within limits', asyn
     await admin.query('DELETE FROM endpoints WHERE id=$1', [other])
   })
 
+  await t.test('contact is recorded without records, and the reason for silence is kept without the device text', async () => {
+    const device = async (workspace: string, user: string, id: string) => { const found = (await as(user, workspace, () => store.listEndpoints())).find(item => item.id === id); assert.ok(found); return found }
+    const blocked = await enrolled('owner-a', workspaceId, 'Device C')
+    const status = (message: string) => post('log', { node_key: blocked.key, log_type: 'status', data: [{ severity: '0', message }] }, blocked.key)
+    const missing = 'Event publisher not enabled: endpointsecurity: EndpointSecurity client lacks user TCC permissions'
+    assert.equal((await status(missing)).status, 403)
+    const waiting = await device(workspaceId, 'owner-a', blocked.id)
+    assert.equal(waiting.condition, 'waiting'); assert.ok(waiting.lastSeenAt, 'a waiting device shows that it is connected')
+    assert.equal(await as('owner-a', workspaceId, () => store.approveEndpoint(blocked.id)), true)
+    assert.equal((await status('hunter2zz')).status, 200)
+    assert.equal((await device(workspaceId, 'owner-a', blocked.id)).condition, 'starting')
+    assert.equal((await status(`${missing} hunter2zz`)).status, 200)
+    const silent = await device(workspaceId, 'owner-a', blocked.id)
+    assert.equal(silent.condition, 'no_records'); assert.equal(silent.cause, 'full_disk_access'); assert.equal(silent.lastRecordAt, null)
+    assert.ok(!JSON.stringify((await admin.query('SELECT * FROM endpoints')).rows).includes('hunter2zz'))
+    assert.notEqual((await device(workspaceId, 'owner-a', a.id)).cause, 'full_disk_access', 'a report describes only the device whose key sent it')
+    assert.equal((await send(blocked.key, [row(59, { time: String(now() - 60) })])).status, 200)
+    assert.equal((await device(workspaceId, 'owner-a', blocked.id)).cause, 'full_disk_access', 'a program that started before the report proves nothing')
+    assert.equal((await send(blocked.key, [row(60, { time: String(now() + 5) })])).status, 200)
+    const fixed = await device(workspaceId, 'owner-a', blocked.id)
+    assert.equal(fixed.condition, 'reporting'); assert.equal(fixed.cause, null); assert.equal(fixed.recordsLastDay, 2)
+    await devices.reportHealth(deviceKeyHash(blocked.key)!, 'made up' as 'full_disk_access')
+    assert.equal((await device(workspaceId, 'owner-a', blocked.id)).condition, 'reporting', 'an unknown reason is ignored')
+    assert.equal(await as('owner-a', workspaceId, () => store.revokeEndpoint(blocked.id)), true)
+    const seen = (await device(workspaceId, 'owner-a', blocked.id)).lastSeenAt
+    assert.equal((await status(missing)).status, 403)
+    assert.equal((await device(workspaceId, 'owner-a', blocked.id)).lastSeenAt, seen, 'a revoked device leaves no trace')
+    await admin.query('DELETE FROM endpoints WHERE id=$1', [blocked.id])
+  })
+
   await t.test('paging covers every record once', async () => {
     await resetRate(); await send(a.key, Array.from({ length: 7 }, (_, index) => row(100 + index)))
     const range = { from: new Date(Date.now() - 3_600_000).toISOString(), to: new Date(Date.now() + 60_000).toISOString(), limit: 3 }
@@ -179,10 +209,16 @@ test('devices can only append to their own workspace, once, within limits', asyn
     await admin.query("UPDATE endpoint_credentials SET window_start=NULL, usage_events=0, usage_bytes=0 WHERE endpoint_id=$1", [b.id])
     const owner = (await admin.query('SELECT workspace_id FROM endpoints WHERE id=$1', [b.id])).rows[0].workspace_id
     const limit = (await admin.query('SELECT max_event_bytes FROM workspaces WHERE id=$1', [owner])).rows[0].max_event_bytes
-    await admin.query('UPDATE workspaces SET max_event_bytes=20000 WHERE id=$1', [owner])
+    await admin.query('UPDATE workspaces SET max_event_bytes=40000 WHERE id=$1', [owner])
     const before = await stored(owner)
     assert.equal((await send(b.key, Array.from({ length: 5 }, (_, index) => row(400 + index, { cmdline: `tool ${'x '.repeat(750)}` })))).status, 200)
-    assert.equal(await stored(owner), before + 2, 'a 4,000 byte day holds two records of about 1,900 bytes')
+    assert.equal(await stored(owner), before + 2, 'half of an 8,000 byte day holds two records of about 1,900 bytes')
+    const [limited] = await as('owner-b', other, () => store.listEndpoints())
+    assert.equal(limited.condition, 'no_records'); assert.equal(limited.cause, 'daily_limit')
+    const neighbour = await enrolled('owner-b', other, 'Device D')
+    assert.equal(await as('owner-b', other, () => store.approveEndpoint(neighbour.id)), true)
+    assert.equal((await send(neighbour.key, [row(420)])).status, 200)
+    assert.equal(await stored(owner), before + 3, 'one noisy device leaves room for the others')
     await admin.query('UPDATE workspaces SET max_event_bytes=$2 WHERE id=$1', [owner, limit])
   })
 

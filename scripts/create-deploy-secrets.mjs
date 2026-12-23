@@ -39,7 +39,7 @@ const files = new Map([
     '',
   ].join('\n')],
   [resolve(root, '.env.endpoint'), [
-    '# Endpoint receiver only. Its database login can call three functions and read no table.',
+    '# Endpoint receiver only. Its database login can call four functions and read no table.',
     `SENTINEL_ENDPOINT_DATABASE_URL=${databaseUrl('sentinel_endpoint', endpointPassword)}`,
     'SENTINEL_ALLOW_LOCAL_DATABASE=true',
     '',

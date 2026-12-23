@@ -17,4 +17,6 @@ def use_synthetic_session(context, base, token, role='admin'):
         headers.pop('x-veycord-workspace-id',None)
         route.continue_(url=route.request.url.replace('/api/workspace/v1/','/api/private/v1/'),headers=headers)
     context.route('**/api/workspace/v1/**',forward)
+    # Device routes need real accounts, which this disposable database does not have.
+    context.route('**/api/workspace/v1/endpoints',lambda route:route.fulfill(status=200,content_type='application/json',body=json.dumps({'data':{'enabled':False,'endpoints':[]}})))
     return state
