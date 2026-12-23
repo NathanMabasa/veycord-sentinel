@@ -64,11 +64,16 @@ with sync_playwright() as p:
         check('pausing stops the preview updating (WCAG 2.2.2)', moving.locator('.vs-feed ol').inner_text() == paused_feed)
         motion.close()
         page.goto(BASE + '/docs/api', wait_until='networkidle')
+        # The live site is static files only, so nothing answers /api there.
+        api_calls = []
+        context.route('**/api/**', lambda route: (api_calls.append(route.request.url), route.abort()))
         page.get_by_role('combobox', name='Endpoint', exact=True).select_option('events')
         page.get_by_label('Event search', exact=True).fill('PowerShell')
         page.get_by_role('button', name='Run request', exact=True).click()
         expect(page.get_by_role('status').filter(has_text='HTTP 200')).to_be_visible()
         check('public API explorer filters actual fixture responses', 'evt-7f21a0' in page.locator('.api-explorer>pre').inner_text())
+        check('public API explorer works without a server', api_calls == [])
+        context.unroute('**/api/**')
         page.goto(BASE + '/demo?view=events', wait_until='networkidle')
         expect(page.locator('.side-nav a[aria-current="page"]')).to_have_attribute('href', '/demo?view=events')
         expect(page.get_by_role('heading', name='Explore events', exact=True)).to_be_visible()
