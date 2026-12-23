@@ -11,14 +11,14 @@ test('threshold must be an integer count and approval must be explicit',()=>{ass
 
 test('catalog has complete authored experimental metadata without executable predicates', () => {
   const catalog = listRuleCatalog()
-  assert.equal(catalog.length, 6)
+  assert.equal(catalog.length, 7)
   assert.equal(new Set(catalog.map(rule => rule.id)).size, catalog.length)
   for (const rule of catalog) {
     assert.match(rule.version, /^\d+\.\d+\.\d+$/)
     assert.equal(rule.license, 'Apache-2.0')
     assert.equal(rule.origin, 'authored')
     assert.equal(rule.status, 'experimental')
-    assert.equal(rule.evaluation, 'single-event')
+    assert.equal(rule.evaluation, rule.id === 'VC-008' ? 'multi-event' : 'single-event')
     assert.ok(rule.owner && rule.rationale && rule.falsePositives.length && rule.requiredFields.length)
     assert.ok(rule.references.every(ref => ref.startsWith('https://attack.mitre.org/techniques/')))
     assert.equal('matches' in rule, false)

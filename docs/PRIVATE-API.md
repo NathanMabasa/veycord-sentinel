@@ -20,12 +20,22 @@ All successful responses use a `{ "data": ... }` envelope. Event-list responses 
 | `GET`   | `/api/private/v1/audit`     | Latest 100 audit entries for the configured workspace.                    |
 | `GET`   | `/api/private/v1/events`    | Search stored events.                                                     |
 | `POST`  | `/api/private/v1/events`    | Validate a batch, evaluate deterministic starter detections, then ingest. |
-| `GET`   | `/api/private/v1/rules`     | Current six-rule metadata catalog; no executable predicates or query parameters. |
+| `GET`   | `/api/private/v1/rules`     | Current seven-rule metadata catalog; no executable predicates or query parameters. |
 | `GET`   | `/api/private/v1/findings`  | List at most 100 findings.                                                |
 | `GET`   | `/api/private/v1/source-health` | Per-source event count and last receipt in 24h, plus managed-key state. |
 | `GET`   | `/api/private/v1/cases`     | List at most 100 cases.                                                   |
 | `POST`  | `/api/private/v1/cases`     | Create a case with a title, analyst note, and optional finding UUID.      |
 | `PATCH` | `/api/private/v1/cases/:id` | Update a case note and/or `open`/`closed` status by UUID.                 |
+
+Signed-in workspaces use the same routes under `/api/workspace/v1`, plus these. All are for administrators, and the ones marked with a star need an authenticator check from the last five minutes.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/practice-attack` | Run made-up failed sign-ins through the real check and return the finding. Nothing is saved. |
+| `GET`, `PATCH` | `/detection-settings` | Read or change `failedSignInThreshold` (5 to 25). |
+| `GET` | `/team` | List members and open invitations. |
+| `POST` * | `/team/invitations/cancel` | Cancel the open invitations for `email`. |
+| `POST` * | `/team/members` | Set `memberId` to `role` `admin`, `analyst`, `viewer` or `removed`. |
 
 ### Event search
 

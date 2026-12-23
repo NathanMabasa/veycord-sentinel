@@ -146,6 +146,8 @@ test('report CSV cells cannot start a spreadsheet formula and keep quoting intac
   assert.equal(csvCell('plain host'), 'plain host')
   assert.equal(csvCell('a,b'), '"a,b"')
   assert.equal(csvCell('say "hi"'), '"say ""hi"""')
+  assert.equal(csvCell('a;=1+1'), '"a;=1+1"')
+  assert.equal(csvCell('\n=1+1'), '"\'\n=1+1"')
   assert.equal(csvCell(null), '')
   assert.equal(csvCell(42), '42')
   assert.equal(csvCell('bell\u0007char'), 'bellchar')

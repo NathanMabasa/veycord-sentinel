@@ -4,6 +4,8 @@ Send selected server-side security events from your application to your private 
 
 This provides event monitoring, not code review. Sentinel does not currently scan your repository, test your deployed routes, find every vulnerability, or apply fixes. See [WordPress integration](WORDPRESS-INTEGRATION.md) for the WordPress adapter.
 
+The quickest way is **Get started** in your workspace: it creates the key and shows the finished code for Next.js, Express, Laravel or WordPress with your own values filled in. The same files are in [`integrations/`](../integrations). The steps below are for everything else.
+
 ## Setup
 
 1. Install the private self-hosted Sentinel workspace and enable the collector as described in [collector setup](COLLECTORS.md).

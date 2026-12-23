@@ -3,7 +3,7 @@ Contributors: veycord
 Tags: security, monitoring, audit, siem
 Requires at least: 6.4
 Requires PHP: 7.4
-Stable tag: 0.1.0
+Stable tag: 0.1.1
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -68,6 +68,10 @@ After an administrator configures a private collector and explicitly enables del
 Add the following to your site's privacy policy if applicable: “This site sends selected WordPress security activity, including event times and the site hostname, to our configured Veycord Sentinel security monitoring server. The site administrator controls the server and its retention settings.”
 
 == Changelog ==
+
+= 0.1.1 =
+* A flood of failed sign-ins can no longer push out other security events.
+* One event that cannot be accepted no longer holds up later events.
 
 = 0.1.0 =
 * Initial opt-in event adapter for private Veycord Sentinel collector installations.

@@ -20,6 +20,7 @@ import { listRuleCatalog } from "./detections.js";
 import { combineAttackOrigins, type CountryCount } from "./attack-origins.js";
 import { evaluateIngestBatch } from "./web-detections.js";
 import {
+  isRecord,
   isUuid,
   MAX_BODY_BYTES,
   parseCaseCreate,
@@ -81,6 +82,9 @@ async function parseJson(c: Context): Promise<unknown> {
   }
 }
 
+/** Set by the gateway once it has checked the membership, never read from the request. */
+type WorkspaceEnv = { Variables: { workspaceId?: string } };
+
 /**
  * Single configured-operator service key for a trusted, single workspace.
  * This is not interactive identity or multi-tenant authorization.
@@ -96,6 +100,7 @@ export function createPrivateApi({
   collectorEnabled = false,
   endpoints,
   uptime,
+  team,
   signInOrigins,
   geoConfigured = () => false,
 }: {
@@ -108,21 +113,28 @@ export function createPrivateApi({
   collectorEnabled?: boolean
   endpoints?: { store: EndpointStore; enabled: boolean }
   /** Without a checker the page explains how to switch monitoring on. */
-  uptime?: { store: UptimeStore; check: ((url: string, trial: boolean) => Promise<CheckResult | null>) | null; emailAlerts: boolean }
+  team?: {
+    list: (request: Request) => Promise<{ members: { id: string; name: string; email: string; role: string; you: boolean }[]; invitations: { email: string; role: string; expiresAt: string }[] } | null>
+    /** Null means the caller is not an administrator with a fresh authenticator check. */
+    cancelInvitation: (request: Request, email: string) => Promise<boolean | null>
+    changeMember: (request: Request, memberId: string, role: 'admin' | 'analyst' | 'viewer' | 'removed') => Promise<boolean | null>
+  }
+  uptime?: { store: UptimeStore; check: ((url: string, trial: boolean, workspaceId?: string) => Promise<CheckResult | null>) | null; emailAlerts: boolean }
   /** Refused sign-in attempts by country for the request's verified workspace (or installation, for the owner). */
   signInOrigins?: (request: Request) => Promise<{ scope: 'workspace'; countries: { country: string; failures: number }[] }>
   geoConfigured?: () => boolean
   consumeBudget?: (kind: WorkspaceBudgetKind, context: Context) => Promise<BudgetDecision>;
-}): Hono {
+}): Hono<WorkspaceEnv> {
   const PREFIX = prefix;
   const ENDPOINT_PROCESSES = new RegExp(`^${PREFIX}/endpoints/[^/]+/processes$`);
+  const TEAM_ROUTES = new Set([`${PREFIX}/team`, `${PREFIX}/team/invitations/cancel`, `${PREFIX}/team/members`]);
   const UPTIME_WRITES = new RegExp(`^${PREFIX}/uptime/(?:monitors|alerts/read)$`);
   const UPTIME_MONITOR = new RegExp(`^${PREFIX}/uptime/monitors/[^/]+$`);
   const ENDPOINT_WRITES = new RegExp(`^${PREFIX}/endpoints/(?:enrolments|[^/]+/(?:approve|revoke))$`);
   if (!TOKEN_PATTERN.test(token))
     throw new Error("Private API requires a strong base64url service token");
 
-  const app = new Hono();
+  const app = new Hono<WorkspaceEnv>();
   const buckets = new Map<
     "read" | "ingest" | "case-write",
     { windowStart: number; count: number }
@@ -350,6 +362,27 @@ export function createPrivateApi({
   });
 
   if (manageCollector) {
+    // Administrators only: the identity layer allows other roles just the routes it lists.
+    app.post(`${PREFIX}/practice-attack`, sameOriginMutation, rateLimit('case-write'), async c => {
+      if (new URL(c.req.url).search) throw new ValidationError()
+      const result = await withStore(c, () => store.practiceAttack())
+      return result instanceof Response ? result : c.json({ data: result })
+    })
+    app.get(`${PREFIX}/detection-settings`, rateLimit('read'), async c => {
+      if (new URL(c.req.url).search) throw new ValidationError()
+      const result = await withStore(c, () => store.failedSignInThreshold())
+      return result instanceof Response ? result : c.json({ data: { failedSignInThreshold: result } })
+    })
+    app.patch(`${PREFIX}/detection-settings`, sameOriginMutation, rateLimit('case-write'), validateContentLength, bodyLimitMiddleware, async c => {
+      if (new URL(c.req.url).search) throw new ValidationError()
+      const body = await parseJson(c)
+      if (!isRecord(body) || Object.keys(body).join() !== 'failedSignInThreshold') throw new ValidationError()
+      const threshold = Number(body.failedSignInThreshold)
+      if (typeof body.failedSignInThreshold !== 'number' || !Number.isInteger(threshold) || threshold < 5 || threshold > 25) throw new ValidationError()
+      const result = await withStore(c, () => store.setFailedSignInThreshold(threshold))
+      if (result instanceof Response) return result
+      return result ? c.json({ data: { failedSignInThreshold: threshold } }) : errorResponse(c, 409, 'NOT_CHANGED', 'The limit was not changed. Check your administrator access and audit storage.')
+    })
     app.get(`${PREFIX}/sources`, rateLimit('read'), async c => {
       if (new URL(c.req.url).search) throw new ValidationError()
       const result = await withStore(c, () => store.listCollectorSources())
@@ -434,11 +467,11 @@ export function createPrivateApi({
       // Saving enforces the limits again. Here they stop a full workspace from still causing visits.
       if (list.monitors.some(monitor => monitor.url === url.href)) return refused(c, 'duplicate')
       if (list.monitors.length >= 10) return refused(c, 'limit')
-      const workspace = c.req.header('x-veycord-workspace-id')?.toLowerCase() ?? ''
+      const workspace = c.get('workspaceId') ?? ''
       if (adding.has(workspace) || adding.size >= 4) return errorResponse(c, 503, 'CHECKER_UNAVAILABLE', 'Another website is being added right now. Try again in a moment.')
       adding.add(workspace)
       // Checked before saving, so an address we will never visit is explained now instead of looking like an outage later.
-      const first = await uptime.check(url.href, true).finally(() => adding.delete(workspace))
+      const first = await uptime.check(url.href, true, workspace).finally(() => adding.delete(workspace))
       if (!first || first.outcome === 'unknown') return errorResponse(c, 503, 'CHECKER_UNAVAILABLE', 'The website could not be checked right now. Try again in a minute.')
       if (first.outcome === 'blocked') return errorResponse(c, 400, 'ADDRESS_NOT_ALLOWED', `This website cannot be monitored: ${CHECK_REASONS[first.reason]}.`)
       const id = randomUUID()
@@ -464,6 +497,34 @@ export function createPrivateApi({
       const result = await withStore(c, () => uptime.store.readUptimeAlerts(newest))
       if (result instanceof Response) return result
       return result ? c.json({ data: { read: true } }) : errorResponse(c, 403, 'ACCESS_DENIED', 'Workspace membership is required')
+    })
+  }
+
+  if (team) {
+    const freshMfa = (c: Context) => errorResponse(c, 403, 'FRESH_MFA_REQUIRED', 'An administrator must confirm a current authenticator code before changing the team')
+    app.get(`${PREFIX}/team`, rateLimit('read'), async c => {
+      const result = await withStore(c, () => team.list(c.req.raw))
+      if (result instanceof Response) return result
+      return result ? c.json({ data: result }) : errorResponse(c, 403, 'ACCESS_DENIED', 'Only administrators can see the team')
+    })
+    app.post(`${PREFIX}/team/invitations/cancel`, sameOriginMutation, rateLimit('case-write'), validateContentLength, bodyLimitMiddleware, async c => {
+      const body = await parseJson(c)
+      if (!isRecord(body) || Object.keys(body).join() !== 'email' || typeof body.email !== 'string' || body.email.length > 254) throw new ValidationError()
+      const email = body.email
+      const result = await withStore(c, () => team.cancelInvitation(c.req.raw, email))
+      if (result instanceof Response) return result
+      if (result === null) return freshMfa(c)
+      return result ? c.json({ data: { cancelled: true } }) : errorResponse(c, 404, 'NOT_FOUND', 'No open invitation was found for that address')
+    })
+    app.post(`${PREFIX}/team/members`, sameOriginMutation, rateLimit('case-write'), validateContentLength, bodyLimitMiddleware, async c => {
+      const body = await parseJson(c)
+      const role = isRecord(body) ? (['admin', 'analyst', 'viewer', 'removed'] as const).find(item => item === body.role) : undefined
+      if (!isRecord(body) || Object.keys(body).sort().join() !== 'memberId,role' || typeof body.memberId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(body.memberId) || !role) throw new ValidationError()
+      const memberId = body.memberId
+      const result = await withStore(c, () => team.changeMember(c.req.raw, memberId, role))
+      if (result instanceof Response) return result
+      if (result === null) return freshMfa(c)
+      return result ? c.json({ data: { role } }) : errorResponse(c, 409, 'NOT_CHANGED', 'That person could not be changed. You cannot change your own access.')
     })
   }
 
@@ -559,10 +620,12 @@ export function createPrivateApi({
       path === `${PREFIX}/source-health` ||
       path === `${PREFIX}/cases` ||
       path === `${PREFIX}/members` ||
+      (manageCollector && (path === `${PREFIX}/practice-attack` || path === `${PREFIX}/detection-settings`)) ||
       (manageCollector && (path === `${PREFIX}/sources` || new RegExp(`^${PREFIX}/sources/[^/]+$`).test(path))) ||
       (manageCollector && endpoints && (path === `${PREFIX}/endpoints` || ENDPOINT_PROCESSES.test(path) || ENDPOINT_WRITES.test(path))) ||
       (uptime && (path === `${PREFIX}/uptime` || UPTIME_WRITES.test(path) || UPTIME_MONITOR.test(path))) ||
       (issueInvitation && path === `${PREFIX}/invitations`) ||
+      (team && TEAM_ROUTES.has(path)) ||
       new RegExp(`^${PREFIX}/cases/[^/]+/report$`).test(path) ||
       new RegExp(`^${PREFIX}/findings/[^/]+$`).test(path) ||
       new RegExp(`^${PREFIX}/cases/[^/]+$`).test(path);
@@ -578,8 +641,10 @@ export function createPrivateApi({
             ? "GET, HEAD"
             : UPTIME_MONITOR.test(path)
               ? "DELETE"
-            : UPTIME_WRITES.test(path) || ENDPOINT_WRITES.test(path) || path === `${PREFIX}/invitations`
+            : UPTIME_WRITES.test(path) || ENDPOINT_WRITES.test(path) || path === `${PREFIX}/invitations` || path === `${PREFIX}/practice-attack` || path.startsWith(`${PREFIX}/team/`)
               ? "POST"
+              : path === `${PREFIX}/detection-settings`
+                ? "GET, HEAD, PATCH"
               : path === `${PREFIX}/sources`
                 ? "GET, HEAD, POST"
                 : new RegExp(`^${PREFIX}/sources/[^/]+$`).test(path)

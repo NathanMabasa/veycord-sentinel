@@ -28,6 +28,12 @@ export const MAX_VISITS_PER_ADDRESS = 60
 // Adding a website may use a third of that, so trying out addresses cannot stop the checks other workspaces rely on.
 export const MAX_TRIAL_VISITS_PER_ADDRESS = 20
 const TRIAL_TIMEOUT_MS = 5000
+// And one workspace may use a quarter, or its websites could crowd out others that share an address with them.
+export const MAX_WORKSPACE_VISITS_PER_ADDRESS = 15
+// One complete check, including every redirect it may follow.
+const RESERVED_VISITS_PER_WORKSPACE = MAX_REDIRECTS + 1
+/** Even reserved visits stop here, so many workspaces together cannot flood one server. */
+const MAX_VISITS_WITH_RESERVED = 240
 // These answers show a working server that does not want an anonymous robot, which is not an outage.
 const REFUSALS = new Set([401, 403, 405, 429])
 class TooManyVisits extends Error {}
@@ -104,15 +110,20 @@ const noRoute = (error: unknown) => ['ENETUNREACH', 'EADDRNOTAVAIL', 'EHOSTUNREA
 export function createChecker(blocked: BlockList, parts: Partial<CheckerParts> = {}) {
   const { resolve: find, visit: open, online: connected, timeoutMs } = { resolve, visit, online, timeoutMs: 10_000, ...parts }
   let visits = new Map<string, number>(), minute = 0
-  function countVisit(address: string, trial: boolean) {
+  function countVisit(address: string, trial: boolean, group: string) {
     const current = Math.floor(Date.now() / 60_000)
     if (current !== minute) { visits = new Map(); minute = current }
     const count = (visits.get(address) ?? 0) + 1
-    if (count > (trial ? MAX_TRIAL_VISITS_PER_ADDRESS : MAX_VISITS_PER_ADDRESS)) throw new TooManyVisits()
+    const shared = `${group} ${address}`, own = (visits.get(shared) ?? 0) + 1
+    // Neighbours on the same address cannot use up a workspace's first visits, so its outage is still noticed.
+    const reserved = !trial && group !== '' && own <= RESERVED_VISITS_PER_WORKSPACE && count <= MAX_VISITS_WITH_RESERVED
+    if (count > (trial ? MAX_TRIAL_VISITS_PER_ADDRESS : MAX_VISITS_PER_ADDRESS) && !reserved) throw new TooManyVisits()
+    if (group && own > MAX_WORKSPACE_VISITS_PER_ADDRESS) throw new TooManyVisits()
+    visits.set(shared, own)
     visits.set(address, count)
   }
 
-  async function follow(start: URL, signal: AbortSignal, trial: boolean): Promise<Answer> {
+  async function follow(start: URL, signal: AbortSignal, trial: boolean, group: string): Promise<Answer> {
     let url = start, earliest: string | null = null
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       const addresses = await find(url.hostname, signal)
@@ -121,11 +132,11 @@ export function createChecker(blocked: BlockList, parts: Partial<CheckerParts> =
       if (!addresses.every(address => isPublicAddress(address, blocked))) throw new CheckFailure('private_address', true)
       const [first, second] = addresses
       let answer: Answer
-      countVisit(first, trial)
+      countVisit(first, trial, group)
       try { answer = await open(url, first, signal) } catch (error) {
         if (first.includes(':') && noRoute(error)) throw new CheckFailure('ipv6_only', true)
         if (signal.aborted || !second) throw error
-        countVisit(second, trial)
+        countVisit(second, trial, group)
         answer = await open(url, second, signal)
       }
       // Every certificate on the way matters: the first one can end while the last is fine.
@@ -139,8 +150,8 @@ export function createChecker(blocked: BlockList, parts: Partial<CheckerParts> =
     throw new CheckFailure('redirects')
   }
 
-  /** A trial is the visit made before a website is saved. */
-  return async function check(raw: string, trial = false): Promise<CheckResult> {
+  /** A trial is the visit made before a website is saved. The group stands for a workspace, without naming it. */
+  return async function check(raw: string, trial = false, group = ''): Promise<CheckResult> {
     const url = monitorUrl(raw)
     if (!url) return { outcome: 'blocked', reason: 'unsupported' }
     const started = performance.now()
@@ -149,7 +160,7 @@ export function createChecker(blocked: BlockList, parts: Partial<CheckerParts> =
     // The deadline holds even if a connection never reports back, so no website can keep a place for itself.
     const deadline = new Promise<never>((_done, fail) => { expire = () => fail(new CheckFailure('timeout')); signal.addEventListener('abort', expire, { once: true }) })
     try {
-      const { status, certificateExpiresAt } = await Promise.race([follow(url, signal, trial), deadline])
+      const { status, certificateExpiresAt } = await Promise.race([follow(url, signal, trial, group), deadline])
       if ((status >= 200 && status < 400) || REFUSALS.has(status)) return { outcome: 'up', ms: Math.round(performance.now() - started), status, certificateExpiresAt }
       return { outcome: 'down', reason: 'http_error', status, certificateExpiresAt }
     } catch (error) {

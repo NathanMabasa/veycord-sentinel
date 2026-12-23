@@ -2,10 +2,10 @@ import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { COLLECTOR_PREFIX, COLLECTOR_TOKEN_PATTERN, CollectorDeniedError, collectorTokenHash } from './collector-contract.js'
 import type { CollectorDecision } from './collector-contract.js'
-import type { DetectionMatch, EventInput } from './data-model.js'
+import type { DetectionMatch, EventInput, IngestResult } from './data-model.js'
 import { evaluateIngestBatch } from './web-detections.js'
 import { MAX_BODY_BYTES, ValidationError, parseEventBatch } from './private-validation.js'
-import { StoreInputError, StoreQuotaError } from './storage/postgres-store.js'
+import { StoreInputError, CollectorSourceError, StoreQuotaError } from './storage/postgres-store.js'
 import { KevCatalog } from './kev-catalog.js'
 import type { KevState } from './kev-catalog.js'
 import { OsvReportError, parseOsvScan } from './osv-scan.js'
@@ -20,7 +20,6 @@ export interface CollectorStore {
   /** Storage rechecks the credential under lock before committing any event. */
   ingestFromCollector(hash: string, events: EventInput[], matches: DetectionMatch[][]): Promise<IngestResult>
 }
-type IngestResult = { accepted: number; duplicates: number; findings: number }
 
 export const OSV_SCAN_PATH = `${COLLECTOR_PREFIX}/osv-scans`
 /** Steps that may hold a pool connection: below the shared store pool (5 connections) so the workspace API always keeps one. */
@@ -150,9 +149,10 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
       c.header('WWW-Authenticate', 'Bearer realm="veycord-collector"')
       return c.json({ error: { code: 'UNAUTHORIZED', message: 'Collector authentication required' } }, 401)
     }
+    if (error instanceof CollectorSourceError) return c.json({ error: { code: 'SOURCE_MISMATCH', message: 'This key was made for another app. Use the name the key was created with.' } }, 403)
     if (error instanceof ValidationError || error instanceof StoreInputError) return c.json({ error: { code: 'INVALID_ARGUMENT', message: 'Request could not be validated' } }, 400)
     if (error instanceof OsvReportError) return c.json({ error: { code: 'INVALID_OSV_REPORT', message: 'OSV-Scanner report could not be validated' } }, 400)
-    if (error instanceof StoreQuotaError) return c.json({ error: { code: 'QUOTA_EXCEEDED', message: 'Workspace capacity reached' } }, 409)
+    if (error instanceof StoreQuotaError) return c.json({ error: { code: 'QUOTA_EXCEEDED', message: error.message } }, 409)
     return c.json({ error: { code: 'SERVICE_UNAVAILABLE', message: 'Collector receiver is temporarily unavailable' } }, 503)
   })
   return app

@@ -38,6 +38,19 @@ def go(page, label):
     nav.get_by_role('button',name=label,exact=True).click()
     expect(page.locator('.workspace-app__sidebar.is-open')).to_have_count(0)
     expect(page.get_by_role('heading',level=1,name=label,exact=True)).to_be_visible()
+def invent(context, path, answer):
+    context.route('**/api/workspace/v1/'+path,lambda route:route.fulfill(status=200,content_type='application/json',body=json.dumps({'data':answer()})))
+def new_screen(page, name, area):
+    # Evaluated by the test browser, because the page's own policy rightly refuses inline scripts.
+    page.evaluate((ROOT/'node_modules/axe-core/axe.min.js').read_text())
+    found=page.evaluate("""async area => (await axe.run(area, {runOnly: {type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}})).violations.map(v => [v.id, v.nodes.map(n => n.target.join(' ') + ' ' + n.failureSummary)])""",area)
+    check(f'{name} has no axe violations: {found}',not found)
+    for width in [1440,390,320]:
+        page.set_viewport_size({'width':width,'height':1000})
+        page.wait_for_timeout(300)
+        check(f'{name} fits {width}px',page.evaluate('document.documentElement.scrollWidth')<=width+1)
+        page.screenshot(path=str(SHOTS/f'{name}-{width}.png'),full_page=True)
+    page.set_viewport_size({'width':1440,'height':1000})
 def token_not_stored(page):
     return page.evaluate('(token)=>!JSON.stringify([localStorage,sessionStorage]).includes(token)',TOKEN)
 try:
@@ -51,7 +64,60 @@ try:
         page.on('pageerror',lambda e:errors.append(str(e)))
         check('private API denies anonymous access',page.request.get(BASE+'/api/private/v1/summary').status==401)
         page.goto(BASE+'/workspace',wait_until='networkidle')
-        expect(page.get_by_role('heading',level=1,name='Overview',exact=True)).to_be_visible()
+        # A new, empty workspace opens on Get started. Keys and practice need real accounts, which this disposable
+        # database does not have, so they are answered with invented data here. tests/two-accounts.test.ts covers the real ones.
+        expect(page.get_by_role('heading',level=1,name='Get started',exact=True)).to_be_visible()
+        check('a closed installation says so',page.get_by_text('This installation is not receiving events yet.').count()==1)
+        finding={'id':'00000000-0000-4000-8000-0000000000aa','ruleId':'VC-008','source':'test-shop','severity':'medium','name':'Repeated failed sign-ins','timestamp':datetime.now().astimezone().isoformat(),'status':'new'}
+        arrived={'sources':[],'findings':[]}
+        invent(context,'source-health',lambda:{'enabled':True,'windowHours':24,'sources':arrived['sources']})
+        invent(context,'findings',lambda:arrived['findings'])
+        invent(context,'practice-attack',lambda:{**finding,'source':'Practice app'})
+        invent(context,'sources',lambda:{'source':'test-shop','token':'vsc_EXAMPLE-NOT-A-REAL-KEY','expiresAt':'2027-03-23T00:00:00.000Z'})
+        context.route('**/two-factor/verify-totp',lambda route:route.fulfill(status=200,content_type='application/json',body='{}'))
+        page.reload(wait_until='networkidle')
+        new_screen(page,'get-started','.start')
+        page.get_by_role('button',name='Run a practice attack',exact=True).click()
+        expect(page.get_by_role('heading',level=1,name='This is what a finding looks like',exact=True)).to_be_visible()
+        new_screen(page,'practice','.start')
+        page.get_by_role('button',name='Connect my app',exact=True).click()
+        page.locator('.start-choices label',has_text='Express').click()
+        page.get_by_role('button',name='Continue',exact=True).click()
+        page.get_by_label('Name of the app').fill('Test Shop')
+        check('an app name becomes a safe source name',page.get_by_label('Name of the app').input_value()=='test-shop')
+        new_screen(page,'create-key','.start')
+        arrived['sources']=[{'source':'test-shop','lastReceivedAt':None}]
+        page.get_by_label('Current authenticator code').fill('123456')
+        page.get_by_role('button',name='Create key',exact=True).click()
+        expect(page.get_by_text('test-shop is already connected.')).to_be_visible()
+        arrived['sources']=[]
+        page.get_by_role('button',name='Create key',exact=True).click()
+        expect(page.locator('.start-code')).to_contain_text('VEYCORD_KEY=vsc_EXAMPLE-NOT-A-REAL-KEY')
+        new_screen(page,'add-code','.start')
+        page.get_by_role('button',name='Next file',exact=True).click()
+        expect(page.locator('.start-code')).to_contain_text('export async function reportFailedSignIn')
+        page.get_by_role('button',name='I’ve added the code',exact=True).click()
+        expect(page.get_by_role('heading',name='Try a wrong password',exact=True)).to_be_focused()
+        new_screen(page,'wait','.start')
+        page.get_by_role('button',name='Back to the code',exact=True).click()
+        expect(page.locator('.start-code')).to_contain_text('export async function reportFailedSignIn')
+        check('going back keeps the key and the open file',True)
+        arrived['sources']=[{'source':'test-shop','lastReceivedAt':finding['timestamp']}]
+        expect(page.get_by_role('heading',name='Your first event arrived',exact=True)).to_be_visible(timeout=12000)
+        arrived['findings']=[finding]
+        expect(page.get_by_role('heading',level=1,name='test-shop is connected',exact=True)).to_be_visible(timeout=12000)
+        new_screen(page,'first-finding','.start')
+        for name in ['source-health','findings','practice-attack','sources']: context.unroute('**/api/workspace/v1/'+name)
+        page.get_by_role('navigation',name='Main navigation').get_by_role('button',name='AI tools').click()
+        expect(page.get_by_role('heading',level=1,name='AI tools',exact=True)).to_be_visible()
+        new_screen(page,'ai-tools','.devices')
+        invent(context,'detection-settings',lambda:{'failedSignInThreshold':5})
+        page.get_by_role('button',name='Settings',exact=True).click()
+        expect(page.get_by_label('Failed sign-ins before a finding')).to_be_enabled()
+        page.get_by_label('Failed sign-ins before a finding').select_option('10')
+        expect(page.get_by_text('Saved.',exact=True)).to_be_visible()
+        new_screen(page,'settings','.settings')
+        go(page,'Overview')
         check('a signed-in person reaches the workspace without entering a key',page.locator('input[type=password]').count()==0)
         check('operator token never reaches browser storage or the page',token_not_stored(page) and TOKEN not in page.content())
         counts=page.get_by_role('region',name='Workspace counts')

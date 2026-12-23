@@ -59,9 +59,10 @@ export function createGateway(env: ServerEnvironment = process.env) {
         const authorization = await (await getIdentity()).authorize(c.req.raw)
         if (authorization.response) return authorization.response
         c.set('workspaceBudget', authorization.consumeBudget)
+        c.set('workspaceId', authorization.workspaceId)
         await dataStore.runInWorkspace(authorization.workspaceId, async()=>dataStore.runAsActor(authorization.userId, async()=>{await next()}))
       } catch { return identityError(503,'WORKSPACE_UNAVAILABLE','The private workspace is temporarily unavailable') }
-    },issueInvitation:async(request,input)=> (await getIdentity()).issueInvitation(request,input),manageCollector:async request=>(await getIdentity()).authorizeFreshWorkspaceAdmin(request),collectorEnabled:env.SENTINEL_COLLECTOR_ENABLED==='true',endpoints:{store:dataStore,enabled:env.SENTINEL_ENDPOINTS_ENABLED==='true'},uptime:{store:dataStore,check:checkWebsite,emailAlerts:Boolean(identity.email)},geoConfigured:geo.configured,signInOrigins:async request=>(await getIdentity()).authFailureOrigins(request),consumeBudget:async(kind,c)=>{
+    },team:{list:async request=>(await getIdentity()).listTeam(request),cancelInvitation:async(request,email)=>(await getIdentity()).cancelInvitation(request,email),changeMember:async(request,id,role)=>(await getIdentity()).changeMember(request,id,role)},issueInvitation:async(request,input)=> (await getIdentity()).issueInvitation(request,input),manageCollector:async request=>(await getIdentity()).authorizeFreshWorkspaceAdmin(request),collectorEnabled:env.SENTINEL_COLLECTOR_ENABLED==='true',endpoints:{store:dataStore,enabled:env.SENTINEL_ENDPOINTS_ENABLED==='true'},uptime:{store:dataStore,check:checkWebsite,emailAlerts:Boolean(identity.email)},geoConfigured:geo.configured,signInOrigins:async request=>(await getIdentity()).authFailureOrigins(request),consumeBudget:async(kind,c)=>{
       const consume=c.get('workspaceBudget') as BudgetConsumer | undefined
       if(!consume)throw new Error('Verified workspace budget missing')
       return consume(kind)

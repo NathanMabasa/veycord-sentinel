@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer, type AddressInfo } from 'node:net'
 import { test } from 'node:test'
 import { isPublicAddress, monitorUrl, ownAddresses } from '../server/uptime/address.js'
-import { createChecker, MAX_TRIAL_VISITS_PER_ADDRESS, MAX_VISITS_PER_ADDRESS, visit, type CheckerParts, type CheckResult } from '../server/uptime/checker.js'
+import { createChecker, MAX_TRIAL_VISITS_PER_ADDRESS, MAX_VISITS_PER_ADDRESS, MAX_WORKSPACE_VISITS_PER_ADDRESS, visit, type CheckerParts, type CheckResult } from '../server/uptime/checker.js'
 import { assertCheckerEnvironment, createCheckerApp, MAX_PARALLEL_CHECKS } from '../server/uptime/service.js'
 
 const none = ownAddresses('none')
@@ -127,4 +127,13 @@ test('the checker answers one narrow question', async () => {
 test('the checker refuses to start next to secrets', () => {
   assert.doesNotThrow(() => assertCheckerEnvironment({ PATH: '/bin', NODE_ENV: 'production', SENTINEL_HOST: '127.0.0.1', SENTINEL_PORT: '8787', SENTINEL_UPTIME_BLOCKED_ADDRESSES: '8.8.4.4' }))
   for (const name of ['DATABASE_URL', 'POSTGRES_PASSWORD', 'SENTINEL_AUTH_SECRET', 'SENTINEL_UPTIME_SECRET', 'PGPASSWORD']) assert.throws(() => assertCheckerEnvironment({ [name]: 'x' }), /must not receive/, name)
+})
+
+test('one workspace cannot use up the visits its neighbours at the same address need', async () => {
+  const check = checker({})
+  for (let count = 0; count < MAX_WORKSPACE_VISITS_PER_ADDRESS; count++) assert.equal((await check(`https://n${count}.example.com`, false, 'one')).outcome, 'up')
+  assert.equal((await check('https://more.example.com', false, 'one')).outcome, 'unknown')
+  assert.equal((await check('https://neighbour.example.com', false, 'two')).outcome, 'up')
+  for (const group of ['three', 'four', 'five']) for (let count = 0; count < MAX_WORKSPACE_VISITS_PER_ADDRESS; count++) await check(`https://${group}${count}.example.com`, false, group)
+  for (const outcome of [...Array<string>(6).fill('up'), 'unknown']) assert.equal((await check('https://late.example.com', false, 'late')).outcome, outcome, 'one complete check, with every redirect, is always kept for everyone')
 })

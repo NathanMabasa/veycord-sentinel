@@ -124,7 +124,7 @@ BEGIN
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', fn.signature);
   END LOOP;
-  FOREACH fn_name IN ARRAY ARRAY['public.resolve_collector_workspace(text)', 'public.issue_collector_credential(uuid,text,text,integer,text)', 'public.revoke_collector_credential(uuid,text)', 'public.issue_endpoint_enrolment(uuid,text,text)', 'public.approve_endpoint(uuid,text)', 'public.revoke_endpoint(uuid,text)', 'public.add_uptime_monitor(uuid,text,text,text)', 'public.remove_uptime_monitor(uuid,text)', 'public.read_uptime_alerts(text,uuid)', 'public.claim_uptime_checks(integer)', 'public.record_uptime_check(uuid,uuid,uuid,text,integer,integer,text,timestamptz)', 'public.claim_uptime_emails(integer)', 'public.finish_uptime_email(uuid,uuid,integer)'] LOOP
+  FOREACH fn_name IN ARRAY ARRAY['public.resolve_collector_workspace(text)', 'public.issue_collector_credential(uuid,text,text,integer,text)', 'public.revoke_collector_credential(uuid,text)', 'public.set_failed_sign_in_threshold(integer,text)', 'public.issue_endpoint_enrolment(uuid,text,text)', 'public.approve_endpoint(uuid,text)', 'public.revoke_endpoint(uuid,text)', 'public.add_uptime_monitor(uuid,text,text,text)', 'public.remove_uptime_monitor(uuid,text)', 'public.read_uptime_alerts(text,uuid)', 'public.claim_uptime_checks(integer)', 'public.record_uptime_check(uuid,uuid,uuid,text,integer,integer,text,timestamptz)', 'public.claim_uptime_emails(integer)', 'public.finish_uptime_email(uuid,uuid,integer)'] LOOP
     IF to_regprocedure(fn_name) IS NOT NULL THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO sentinel_app', to_regprocedure(fn_name));
     END IF;
@@ -151,7 +151,8 @@ BEGIN
         'sentinel_identity.provision_open_signup_workspace(text,text)', 'sentinel_identity.purge_expired_open_signups()',
         'sentinel_identity.claim_existing_account_notice(text)', 'sentinel_identity.record_auth_failure(text,text,text)',
         'sentinel_identity.workspace_auth_failure_origins(text,uuid,integer)',
-        'sentinel_identity.submit_bug_report(text,uuid,text,text,text)', 'sentinel_identity.list_bug_reports(integer)', 'sentinel_identity.purge_dashboard_retention()'
+        'sentinel_identity.submit_bug_report(text,uuid,text,text,text)', 'sentinel_identity.list_bug_reports(integer)', 'sentinel_identity.purge_dashboard_retention()',
+        'sentinel_identity.list_workspace_invites(text,uuid)', 'sentinel_identity.cancel_workspace_invites(text,uuid,text)', 'sentinel_identity.set_workspace_member(text,uuid,text,text)'
       ] LOOP
         IF to_regprocedure(fn_name) IS NOT NULL THEN
           EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO sentinel_identity_app', to_regprocedure(fn_name));

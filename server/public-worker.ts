@@ -28,10 +28,10 @@ export default {
       if (!asset) response = new Response('Not found', { status: 404 })
       else {
         const body = request.method === 'HEAD' ? null : Uint8Array.from(atob(asset.base64), character => character.charCodeAt(0))
-        const download = path === '/downloads/veycord-sentinel-wordpress-0.1.0.zip'
+        const download = path === '/downloads/veycord-sentinel-wordpress-0.1.1.zip'
         response = new Response(body, { headers: {
           'Content-Type': asset.contentType,
-          ...(download ? { 'Content-Disposition': 'attachment; filename="veycord-sentinel-wordpress-0.1.0.zip"' } : {}),
+          ...(download ? { 'Content-Disposition': 'attachment; filename="veycord-sentinel-wordpress-0.1.1.zip"' } : {}),
           'Cache-Control': path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
         } })
       }

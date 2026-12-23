@@ -13,7 +13,7 @@ Follow [private workspace setup](PRIVATE-WORKSPACE.md) and [collector setup](COL
 
 ## Install and connect
 
-Download the plugin ZIP from [veycordsentinel.com/downloads/veycord-sentinel-wordpress-0.1.0.zip](https://veycordsentinel.com/downloads/veycord-sentinel-wordpress-0.1.0.zip) (built from `integrations/wordpress/veycord-sentinel/` by `npm run build:public`), then install it from **Plugins → Add New → Upload Plugin**. The ZIP contains a standard `veycord-sentinel/` plugin directory. You can also copy `integrations/wordpress/veycord-sentinel/` into `wp-content/plugins/veycord-sentinel/` and activate it. Add the server URL, source token and exact source slug to `wp-config.php`, above the stop-editing line:
+Download the plugin ZIP from [veycordsentinel.com/downloads/veycord-sentinel-wordpress-0.1.1.zip](https://veycordsentinel.com/downloads/veycord-sentinel-wordpress-0.1.1.zip) (built from `integrations/wordpress/veycord-sentinel/` by `npm run build:public`), then install it from **Plugins → Add New → Upload Plugin**. The ZIP contains a standard `veycord-sentinel/` plugin directory. You can also copy `integrations/wordpress/veycord-sentinel/` into `wp-content/plugins/veycord-sentinel/` and activate it. Add the server URL, source token and exact source slug to `wp-config.php`, above the stop-editing line:
 
 ```php
 define( 'VEYCORD_SENTINEL_URL', 'https://sentinel.example.org/api/collector/v1/events' );
@@ -29,9 +29,9 @@ Open **Settings → Veycord Sentinel**, review the data disclosure, enable deliv
 
 When enabled, the plugin reports failed/successful sign-ins, password resets, account creation/deletion, plugin activation/deactivation, theme changes, and completed WordPress updates. Events contain a generated retry ID, UTC timestamp, configured source slug, site hostname, fixed event description, and small category/action/outcome fields. It deliberately excludes usernames, email addresses, user IDs, visitor IPs, request URLs, referrers, passwords, post content, plugin names, and raw request data.
 
-In standalone mode, events are kept only in a local WordPress option with a cap of 100 recent summaries. In connected mode, a separate queue capped at 100 events is delivered in batches through WordPress Cron. New events are dropped on queue overflow and the dropped count is shown in settings. Temporary delivery errors retain the queue and retry; permanent contract/authentication errors require an administrator to correct configuration. Low-traffic sites need a real system scheduler for timely Cron execution. This is best-effort delivery, not a durable source journal or a guarantee that every event reaches Sentinel.
+In standalone mode, events are kept only in a local WordPress option with a cap of 100 recent summaries. In connected mode, a separate queue capped at 100 events is delivered in batches through WordPress Cron. When the queue is full, the oldest failed sign-ins make room first, and the dropped count is shown in settings. Temporary delivery errors keep the queue and retry. A wrong key or source name also keeps the queue until an administrator corrects it. A single event that Sentinel can never accept is dropped, so it does not hold up the others. Low-traffic sites need a real system scheduler for timely Cron execution. This is best-effort delivery, not a durable source journal or a guarantee that every event reaches Sentinel.
 
-The current rules do not correlate a sequence of individual WordPress login failures. This adapter reports the events; it does not claim an attack detection merely because an event exists.
+Five failed sign-ins within five minutes make one finding (rule VC-008, see [the detection rules](DETECTION-RULES.md)). The adapter only reports events; one event alone is not an attack.
 
 ## Privacy and plugin-review notes
 

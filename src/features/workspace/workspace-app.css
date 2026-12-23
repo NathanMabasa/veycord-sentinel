@@ -202,3 +202,5 @@
 .workspace-app__nav button[aria-current="page"], .workspace-app__settings[aria-current="page"] { border-color: transparent; background: #16212d; color: #fff; }
 .workspace-app__identity > b { border-radius: 3px; }
 .workspace-app__action { border-radius: 4px; }
+
+.workspace-app__nav-soon { margin-left: auto; color: #95a3b4; font-size: 12px; }

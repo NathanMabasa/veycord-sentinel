@@ -64,6 +64,7 @@ All under `/api/workspace/v1`, for a signed-in session.
 
 - Checks run from the same server as the application. If that server or its connection is down, nobody is alerted. Use an outside monitor for Veycord itself.
 - One location. A website that is only unreachable from another country looks fine here.
+- One workspace gets at most 15 visits a minute to one server address, and each workspace gets its first 5 alert emails of the day (up to 1,500 for the installation), one complete check of an address each minute (up to 240 visits in all), and one page of any website.
 - More than 60 visits a minute to one server address leave some checks without an answer. The page shows such a website as out of date after 15 minutes, and the operator log records it.
 - Daily email limits count alerts, and each alert goes to every administrator of that workspace.
 - A page that loads but shows the wrong content counts as up.

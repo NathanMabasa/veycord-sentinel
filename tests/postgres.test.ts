@@ -8,6 +8,7 @@ import { spawn, execFile as execFileCallback } from 'node:child_process'
 import { createServer } from 'node:net'
 import { test } from 'node:test'
 import { Pool } from 'pg'
+import type { EventInput } from '../server/data-model.js'
 import { buildCountryLookup } from '../server/geo/country-lookup.js'
 import { PostgresStore, StoreNotFoundError, StoreQuotaError, StoreInputError, StorageOperationError } from '../server/storage/postgres-store.js'
 import { exerciseCollectorIntegration } from './collector-integration.js'
@@ -206,6 +207,49 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       } finally {
         await analyticsStore.close()
       }
+
+      const signInWorkspaceId = randomUUID()
+      await admin.query('INSERT INTO workspaces (id, name) VALUES ($1, $2)', [signInWorkspaceId, 'Failed sign-in workspace'])
+      const signIns = new PostgresStore({ connectionString: runtimeUrl, workspaceId: signInWorkspaceId, allowLocalInsecure: true })
+      try {
+        const start = Date.now() - 6 * 3_600_000
+        let next = 0
+        const failed = (minutes: number, more: Partial<EventInput> = {}): EventInput => ({ eventId: `sign-in-${next++}`, timestamp: new Date(start + minutes * 60_000).toISOString(), event: 'A sign-in attempt failed',
+          source: 'shop', host: 'shop', severity: 'medium', outcome: 'failure', attributes: { category: 'authentication', action: 'login_failed' }, ...more })
+        const send = async (...events: EventInput[]) => (await signIns.ingest(events, events.map(() => []))).findings
+        for (const minute of [0, 1, 2, 3]) assert.equal(await send(failed(minute)), 0, 'four are not enough')
+        assert.equal(await send(failed(4, { source: 'other-app' })), 0, 'sources are counted apart')
+        assert.equal(await send(failed(4, { outcome: 'success', attributes: { category: 'authentication', action: 'login' } })), 0, 'a successful sign-in does not count')
+        assert.equal(await send(failed(4, { attributes: { category: 'authentication', failureCount: 2 } })), 0, 'an already counted total does not count again')
+        const fifth = failed(4)
+        assert.equal(await send(fifth), 1, 'the fifth within five minutes raises one finding')
+        assert.equal((await signIns.ingest([fifth], [[]])).findings, 0, 'a repeated delivery raises nothing')
+        assert.equal(await send(...Array.from({ length: 50 }, (_, index) => failed(5 + index / 10))), 0, 'a continuing attack stays one finding')
+        const [finding] = await signIns.listFindings(10)
+        assert.deepEqual([finding.ruleId, finding.source, finding.eventId, finding.evidence], ['VC-008', 'shop', fifth.eventId, ['Source: shop', 'Failed sign-ins: at least 5', 'Time window: 5 minutes']])
+        await signIns.updateFindingStatus(finding.id, 'resolved')
+        assert.equal(await send(...[8, 8.1, 8.2, 8.3, 8.4].map(minute => failed(minute))), 0, 'the resolved test does not come straight back')
+        assert.equal(await send(...[30, 30.1, 30.2, 30.3, 30.4].map(minute => failed(minute))), 1, 'resolving a test does not hide a later attack')
+        assert.equal(await send(...[120, 126, 132, 138, 144, 150].map(minute => failed(minute))), 0, 'failures spread over time are ordinary mistakes')
+        const loginWord = Array.from({ length: 5 }, (_, index) => failed(200 + index / 10, { source: 'wordpress', outcome: undefined }))
+        assert.equal(await send(...loginWord), 1, 'one batch can reach the limit by itself')
+        await admin.query('UPDATE workspaces SET failed_sign_in_threshold = 10 WHERE id = $1', [signInWorkspaceId])
+        assert.equal(await send(...Array.from({ length: 9 }, (_, index) => failed(300 + index / 10))), 0)
+        assert.equal(await send(failed(301)), 1, 'the workspace limit is respected')
+        await assert.rejects(admin.query('UPDATE workspaces SET failed_sign_in_threshold = 1000 WHERE id = $1', [signInWorkspaceId]), 'the limit cannot be raised until nothing is reported')
+        await assert.rejects(signIns.setFailedSignInThreshold(26), StoreInputError)
+
+        const before = await signIns.summary()
+        const practice = await signIns.practiceAttack()
+        assert.deepEqual([practice.ruleId, practice.source], ['VC-008', 'Practice app'])
+        assert.deepEqual(await signIns.summary(), before, 'a practice attack is undone')
+        assert.equal((await signIns.listAudit(100)).length, Number((await admin.query('SELECT count(*) FROM audit_entries WHERE workspace_id = $1', [signInWorkspaceId])).rows[0].count))
+
+        const condition = (text: string) => text.replaceAll('${alias}.', '').replace(/\s+/g, ' ').trim()
+        const inCode = (await readFile('server/storage/postgres-store.ts', 'utf8')).match(/const failedSignIn = [^`]*`([^`]+)`/)![1]
+        const inIndex = (await readFile('db/migrations/015_failed_sign_ins.sql', 'utf8')).match(/ {2}WHERE ([^;]+);/)![1]
+        assert.equal(condition(inCode), condition(inIndex), 'the index is only used when both conditions match')
+      } finally { await signIns.close() }
 
       store = new PostgresStore({ connectionString: runtimeUrl, workspaceId, allowLocalInsecure: true })
       await store.ping()

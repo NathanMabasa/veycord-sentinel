@@ -34,6 +34,8 @@ import WorkspaceOverview from "./features/workspace/overview/WorkspaceOverview";
 import ReportView from "./features/workspace/ReportView";
 import { clearRecentSearches, readPreferences, rememberSearch } from "./features/workspace/preferences";
 import type { AttackOrigins } from "../server/attack-origins";
+import { readable } from "./features/workspace/readable";
+import KeyReminders from "./features/workspace/KeyReminders";
 import type { RuleSummary } from "./features/workspace/overview/mitre";
 import "./private-workspace.css";
 
@@ -136,9 +138,9 @@ function severityLabel(value: string) {
 }
 
 type WorkspaceView = "overview" | "sources" | "events" | "findings" | "cases" | "reporting" | "operations";
-type WorkspaceNavigate = (view: WorkspaceView) => void;
+type WorkspaceNavigate = (view: WorkspaceView | "start") => void;
 
-export default function PrivateWorkspace({ sessionAccess, view = "overview", onNavigate }: { sessionAccess: { name: string; role: 'admin' | 'analyst' | 'viewer'; workspaceId?: string }; view?: WorkspaceView; onNavigate?: WorkspaceNavigate }) {
+export default function PrivateWorkspace({ sessionAccess, view = "overview", onNavigate, refreshRequest = 0 }: { sessionAccess: { name: string; role: 'admin' | 'analyst' | 'viewer'; workspaceId?: string }; view?: WorkspaceView; onNavigate?: WorkspaceNavigate; refreshRequest?: number }) {
   const administrator = sessionAccess.role === 'admin';
   const canWrite = sessionAccess.role !== 'viewer';
   const requestJson = useCallback(<T,>(path:string,signal:AbortSignal,init?:RequestInit) => fetchWorkspace<T>(path,signal,init,sessionAccess.workspaceId),[sessionAccess.workspaceId]);
@@ -227,7 +229,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         signal,
       );
       return {
-        events: Array.isArray(result.data) ? result.data.slice(0, 50) : [],
+        events: Array.isArray(result.data) ? readable(result.data.slice(0, 50)) : [],
         nextCursor: result.page?.nextCursor ?? null,
       };
     },
@@ -289,7 +291,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         setEvents(eventPage.events);
         setOverviewEvents(sameAsOverview ? eventPage.events : overviewPage?.events ?? []);
         setEventsCursor(eventPage.nextCursor);
-        setFindings(Array.isArray(nextFindings.data) ? nextFindings.data.slice(0, 100) : []);
+        setFindings(Array.isArray(nextFindings.data) ? readable(nextFindings.data.slice(0, 100)) : []);
         const nextCaseList = Array.isArray(nextCases.data) ? nextCases.data.slice(0, 100) : [];
         setCases(nextCaseList);
         setCaseNotes((current) => Object.fromEntries(nextCaseList.map((item) => [item.id, current[item.id] ?? item.note])));
@@ -312,7 +314,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
   sessionRefresh.current = refreshWorkspace;
   useEffect(() => {
     void sessionRefresh.current();
-  },[]);
+  },[refreshRequest]);
 
   function reportFailure(caught: unknown) {
     if (caught instanceof PrivateApiError && (caught.status === 401 || caught.status === 403)) {
@@ -489,7 +491,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         { method: "PATCH", body: JSON.stringify({ status }) },
       );
       if (sequenceRef.current !== sequence) return;
-      setFindings((items) => items.map((current) => (current.id === result.data.id ? result.data : current)));
+      setFindings((items) => items.map((current) => (current.id === result.data.id ? readable(result.data) : current)));
       setNotice(status === "resolved" ? `Resolved: ${finding.name}.` : status === "investigating" ? `Investigating: ${finding.name}.` : `Reopened: ${finding.name}.`);
     } catch (caught) {
       if (!controller.signal.aborted && sequenceRef.current === sequence) reportFailure(caught);
@@ -596,8 +598,10 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
 
           {view === "reporting" && workspaceState === "ready" && <section className="private-workspace__section" aria-label="Report"><ReportView workspaceName="This workspace" generatedBy={sessionAccess.name} summary={summary} findings={findings} cases={cases} sources={sourceHealth?.enabled ? sourceHealth.sources : null} analytics={analytics} origins={origins} rules={rules} /></section>}
 
+          {(view === "overview" || view === "sources") && administrator && <KeyReminders sources={sourceHealth?.sources ?? []} />}
+
           {view === "sources" && <section className="private-workspace__section private-workspace__source-view" aria-labelledby="private-sources-title">
-            <div className="private-workspace__section-heading"><div><h2 id="private-sources-title" className="sr-only">Sources</h2><p>Last 24 hours</p></div><a className="private-workspace__button is-secondary" href="/account#connections">Manage keys</a></div>
+            <div className="private-workspace__section-heading"><div><h2 id="private-sources-title" className="sr-only">Sources</h2><p>Last 24 hours</p></div><div className="private-workspace__heading-tools">{administrator && onNavigate && <button className="private-workspace__button is-primary" type="button" onClick={() => onNavigate("start")}>Connect an app</button>}<a className="private-workspace__button is-secondary" href="/account#connections">Manage keys</a></div></div>
             {sourceHealthError ? <div className="private-workspace__empty-inline" role="status"><CircleAlert size={19}/><p>Source activity could not be loaded. Refresh the workspace to try again.</p></div> : !sourceHealth?.enabled ? <div className="private-workspace__empty-inline"><Database size={19}/><p>Event receiving is switched off on this installation. An installation administrator must enable it.</p></div> : sourceHealth.sources.length ? <div className="private-workspace__source-list">{sourceHealth.sources.map(item=><article key={item.source}><div><strong>{item.source}</strong><span>{item.eventsLast24Hours.toLocaleString()} {item.eventsLast24Hours===1?'event':'events'} received in the last 24 hours</span><span>{item.lastReceivedAt?`Most recent received ${isoDate(item.lastReceivedAt)}`:'No events received in the last 24 hours'}</span></div><dl><div><dt>Delivery</dt><dd className={`private-workspace__source-status is-${item.eventsLast24Hours>0?'active':'quiet'}`}>{item.eventsLast24Hours>0?'Seen in 24h':'Quiet in 24h'}</dd></div><div><dt>Source key</dt><dd>{sourceKeyLabel(item.credentialStatus)}</dd></div></dl></article>)}</div> : <div className="private-workspace__empty-inline"><Database size={19}/><p>No sources or recent events are registered yet. <a href="/account#connections">Set up your first connection</a>.</p></div>}
           </section>}
 
@@ -847,5 +851,9 @@ function auditActionLabel(action: AuditEntry["action"]): string {
     case "endpoint.revoked": return "Device access revoked";
     case "uptime.added": return "Website added to uptime checks";
     case "uptime.removed": return "Website removed from uptime checks";
+    case "member.invited": return "Colleague invited";
+    case "member.invite_cancelled": return "Invitation cancelled";
+    case "member.changed": return "Member role changed";
+    case "member.removed": return "Member removed";
   }
 }

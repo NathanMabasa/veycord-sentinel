@@ -1,16 +1,17 @@
 import { Link } from 'react-router-dom'
 import { ArrowRight, BookOpen, Bug, KeyRound, PlugZap, UserRound, Users } from 'lucide-react'
+import FailedSignInSetting from './FailedSignInSetting'
 import { usePreferences, type WorkspacePreferences } from './preferences'
 
 const RANGES: [WorkspacePreferences['defaultHours'], string][] = [[1, 'Last hour'], [24, 'Last 24 hours'], [168, 'Last 7 days'], [720, 'Last 30 days']]
 
-export default function SettingsView({ role, onReportBug }: { role: 'admin' | 'analyst' | 'viewer' | null; onReportBug?: () => void }) {
+export default function SettingsView({ role, workspaceId, onReportBug }: { workspaceId: string; role: 'admin' | 'analyst' | 'viewer' | null; onReportBug?: () => void }) {
   const [preferences, update] = usePreferences()
   const links = [
     { to: '/account', icon: UserRound, title: 'Profile and sign-in', text: 'Your name, email address and password.' },
     { to: '/account', icon: KeyRound, title: 'Two-step verification', text: 'Your authenticator app and recovery codes.' },
     { to: '/account#connections', icon: PlugZap, title: 'Connections', text: 'Connect a source and manage the keys that send events.' },
-    ...(role === 'admin' ? [{ to: '/account', icon: Users, title: 'Team and invitations', text: 'Invite a colleague with a one-time link.' }] : []),
+    ...(role === 'admin' ? [{ to: '/account', icon: Users, title: 'Team and invitations', text: 'Invite a colleague, change access or remove someone.' }] : []),
   ]
   return <div className="settings">
     <section className="settings-card" aria-labelledby="settings-account-title">
@@ -19,6 +20,8 @@ export default function SettingsView({ role, onReportBug }: { role: 'admin' | 'a
         {links.map(({ to, icon: Icon, title, text }) => <li key={title}><Link to={to}><Icon size={18} aria-hidden="true" /><span><strong>{title}</strong><small>{text}</small></span><ArrowRight size={16} aria-hidden="true" /></Link></li>)}
       </ul>
     </section>
+
+    {role === 'admin' && <FailedSignInSetting workspaceId={workspaceId} />}
 
     <section className="settings-card" aria-labelledby="settings-display-title">
       <header><h2 id="settings-display-title">This browser</h2><p>Saved on this device only.</p></header>

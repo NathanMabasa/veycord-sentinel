@@ -12,11 +12,14 @@ import type { CountryOf } from '../geo/country-lookup.js'
 import { parseBugReport } from './bug-report.js'
 import type { UptimeEmail } from '../data-model.js'
 import { uptimeMessage } from '../uptime/message.js'
+import { ValidationError } from '../private-validation.js'
+import { BodyLimitError, BodyTimeoutError, readBoundedJson } from '../receiver-guard.js'
 
 const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/attack-origins', '/events', '/findings', '/source-health', '/cases', '/members', '/sources', '/endpoints', '/uptime'])
 const CASE_ITEM = /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ENDPOINT_PROCESSES = /^\/endpoints\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/processes$/i
 const FINDING_ITEM = /^\/findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const BODY_TIMEOUT_MS = 5000
 const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/request-password-reset','/reset-password','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions'])
 export type WorkspaceRole = 'admin' | 'analyst' | 'viewer'
 const CONFIRMATION_INVALID='This confirmation link is invalid or expired, or it was opened in a different browser from the one used to sign up. Sign up again from this browser to get a new link.'
@@ -136,6 +139,8 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         let current = await session(request)
         // Retries workspace creation if it failed during email confirmation; a no-op for everyone else.
         if (current && current.workspaces.length===0 && (await pool.query<{id:string|null}>('SELECT sentinel_identity.provision_open_signup_workspace($1,$2) AS id',[current.userId,current.email])).rows[0]?.id) current = await session(request)
+        // The same for an invited account: its confirmation may have been saved just before the workspace was assigned.
+        if (current && current.workspaces.length===0 && (await pool.query<{id:string|null}>('SELECT sentinel_identity.redeem_reserved_signup_invite($1,$2) AS id FROM sentinel_identity."user" WHERE id=$1 AND "emailVerified"',[current.userId,current.email])).rows[0]?.id) current = await session(request)
         return Response.json({ data: current ? { name: current.name, email: current.email, enrolled:current.enrolled, mfa:current.mfa, role:current.role, workspaceId:current.workspaceId, workspaces:current.workspaces, ...(current.installationOwner && current.mfa ? { installationOwner:true } : {}) } : null },{headers:{'Cache-Control':'no-store'}})
       }
       const path = url.pathname.slice('/api/auth'.length)
@@ -149,11 +154,12 @@ export async function createIdentityService(config: IdentityConfig, options: { c
       }
       const resetRequestAccepted=()=>Response.json({status:true,message:'If this email exists in our system, check your email for the reset link'},{headers:{'Cache-Control':'no-store'}})
       if (request.headers.get('origin') !== config.origin || !/^application\/json(?:;.*)?$/i.test(request.headers.get('content-type') ?? '')) return identityError(403,'ORIGIN_FORBIDDEN','Use the configured private application origin')
-      const reader=request.body?.getReader(); const chunks:Uint8Array[]=[]; let size=0
-      if (reader) { try { while(true){ const part=await reader.read(); if(part.done)break; size+=part.value.byteLength; if(size>8192){await reader.cancel();return identityError(413,'BODY_TOO_LARGE','Authentication request is too large')} chunks.push(part.value) } } finally {reader.releaseLock()} }
-      const bytes=new Uint8Array(size); let offset=0; for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
       let body: Record<string,unknown>
-      try { const value:unknown=JSON.parse(new TextDecoder().decode(bytes)); if(!value||typeof value!=='object'||Array.isArray(value))throw new Error();body=value as Record<string,unknown> } catch {return identityError(400,'INVALID_REQUEST','Authentication request could not be validated')}
+      try { const value=await readBoundedJson(request,8192,BODY_TIMEOUT_MS); if(!value||typeof value!=='object'||Array.isArray(value))throw new ValidationError(); body=value as Record<string,unknown> } catch(error) {
+        if(error instanceof BodyLimitError)return identityError(413,'BODY_TOO_LARGE','Authentication request is too large')
+        if(error instanceof BodyTimeoutError)return identityError(408,'REQUEST_TIMEOUT','The request took too long to arrive. Try again.')
+        return identityError(400,'INVALID_REQUEST','Authentication request could not be validated')
+      }
       // Never accept remembered-device bypass or alternate enrollment methods.
       delete body.trustDevice; if(path==='/two-factor/enable')body.method='totp'
       let resetAccount:string|undefined
@@ -408,19 +414,36 @@ export async function createIdentityService(config: IdentityConfig, options: { c
     const url=new URL('/account',config.origin);url.hash=new URLSearchParams({invite:token}).toString()
     return {workspaceName:name,workspaceId:current.workspaceId,expiresAt:expiry.toISOString(),signupUrl:url.toString()}
   }
-  async function authorizeFreshWorkspaceAdmin(request: Request): Promise<boolean> {
-    if (new URL(request.url).origin !== config.origin || request.headers.get('origin') !== config.origin) return false
+  async function freshAdmin(request: Request) {
+    if (new URL(request.url).origin !== config.origin || request.headers.get('origin') !== config.origin) return null
     const current = await session(request)
-    return Boolean(current?.mfa && current.verifiedAt && Date.now() - current.verifiedAt.getTime() <= 300000 && current.role === 'admin' && current.workspaceId)
+    return current?.mfa && current.verifiedAt && Date.now() - current.verifiedAt.getTime() <= 300_000 && current.role === 'admin' && current.workspaceId ? { userId: current.userId, workspaceId: current.workspaceId } : null
+  }
+  /** Email addresses are shown to administrators only; authorize() has already refused everyone else. */
+  async function listTeam(request: Request) {
+    const current = await session(request)
+    if (!current?.mfa || current.role !== 'admin' || !current.workspaceId) return null
+    const members = (await pool.query<{ id: string; name: string; email: string; role: WorkspaceRole | 'removed' }>(`SELECT u.id,u.name,u.email,CASE WHEN m.active THEN m.role ELSE 'removed' END AS role FROM sentinel_identity.memberships m JOIN sentinel_identity."user" u ON u.id=m.user_id
+      WHERE m.workspace_id=$1 ORDER BY m.active DESC,u.name,u.id LIMIT 200`, [current.workspaceId])).rows
+    const invitations = (await pool.query<{ invited_email: string; invited_role: WorkspaceRole; invite_expires: Date }>('SELECT * FROM sentinel_identity.list_workspace_invites($1,$2)', [current.userId, current.workspaceId])).rows
+    return { members: members.map(member => ({ ...member, you: member.id === current.userId })), invitations: invitations.map(item => ({ email: item.invited_email, role: item.invited_role, expiresAt: item.invite_expires.toISOString() })) }
+  }
+  async function cancelInvitation(request: Request, email: string): Promise<boolean | null> {
+    const admin = await freshAdmin(request)
+    if (!admin) return null
+    return (await pool.query<{ ok: boolean }>('SELECT sentinel_identity.cancel_workspace_invites($1,$2,$3) AS ok', [admin.userId, admin.workspaceId, email.trim().toLowerCase()])).rows[0].ok
+  }
+  async function changeMember(request: Request, memberId: string, role: WorkspaceRole | 'removed'): Promise<boolean | null> {
+    const admin = await freshAdmin(request)
+    if (!admin) return null
+    return (await pool.query<{ ok: boolean }>('SELECT sentinel_identity.set_workspace_member($1,$2,$3,$4) AS ok', [admin.userId, admin.workspaceId, memberId, role])).rows[0].ok
+  }
+  async function authorizeFreshWorkspaceAdmin(request: Request): Promise<boolean> {
+    return Boolean(await freshAdmin(request))
   }
   const JSON_HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }
   async function readSmallJson(request: Request, limit: number): Promise<unknown> {
-    const declared = request.headers.get('content-length')
-    if (declared !== null && (!/^\d{1,6}$/.test(declared) || Number(declared) > limit)) return undefined
-    const reader = request.body?.getReader(); const chunks: Uint8Array[] = []; let size = 0
-    if (reader) { try { while (true) { const part = await reader.read(); if (part.done) break; size += part.value.byteLength; if (size > limit) { await reader.cancel(); return undefined } chunks.push(part.value) } } finally { reader.releaseLock() } }
-    const bytes = new Uint8Array(size); let offset = 0; for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
-    try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) } catch { return null }
+    try { return await readBoundedJson(request, limit, BODY_TIMEOUT_MS) } catch (error) { return error instanceof BodyLimitError ? undefined : null }
   }
   async function submitBugReport(request: Request) {
     const url = new URL(request.url)
@@ -482,5 +505,5 @@ export async function createIdentityService(config: IdentityConfig, options: { c
     const sent = results.filter(result => result.status === 'fulfilled').length
     return { sent, failed: results.length - sent }
   }
-  return {handle,sendUptimeAlert,authorize,authorizeMember,issueInvitation,authorizeFreshWorkspaceAdmin,submitBugReport,listBugReports,authFailureOrigins,close:()=>pool.end()}
+  return {handle,sendUptimeAlert,authorize,authorizeMember,issueInvitation,listTeam,cancelInvitation,changeMember,authorizeFreshWorkspaceAdmin,submitBugReport,listBugReports,authFailureOrigins,close:()=>pool.end()}
 }
