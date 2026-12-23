@@ -50,9 +50,9 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       await admin.query('DROP FUNCTION IF EXISTS sentinel_identity.signup_invite_valid(text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.issue_signup_invite(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.reserve_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_reserved_signup_invite(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_open_signup_slot(integer);DROP FUNCTION IF EXISTS sentinel_identity.release_open_signup_slot();DROP FUNCTION IF EXISTS sentinel_identity.release_unconfirmed_open_signup(text);DROP FUNCTION IF EXISTS sentinel_identity.open_signup_confirmation_allowed(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_verification_send(text);DROP FUNCTION IF EXISTS sentinel_identity.claim_password_reset_send(text);DROP FUNCTION IF EXISTS sentinel_identity.record_open_signup(text,text,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.provision_open_signup_workspace(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_expired_open_signups();DROP FUNCTION IF EXISTS sentinel_identity.claim_existing_account_notice(text);DROP TABLE IF EXISTS sentinel_identity.open_signups,sentinel_identity.open_signup_daily,sentinel_identity.existing_account_notices,sentinel_identity.verification_sends,sentinel_identity.password_reset_sends,sentinel_identity.totp_codes_used;DROP FUNCTION IF EXISTS sentinel_identity.claim_totp_code(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_identity_retention();DROP FUNCTION IF EXISTS sentinel_identity.record_auth_failure(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.workspace_auth_failure_origins(text,uuid,integer);DROP FUNCTION IF EXISTS sentinel_identity.installation_auth_failure_origins(integer);DROP FUNCTION IF EXISTS sentinel_identity.submit_bug_report(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.list_bug_reports(integer);DROP FUNCTION IF EXISTS sentinel_identity.purge_dashboard_retention();DROP TABLE IF EXISTS sentinel_identity.auth_failure_origins,sentinel_identity.bug_reports;DROP TABLE IF EXISTS sentinel_identity.signup_invites CASCADE;DROP TABLE IF EXISTS sentinel_identity.workspace_directory CASCADE;DROP TABLE sentinel_identity.workspace_budget');await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version>1')
       await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)
       await fixture.setup();await fixture.setup()
-      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8,9,10,11])
-      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (12)')
-      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=12')}
+      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8,9,10,11,12])
+      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (13)')
+      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=13')}
     })
     await t.test('anonymous, alternative routes, origin, content type and body bounds fail closed',async()=>{
       const client=new Client();assert.equal((await client.request('/api/workspace/v1/summary')).status,401)
@@ -183,7 +183,10 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         assert.equal(wrong.status,400)
         assert.equal((await admin.query('SELECT count(*) FROM sentinel_identity."user"')).rows[0].count,usersBeforeInvalidAttempt)
         assert.equal((await admin.query("SELECT count(*) FROM sentinel_identity.security_audit WHERE action='sign-up.email' AND success=false")).rows[0].count,'0')
-        const created=await client.request('/api/auth/sign-up/email',{inviteToken:token,email,name:'Synthetic colleague',password,turnstileToken:'synthetic-pass'})
+        const badName=await client.request('/api/auth/sign-up/email',{inviteToken:token,email,name:'Visit\nhttps://phish.example',turnstileToken:'synthetic-pass'})
+        assert.equal(badName.status,400,'names with control characters are refused');assert.equal((await badName.json()).error.code,'SIGNUP_INVALID')
+        assert.equal((await admin.query('SELECT count(*) FROM sentinel_identity."user"')).rows[0].count,usersBeforeInvalidAttempt)
+        const created=await client.request('/api/auth/sign-up/email',{inviteToken:token,email,name:'Synthetic colleague',turnstileToken:'synthetic-pass'})
         assert.equal(created.status,200)
         assert.equal(await membershipCount(email),'0','no workspace access before the address is confirmed')
         const unconfirmed=await client.request('/api/auth/sign-in/email',{email,password})
@@ -192,9 +195,10 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         assert.deepEqual(await unconfirmed.json(),await wrongPassword.json(),'an unconfirmed account is indistinguishable from a wrong password')
         const confirmation=await confirmationToken(email)
         const forged=confirmation.split('.').map((part,index)=>index===2?part.split('').reverse().join(''):part).join('.')
-        assert.equal((await new Client(signupGateway).request('/api/auth/confirm-email',{token:forged})).status,400,'a tampered token is never reported as confirmed')
+        assert.equal((await new Client(signupGateway).request('/api/auth/confirm-email',{token:forged,newPassword:password})).status,400,'a tampered token is never reported as confirmed')
+        assert.equal((await (await new Client(signupGateway).request('/api/auth/confirm-email',{token:forged})).json()).error.code,'EMAIL_CONFIRMATION_INVALID','a tampered token does not reveal that a password is needed')
         assert.equal(await membershipCount(email),'0')
-        assert.equal((await new Client(signupGateway).request('/api/auth/confirm-email',{token:confirmation})).status,200)
+        assert.equal((await new Client(signupGateway).request('/api/auth/confirm-email',{token:confirmation,newPassword:password})).status,200,'an invited person can confirm on another device')
         const id=(await admin.query('SELECT id FROM sentinel_identity."user" WHERE email=$1',[email])).rows[0].id as string
         assert.equal((await admin.query('SELECT role FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2',[id,workspace])).rows[0].role,'admin')
         const login=await client.request('/api/auth/sign-in/email',{email,password})
@@ -217,7 +221,7 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         const colleagueSignup=await colleague.request('/api/auth/sign-up/email',{inviteToken:colleagueToken,email:'analyst@college.example.test',name:'Synthetic analyst',password:randomBytes(24).toString('base64url'),turnstileToken:'synthetic-pass'})
         assert.equal(colleagueSignup.status,200)
         assert.equal(await membershipCount('analyst@college.example.test'),'0')
-        assert.equal((await colleague.request('/api/auth/confirm-email',{token:await confirmationToken('analyst@college.example.test')})).status,200)
+        assert.equal((await colleague.request('/api/auth/confirm-email',{token:await confirmationToken('analyst@college.example.test'),newPassword:randomBytes(24).toString('base64url')})).status,200)
         assert.equal((await admin.query('SELECT m.role FROM sentinel_identity.memberships m JOIN sentinel_identity."user" u ON u.id=m.user_id WHERE u.email=$1 AND m.workspace_id=$2',['analyst@college.example.test',workspace])).rows[0].role,'analyst')
         assert.equal((await users.viewer.client.request('/api/workspace/v1/invitations',{email:'no@college.example.test',role:'viewer'},{'x-veycord-workspace-id':workspace})).status,403)
         const inviteFor=async(address:string)=>{
@@ -225,6 +229,57 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
           assert.equal(issuedInvite.status,201)
           return new URLSearchParams(new URL(((await issuedInvite.json()) as {data:{signupUrl:string}}).data.signupUrl).hash.slice(1)).get('invite')!
         }
+        // The person who signs up through an invitation may not own the invited address, so the address owner's
+        // confirmation must never activate a password someone else chose.
+        const claimedAddress='claimed@college.example.test',signupPassword=randomBytes(24).toString('base64url')
+        const claimedToken=await inviteFor(claimedAddress)
+        await resetBudgets()
+        assert.equal((await new Client(signupGateway).request('/api/auth/sign-up/email',{inviteToken:claimedToken,email:claimedAddress,name:'Synthetic invitee',password:signupPassword,turnstileToken:'synthetic-pass'})).status,200)
+        const claimedLink=await confirmationToken(claimedAddress),addressOwner=new Client(signupGateway)
+        const undecided=await addressOwner.request('/api/auth/confirm-email',{token:claimedLink})
+        assert.equal(undecided.status,400);assert.equal((await undecided.json()).error.code,'PASSWORD_REQUIRED')
+        assert.equal((await addressOwner.request('/api/auth/confirm-email',{token:claimedLink,newPassword:'too-short'})).status,400)
+        assert.equal((await admin.query('SELECT "emailVerified" FROM sentinel_identity."user" WHERE email=$1',[claimedAddress])).rows[0].emailVerified,false,'nothing is confirmed until a password is chosen')
+        assert.equal((await new Client(signupGateway).request('/api/auth/sign-in/email',{email:claimedAddress,password:signupPassword})).status,401,'the password sent at sign-up never works')
+        const ownerPassword=randomBytes(24).toString('base64url')
+        assert.equal((await addressOwner.request('/api/auth/confirm-email',{token:claimedLink,newPassword:ownerPassword})).status,200)
+        assert.equal(await membershipCount(claimedAddress),'1')
+        // Two uses of one link at once: exactly one password is saved, and it is the one reported as saved.
+        const racedAddress='raced@college.example.test',racedToken=await inviteFor(racedAddress);await resetBudgets()
+        assert.equal((await new Client(signupGateway).request('/api/auth/sign-up/email',{inviteToken:racedToken,email:racedAddress,name:'Synthetic racer',turnstileToken:'synthetic-pass'})).status,200)
+        const racedLink=await confirmationToken(racedAddress),choices=[randomBytes(24).toString('base64url'),randomBytes(24).toString('base64url')]
+        assert.equal((await new Client().request('/api/auth/confirm-email',{token:racedLink,newPassword:choices[0]})).status,503,'nothing is confirmed without email delivery')
+        const raced=await Promise.all(choices.map(newPassword=>new Client(signupGateway).request('/api/auth/confirm-email',{token:racedLink,newPassword})))
+        assert.equal(raced.filter(response=>response.status===200).length,1)
+        for(const [index,response] of raced.entries())assert.equal((await new Client(signupGateway).request('/api/auth/sign-in/email',{email:racedAddress,password:choices[index]})).status,response.status===200?200:401)
+        // Migration 012 clears passwords that were chosen before confirmation, and only those.
+        const legacyAddress='legacy@college.example.test',legacyToken=await inviteFor(legacyAddress);await resetBudgets()
+        assert.equal((await new Client(signupGateway).request('/api/auth/sign-up/email',{inviteToken:legacyToken,email:legacyAddress,name:'Synthetic legacy',turnstileToken:'synthetic-pass'})).status,200)
+        const passwordsSet=async(address:string)=>(await admin.query('SELECT count(a.password) FROM sentinel_identity.account a JOIN sentinel_identity."user" u ON u.id=a."userId" WHERE u.email=$1',[address])).rows[0].count
+        assert.equal(await passwordsSet(legacyAddress),'1')
+        const migrator=await admin.connect()
+        try{await migrator.query('BEGIN');await migrator.query('SET LOCAL search_path=sentinel_identity');await migrator.query(await readFile('db/identity/012_invited_confirmation.sql','utf8'));await migrator.query('COMMIT')}finally{migrator.release()}
+        assert.equal(await passwordsSet(legacyAddress),'0');assert.equal(await passwordsSet(racedAddress),'1')
+        assert.equal((await new Client(signupGateway).request('/api/auth/confirm-email',{token:await confirmationToken(legacyAddress),newPassword:ownerPassword})).status,200)
+        assert.equal((await new Client(signupGateway).request('/api/auth/sign-in/email',{email:legacyAddress,password:ownerPassword})).status,200)
+        await resetBudgets()
+        // An invited person whose link expired can ask for another; nobody knows the password set at sign-up.
+        const lateAddress='late@college.example.test',lateToken=await inviteFor(lateAddress);await resetBudgets()
+        assert.equal((await new Client(signupGateway).request('/api/auth/sign-up/email',{inviteToken:lateToken,email:lateAddress,name:'Synthetic latecomer',turnstileToken:'synthetic-pass'})).status,200)
+        await confirmationToken(lateAddress)
+        await admin.query("UPDATE sentinel_identity.verification_sends SET last_sent_at=last_sent_at-interval '6 minutes'")
+        const mailsBefore=mail.filter(item=>item.to===lateAddress).length
+        assert.equal((await new Client(signupGateway).request('/api/auth/send-verification-email',{email:lateAddress,turnstileToken:'synthetic-pass'})).status,200)
+        for(let attempt=0;attempt<50&&mail.filter(item=>item.to===lateAddress).length===mailsBefore;attempt++)await new Promise(resolve=>setTimeout(resolve,20))
+        assert.equal(mail.filter(item=>item.to===lateAddress).length,mailsBefore+1)
+        assert.equal((await new Client(signupGateway).request('/api/auth/confirm-email',{token:await confirmationToken(lateAddress),newPassword:ownerPassword})).status,200)
+        assert.equal(await membershipCount(lateAddress),'1')
+        // A link that was already used cannot set the password again.
+        const reused=await new Client(signupGateway).request('/api/auth/confirm-email',{token:claimedLink,newPassword:signupPassword})
+        assert.equal(reused.status,409);assert.equal((await reused.json()).error.code,'ALREADY_CONFIRMED','a password that was not saved is never reported as saved')
+        await resetBudgets()
+        assert.equal((await new Client(signupGateway).request('/api/auth/sign-in/email',{email:claimedAddress,password:signupPassword})).status,401,'the password sent at sign-up never works')
+        assert.equal((await new Client(signupGateway).request('/api/auth/sign-in/email',{email:claimedAddress,password:ownerPassword})).status,200,'the person who confirmed signs in with their own password')
         const newAddress='new-colleague@college.example.test',existingToken=await inviteFor(users.viewer.email),newToken=await inviteFor(newAddress)
         const signUpWith=async(inviteToken:string,address:string)=>{const response=await new Client(signupGateway).request('/api/auth/sign-up/email',{inviteToken,email:address,name:'Synthetic invitee',password:randomBytes(24).toString('base64url'),turnstileToken:'synthetic-pass'});return {status:response.status,body:await response.json() as unknown}}
         const existingResult=await signUpWith(existingToken,users.viewer.email),newResult=await signUpWith(newToken,newAddress)
@@ -316,6 +371,13 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         for(let i=0;i<3;i++)await signup(new Client(open),'founder@open.example.test')
         await settle()
         assert.equal(mailTo('founder@open.example.test',/already have/i).length,1,'existing-account notices are limited to one an hour')
+        // The notice greets the owner by name, and an unconfirmed account's name came from whoever filled in the form.
+        await resetBudgets()
+        const unconfirmedInvitee='new-colleague@college.example.test'
+        assert.equal(await count('SELECT count(*) FROM sentinel_identity."user" WHERE email=$1 AND NOT "emailVerified"',[unconfirmedInvitee]),1)
+        assert.equal((await signup(new Client(open),unconfirmedInvitee)).status,200)
+        await settle()
+        assert.equal(mailTo(unconfirmedInvitee,/already have/i).length,0,'no notice for an address nobody has confirmed')
         // An unconfirmed squatter is replaced by the next sign-up, and mail to that address stays throttled.
         await resetBudgets()
         const squatter=new Client(open),owner=new Client(open)
