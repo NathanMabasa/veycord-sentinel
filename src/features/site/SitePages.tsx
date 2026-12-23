@@ -8,7 +8,6 @@ import "./site-redesign.css";
 import "./site-public.css";
 import { LiveRail, ProductTour } from "./HomeShowcase";
 
-const signUpUrl = "https://app.veycordsentinel.com/account?mode=signup";
 const signInUrl = "https://app.veycordsentinel.com/account";
 
 // The private application still renders this header around its account and workspace states.
@@ -63,7 +62,7 @@ function PublicHeader() {
         </nav>
         <div className="vs-header__actions">
           <a href={signInUrl} className="vs-link-quiet">Sign in</a>
-          <a href={signUpUrl} className="vs-btn vs-btn--primary">Sign up <ArrowRight size={16} /></a>
+          <a href={appConfig.githubUrl} target="_blank" rel="noreferrer" className="vs-btn vs-btn--primary"><Github size={16} aria-hidden="true" />View on GitHub</a>
         </div>
         <details className="vs-mobile-nav">
           <summary aria-label="Open navigation menu">
@@ -85,7 +84,7 @@ function PublicHeader() {
             <NavLink to="/company">Company</NavLink>
             <NavLink to="/community">Community</NavLink>
             <a href={signInUrl} className="vs-btn vs-btn--ghost">Sign in</a>
-            <a href={signUpUrl} className="vs-btn vs-btn--primary">Sign up <ArrowRight size={16} /></a>
+            <a href={appConfig.githubUrl} target="_blank" rel="noreferrer" className="vs-btn vs-btn--primary"><Github size={16} aria-hidden="true" />View on GitHub</a>
           </nav>
         </details>
       </header>
@@ -116,7 +115,7 @@ function PublicFooter() {
         <div className="vs-footer__brand">
           <Brand placement="footer" />
           <p>Open-source security monitoring for the people who run web apps. Built in South Africa.</p>
-          <a href={signUpUrl} className="vs-btn vs-btn--light">Sign up <ArrowRight size={16} /></a>
+          <a href={appConfig.githubUrl} target="_blank" rel="noreferrer" className="vs-btn vs-btn--light"><Github size={16} aria-hidden="true" />View on GitHub</a>
         </div>
         <div className="vs-footer__links">
           <span>Platform</span>
@@ -185,7 +184,7 @@ export function Landing() {
         <h1 id="home-title">Understand your web app’s security.</h1>
         <p className="vs-hero__lede">Veycord Sentinel watches the events you choose from your web app or WordPress site and tells you, in plain English, what needs a closer look.</p>
         <div className="vs-actions">
-          <a href={signUpUrl} className="vs-btn vs-btn--primary vs-btn--large">Sign up <ArrowRight size={17} /></a>
+          <a href={appConfig.githubUrl} target="_blank" rel="noreferrer" className="vs-btn vs-btn--primary vs-btn--large"><Github size={17} aria-hidden="true" />View on GitHub</a>
           <Link to="/demo" className="vs-btn vs-btn--ghost vs-btn--large">Try the demo</Link>
         </div>
       </section>
@@ -199,14 +198,14 @@ export function Landing() {
       </ul>
       <ProductTour />
       <section className="vs-section vs-paths" aria-labelledby="paths-title">
-        <h2 id="paths-title" className="vs-heading"><b>Your workspace, your choice.</b> Sign up for a private workspace, or run the same open-source code on your own server.</h2>
+        <h2 id="paths-title" className="vs-heading"><b>Your workspace, your choice.</b> Run the open-source code on your own server, or use a hosted workspace by invitation.</h2>
         <div className="vs-paths__grid">
           <article className="vs-path">
             <LayoutDashboard size={22} aria-hidden="true" />
-            <h3>Private workspace</h3>
-            <p>Create an account at app.veycordsentinel.com. Email confirmation and an authenticator app protect access before any workspace data is shown.</p>
+            <h3>Hosted pilot</h3>
+            <p>New accounts at app.veycordsentinel.com are by invitation during the pilot. Email confirmation and an authenticator app protect access before any workspace data is shown.</p>
             <div className="vs-actions">
-              <a href={signUpUrl} className="vs-btn vs-btn--primary">Sign up <ArrowRight size={16} /></a>
+              <a href={signInUrl} className="vs-btn vs-btn--ghost">Sign in <ArrowRight size={16} /></a>
               <Link to="/get-started" className="vs-more">How to get started <ArrowRight size={14} aria-hidden="true" /></Link>
             </div>
           </article>
@@ -257,7 +256,7 @@ export function Landing() {
       <section className="vs-cta" aria-labelledby="cta-title">
         <h2 id="cta-title">See what your app is telling you.</h2>
         <div className="vs-actions">
-          <a href={signUpUrl} className="vs-btn vs-btn--primary vs-btn--large">Sign up <ArrowRight size={17} /></a>
+          <a href={appConfig.githubUrl} target="_blank" rel="noreferrer" className="vs-btn vs-btn--primary vs-btn--large"><Github size={17} aria-hidden="true" />View on GitHub</a>
           <Link to="/demo" className="vs-btn vs-btn--ghost vs-btn--large">Try the demo</Link>
         </div>
       </section>

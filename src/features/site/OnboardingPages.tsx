@@ -33,9 +33,9 @@ export function GetStartedPage() {
       <section className="onboarding-path" id="self-host" aria-labelledby="self-host-title">
         <span className="onboarding-status">Account required</span><h2 id="self-host-title">Monitor connected activity</h2>
         <p>Send selected server-side events from a supported source to a private Sentinel workspace. Monitoring does not scan or repair your site code.</p>
-        <ul><li><Check size={17} />Email confirmation before account access</li><li><Check size={17} />Authenticator setup before workspace access</li><li><Check size={17} />Signup availability is controlled by the installation</li></ul>
-        <a className="button button-primary" href="https://app.veycordsentinel.com/account?mode=signup">Sign up or sign in <ArrowRight size={17} /></a>
-        <p className="onboarding-note">If sign-up is closed, the account page explains how to request access. New accounts need email confirmation and MFA before workspace data is available.</p>
+        <ul><li><Check size={17} />Email confirmation before account access</li><li><Check size={17} />Authenticator setup before workspace access</li><li><Check size={17} />New accounts are by invitation during the hosted pilot</li></ul>
+        <a className="button button-primary" href="https://app.veycordsentinel.com/account">Sign in <ArrowRight size={17} /></a>
+        <p className="onboarding-note">The hosted pilot is by invitation. New accounts need email confirmation and MFA before workspace data is available.</p>
       </section>
       <section className="onboarding-path onboarding-path--self-host" aria-labelledby="self-host-run-title">
         <span className="onboarding-status">Open-source</span><h2 id="self-host-run-title">Run Veycord yourself</h2>
