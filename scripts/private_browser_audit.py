@@ -60,6 +60,7 @@ try:
         go(page,'Events')
         page.get_by_role('button',name='Add sample events').click()
         expect(page.locator('.private-workspace__table tbody tr')).to_have_count(8)
+        expect(page.locator('.private-workspace__message.is-success')).to_contain_text('8 accepted')
         page.get_by_role('button',name='Details',exact=True).first.click()
         expect(page.get_by_role('dialog').filter(has=page.get_by_role('heading',name='Normalized attributes'))).to_be_visible()
         page.get_by_role('button',name='Close event details').click()
@@ -110,6 +111,7 @@ try:
         expect(page.locator('.private-workspace__table tbody tr')).to_have_count(8)
 
         go(page,'Findings')
+        check('a result message stays on the page where the action happened',page.locator('.private-workspace__message.is-success').count()==0)
         cards=page.locator('.private-workspace__finding')
         expect(cards).to_have_count(5)
         check('all five stored findings display evaluated rule revision',page.locator('.private-workspace__finding').get_by_text('v1.0.0',exact=False).count()==5)

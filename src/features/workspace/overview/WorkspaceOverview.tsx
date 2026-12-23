@@ -129,8 +129,8 @@ export default function WorkspaceOverview(props: {
           {onNavigate && <button type="button" className="overview-more" onClick={() => onNavigate('sources')}>All</button>}
         </header>
         {sourceHealthError ? <p className="overview-empty" role="status">Source activity could not be loaded. Refresh to try again.</p>
-          : !sourceHealth?.enabled ? <div className="overview-quiet"><Database size={19} aria-hidden="true" /><p>Event receiving is switched off on this installation. <a href="/account#connections">Review connection settings</a>.</p></div>
-          : !sources.length ? <div className="overview-quiet"><Database size={19} aria-hidden="true" /><p>No sources are registered yet. <a href="/account#connections">Set up your first connection</a>.</p></div>
+          : !sourceHealth?.enabled ? <div className="overview-quiet"><Database size={19} aria-hidden="true" /><p>Event receiving is switched off on this installation. <a href="/account#connections">Review connection settings</a></p></div>
+          : !sources.length ? <div className="overview-quiet"><Database size={19} aria-hidden="true" /><p>No sources are registered yet. <a href="/account#connections">Set up your first connection</a></p></div>
           : <>
             <figure className="overview-gauge" aria-label={`${activeSources} of ${sources.length} ${sources.length === 1 ? 'source' : 'sources'} sent events in the last 24 hours`}>
               <svg viewBox="0 0 200 116" aria-hidden="true">
