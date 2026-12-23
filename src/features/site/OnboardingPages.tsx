@@ -33,9 +33,9 @@ export function GetStartedPage() {
       <section className="onboarding-path" id="self-host" aria-labelledby="self-host-title">
         <span className="onboarding-status">Account required</span><h2 id="self-host-title">Monitor connected activity</h2>
         <p>Send selected server-side events from a supported source to a private Sentinel workspace. Monitoring does not scan or repair your site code.</p>
-        <ul><li><Check size={17} />Email confirmation before account access</li><li><Check size={17} />Authenticator setup before workspace access</li><li><Check size={17} />Signup availability is controlled by the installation</li></ul>
-        <a className="button button-primary" href="https://app.veycordsentinel.com/account?mode=signup">Sign up or sign in <ArrowRight size={17} /></a>
-        <p className="onboarding-note">If sign-up is closed, the account page explains how to request access. New accounts need email confirmation and MFA before workspace data is available.</p>
+        <ul><li><Check size={17} />Email confirmation before account access</li><li><Check size={17} />Authenticator setup before workspace access</li><li><Check size={17} />New accounts are by invitation during the hosted pilot</li></ul>
+        <a className="button button-primary" href="https://app.veycordsentinel.com/account">Sign in <ArrowRight size={17} /></a>
+        <p className="onboarding-note">The hosted pilot is by invitation. New accounts need email confirmation and MFA before workspace data is available.</p>
       </section>
       <section className="onboarding-path onboarding-path--self-host" aria-labelledby="self-host-run-title">
         <span className="onboarding-status">Open-source</span><h2 id="self-host-run-title">Run Veycord yourself</h2>
@@ -50,7 +50,7 @@ export function GetStartedPage() {
         <div className="onboarding-actions"><a href={`${appConfig.githubUrl}/blob/main/docs/PRIVATE-WORKSPACE.md`} target="_blank" rel="noreferrer"><BookOpen size={17} />Private setup guide <ExternalLink size={14} /></a><Link to="/integrations">Browse integrations <ArrowRight size={16} /></Link></div>
       </div><CommandBlock title="Run locally" value={localCommands} />
     </section>
-    <aside className="onboarding-boundary"><h2>Before using real security data</h2><p>Veycord is an early single-node service, not a managed multi-college SaaS. Account creation is invitation-only; an administrator issues each collector credential. <Link to="/security">Read the security status</Link> and <Link to="/roadmap">release roadmap</Link> before onboarding users.</p></aside>
+    <aside className="onboarding-boundary"><h2>Before using real security data</h2><p>Veycord is an early single-node service that you can use hosted or run yourself, and it is not yet production-ready. Each installation decides whether people can sign up or must be invited, and an administrator issues each collector credential. <Link to="/security">Read the security status</Link> and <Link to="/roadmap">release roadmap</Link> before onboarding users.</p></aside>
   </PageFrame>
 }
 

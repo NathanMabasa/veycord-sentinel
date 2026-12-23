@@ -71,7 +71,7 @@ with sync_playwright() as p:
         page.screenshot(path=str(SHOTS / f'home-{width}.png'),full_page=True)
     page.set_viewport_size({'width':1440,'height':1000})
     visit(page,'/')
-    page.locator('.site-footer').get_by_role('link',name='Product',exact=True).click()
+    page.locator('.vs-footer').get_by_role('link',name='Product',exact=True).click()
     expect(page.locator('h1')).to_be_focused()
     check('page navigation resets scroll and focuses heading',page.evaluate('scrollY')==0)
     visit(page,'/docs/api')
