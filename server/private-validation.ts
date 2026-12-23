@@ -260,6 +260,12 @@ export function parseCaseCreate(value: unknown): CaseCreateInput {
   };
 }
 
+export type FindingPatchInput = { status: 'new' | 'investigating' | 'resolved' };
+export function parseFindingPatch(value: unknown): FindingPatchInput {
+  if (!isRecord(value) || Object.keys(value).length !== 1 || !['new', 'investigating', 'resolved'].includes(String(value.status))) throw new ValidationError();
+  return { status: value.status as FindingPatchInput['status'] };
+}
+
 export type CasePatchInput = { note?: string; status?: "open" | "closed"; disposition?: 'undetermined'|'benign'|'confirmed'|'escalated'; assigneeId?: string|null; version: number };
 export function parseCasePatch(value: unknown): CasePatchInput {
   if (

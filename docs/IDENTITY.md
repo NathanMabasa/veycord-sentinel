@@ -56,6 +56,19 @@ The origin must exactly match the private browser address. HTTP is accepted only
 
 Stop private app traffic during a schema upgrade and run `npm run db:migrate` and `npm run identity:setup` with administrator configuration. The current migrations add tenant-aware collector credential lookup and identity schema version 8, including one-time invitations and workspace labels. Migrations run transactionally and reject unknown/newer or noncontiguous versions. Upgrading existing installations preserves accounts, factors and memberships. A restricted `sentinel_identity_app` role can redeem an emailed invitation and issue a workspace-admin-approved invitation only through narrow security-definer functions; it cannot grant memberships directly or access telemetry. The telemetry role receives schema-name resolution plus read access to only user IDs and names for case attribution/display; it cannot read email, password hashes or MFA secrets. The web process never runs migrations.
 
+### Optional pilot settings
+
+```dotenv
+# Reads in-app bug reports. Use the identity user id of the person who runs this installation.
+SENTINEL_INSTALLATION_OWNER_ID=replace-with-the-owner-user-id
+# Enables the attack origin map. Absolute path to a DB-IP IP to Country Lite CSV (start,end,country).
+SENTINEL_GEO_COUNTRY_DB=/srv/veycord/geo/dbip-country-lite.csv
+```
+
+Without `SENTINEL_INSTALLATION_OWNER_ID`, bug reports are still accepted but nobody can read them in the app. The owner must pass a fresh authenticator check before the list opens.
+
+To enable the map, download the monthly CSV from https://db-ip.com/db/download/ip-to-country-lite onto the server, check its SHA-256 against the value you record for that release, and keep it outside the repository. The file is read once at start-up in the background (at most 256 MiB and 3,000,000 rows); until it loads, or if it is missing or invalid, events are stored without a country and the map says no lookup is configured. Addresses are never sent to any outside service and only the two-letter country is stored. Show the attribution "IP geolocation by DB-IP" wherever the map is published outside the private app. Refresh the file monthly; country assignments drift.
+
 ## Create the first college administrator invitation
 
 Create a private JSON file outside Git with mode0600, at most4KiB:

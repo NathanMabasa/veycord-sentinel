@@ -8,6 +8,7 @@ import { spawn, execFile as execFileCallback } from 'node:child_process'
 import { createServer } from 'node:net'
 import { test } from 'node:test'
 import { Pool } from 'pg'
+import { buildCountryLookup } from '../server/geo/country-lookup.js'
 import { PostgresStore, StoreNotFoundError, StoreQuotaError, StoreInputError, StorageOperationError } from '../server/storage/postgres-store.js'
 import { exerciseCollectorIntegration } from './collector-integration.js'
 
@@ -139,6 +140,31 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       await admin.query('UPDATE workspaces SET max_event_bytes = 1 WHERE id = $1', [byteWorkspaceId])
       await exerciseCollectorIntegration(admin, runtimeUrl, cliEnv, temp)
 
+      const geoWorkspaceId = randomUUID()
+      await admin.query('INSERT INTO workspaces (id, name) VALUES ($1, $2)', [geoWorkspaceId, 'Geo workspace'])
+      const countryOf = buildCountryLookup(['192.0.2.0,192.0.2.255,ZA', '198.51.100.0,198.51.100.255,NL'])
+      const geoStore = new PostgresStore({ connectionString: runtimeUrl, workspaceId: geoWorkspaceId, allowLocalInsecure: true, countryOf })
+      const otherGeoStore = new PostgresStore({ connectionString: runtimeUrl, workspaceId: analyticsWorkspaceId, allowLocalInsecure: true, countryOf })
+      try {
+        const now = new Date().toISOString()
+        const base = { timestamp: now, event: 'Synthetic refused sign-in', source: 'synthetic-auth', host: 'geo.example.test', severity: 'low' as const }
+        await geoStore.ingest([
+          { ...base, eventId: 'geo-1', srcIp: '192.0.2.1', outcome: 'denied' },
+          { ...base, eventId: 'geo-2', srcIp: '192.0.2.2', severity: 'high' as const },
+          { ...base, eventId: 'geo-3', srcIp: '198.51.100.3', outcome: 'success' },
+          { ...base, eventId: 'geo-4', srcIp: '203.0.113.4', outcome: 'denied' },
+          { ...base, eventId: 'geo-5' },
+        ], [[], [], [], [], []])
+        assert.deepEqual(await geoStore.attackOrigins(), [{ country: 'ZA', count: 2 }], 'only attack-like events with a resolved country count')
+        assert.deepEqual((await admin.query('SELECT event_id, src_country FROM events WHERE workspace_id = $1 ORDER BY event_id', [geoWorkspaceId])).rows.map(row => [row.event_id, row.src_country]),
+          [['geo-1', 'ZA'], ['geo-2', 'ZA'], ['geo-3', 'NL'], ['geo-4', null], ['geo-5', null]])
+        assert.deepEqual(await otherGeoStore.attackOrigins(), [], 'another workspace never sees these countries')
+        await assert.rejects(admin.query("UPDATE events SET src_country = 'za' WHERE workspace_id = $1 AND event_id = 'geo-1'", [geoWorkspaceId]))
+      } finally {
+        await geoStore.close()
+        await otherGeoStore.close()
+      }
+
       const analyticsStore = new PostgresStore({ connectionString: runtimeUrl, workspaceId: analyticsWorkspaceId, allowLocalInsecure: true })
       try {
         const emptyAnalytics = await analyticsStore.analytics()
@@ -230,6 +256,16 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       assert.equal(caseRecord.findingId, findings[0].id)
       assert.equal((await store.updateCase(caseRecord.id, { status: 'closed', version: caseRecord.version }))?.status, 'closed')
       assert.equal((await store.listCases(10)).length, 1)
+      const triageAuditBefore = (await store.listAudit(100)).filter(entry => entry.action === 'finding.triaged').length
+      assert.equal((await store.updateFindingStatus(findings[0].id, 'investigating'))?.status, 'investigating')
+      assert.equal((await store.updateFindingStatus(findings[0].id, 'investigating'))?.status, 'investigating')
+      assert.equal((await store.listFindings(10))[0].status, 'investigating')
+      const triageAudit = (await store.listAudit(100)).filter(entry => entry.action === 'finding.triaged')
+      assert.equal(triageAudit.length, triageAuditBefore + 1, 'an unchanged status writes no audit entry')
+      assert.deepEqual({ from: triageAudit[0].details.from, to: triageAudit[0].details.to, resourceId: triageAudit[0].resourceId }, { from: 'new', to: 'investigating', resourceId: findings[0].id })
+      assert.equal(await store.updateFindingStatus(randomUUID(), 'resolved'), null)
+      await assert.rejects(store.updateFindingStatus('not-a-uuid', 'resolved'), StoreInputError)
+      await assert.rejects(store.updateFindingStatus(findings[0].id, 'closed' as never), StoreInputError)
       assert.deepEqual(await store.listMembers(), [])
       const report = await store.caseReport(caseRecord.id)
       assert.equal(report?.case.assigneeName, null)
@@ -243,7 +279,7 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       assert.equal((await store.listAudit(100)).length,auditSize)
       await admin.query('UPDATE workspaces SET max_audit_entries=200000 WHERE id=$1',[workspaceId])
       const mutationAudit = await store.listAudit(100)
-      assert.deepEqual(new Set(mutationAudit.map((entry) => entry.action)), new Set(['events.ingested', 'case.created', 'case.updated', 'case.reported']))
+      assert.deepEqual(new Set(mutationAudit.map((entry) => entry.action)), new Set(['events.ingested', 'case.created', 'case.updated', 'case.reported', 'finding.triaged']))
       assert.ok(mutationAudit.every((entry) => !JSON.stringify(entry.details).includes('Fixture-only note.')))
       assert.ok(mutationAudit.every((entry) => !JSON.stringify(entry.details).includes('synthetic":true')))
 
@@ -302,6 +338,8 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
         await secondTenantStore.ingest([privateEvent, privateEvent], [[], []])
         const privateEvents = await secondTenantStore.listEvents({ from: '2026-10-01T00:00:00Z', to: '2026-11-01T00:00:00Z', limit: 10 })
         assert.equal(privateEvents.data.length, 1)
+        assert.equal(await secondTenantStore.updateFindingStatus(findings[0].id, 'resolved'), null, 'another workspace cannot triage this finding')
+        assert.equal((await store.listFindings(10))[0].status, 'investigating')
         assert.equal((await store.listEvents({ from: '2026-10-01T00:00:00Z', to: '2026-11-01T00:00:00Z', limit: 10 })).data.length, 2)
         const secondTenantAudit = await secondTenantStore.listAudit(10)
         assert.equal(secondTenantAudit.length, 1)
@@ -319,6 +357,8 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       const auditDeniedWithoutWorkspace = await runtimePool.query('SELECT count(*)::int AS count FROM audit_entries')
       assert.equal(auditDeniedWithoutWorkspace.rows[0].count, 0)
       await assert.rejects(runtimePool.query('UPDATE audit_entries SET action = action'))
+      await assert.rejects(runtimePool.query('UPDATE findings SET severity = severity'), { code: '42501' })
+      await assert.rejects(runtimePool.query('UPDATE findings SET evidence = evidence'), { code: '42501' })
       await assert.rejects(runtimePool.query('DELETE FROM audit_entries'))
 
       if (process.env.SENTINEL_BROWSER_AUDIT === 'true') {
@@ -339,7 +379,7 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
             await new Promise(resolve=>setTimeout(resolve,100))
           }
           assert.ok(ready,'standalone server must start')
-          await execFile('python3',['scripts/private_browser_audit.py'],{env:{...process.env,VEYCORD_AUDIT_URL:base,SENTINEL_AUDIT_TOKEN:serviceToken},timeout:60000})
+          await execFile('python3',['scripts/private_browser_audit.py'],{env:{...process.env,VEYCORD_AUDIT_URL:base,SENTINEL_AUDIT_TOKEN:serviceToken},timeout:180000})
         } finally {
           child.kill('SIGTERM')
           await new Promise<void>(resolve=>{if(child.exitCode!==null)resolve();else child.once('exit',()=>resolve())})

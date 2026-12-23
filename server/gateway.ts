@@ -8,6 +8,7 @@ import { PostgresStore } from './storage/postgres-store.js'
 import { createCollectorApi } from './collector-api.js'
 import { COLLECTOR_PREFIX } from './collector-contract.js'
 import { KevCatalog } from './kev-catalog.js'
+import { geoLookupFromEnvironment } from './geo/country-lookup.js'
 
 export type ServerEnvironment = Record<string,string | undefined>
 export function createGateway(env: ServerEnvironment = process.env) {
@@ -17,10 +18,11 @@ export function createGateway(env: ServerEnvironment = process.env) {
   // Off unless explicitly enabled: this service key bypasses accounts, MFA and roles, so a missing setting must
   // never turn it on.
   const operatorApiEnabled = env.SENTINEL_OPERATOR_API_ENABLED === 'true'
+  const geo = geoLookupFromEnvironment(env)
   let identityService: Promise<Awaited<ReturnType<typeof createIdentityService>>> | undefined
   const getIdentity = () => {
     if (!identity) throw new Error('Identity is disabled')
-    if (!identityService) identityService = createIdentityService(identity).catch(error => { identityService = undefined; throw error })
+    if (!identityService) identityService = createIdentityService(identity, { countryOf: geo.countryOf }).catch(error => { identityService = undefined; throw error })
     return identityService
   }
   let workspaceApp: ReturnType<typeof createPrivateApi> | undefined
@@ -36,8 +38,8 @@ export function createGateway(env: ServerEnvironment = process.env) {
     const workspaceId = env.SENTINEL_WORKSPACE_ID
     const token = env.SENTINEL_API_TOKEN
     if (!connectionString || !workspaceId || !token || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(workspaceId) || !/^[A-Za-z0-9_-]{43,128}$/.test(token)) throw new Error('Private workspace configuration is incomplete')
-    store = new PostgresStore({connectionString,workspaceId,allowLocalInsecure:env.SENTINEL_ALLOW_LOCAL_DATABASE === 'true',identityEnabled:Boolean(identity)})
-    if (operatorApiEnabled) privateApp = createPrivateApi({store,token})
+    store = new PostgresStore({connectionString,workspaceId,allowLocalInsecure:env.SENTINEL_ALLOW_LOCAL_DATABASE === 'true',identityEnabled:Boolean(identity),countryOf:geo.countryOf})
+    if (operatorApiEnabled) privateApp = createPrivateApi({store,token,geoConfigured:geo.configured})
     if (env.SENTINEL_COLLECTOR_ENABLED === 'true') {
       const kevCatalog = new KevCatalog()
       stopKevRefresh = kevCatalog.start()
@@ -52,7 +54,7 @@ export function createGateway(env: ServerEnvironment = process.env) {
         c.set('workspaceBudget', authorization.consumeBudget)
         await dataStore.runInWorkspace(authorization.workspaceId, async()=>dataStore.runAsActor(authorization.userId, async()=>{await next()}))
       } catch { return identityError(503,'WORKSPACE_UNAVAILABLE','The private workspace is temporarily unavailable') }
-    },issueInvitation:async(request,input)=> (await getIdentity()).issueInvitation(request,input),manageCollector:async request=>(await getIdentity()).authorizeFreshWorkspaceAdmin(request),collectorEnabled:env.SENTINEL_COLLECTOR_ENABLED==='true',consumeBudget:async(kind,c)=>{
+    },issueInvitation:async(request,input)=> (await getIdentity()).issueInvitation(request,input),manageCollector:async request=>(await getIdentity()).authorizeFreshWorkspaceAdmin(request),collectorEnabled:env.SENTINEL_COLLECTOR_ENABLED==='true',geoConfigured:geo.configured,signInOrigins:async request=>(await getIdentity()).authFailureOrigins(request),consumeBudget:async(kind,c)=>{
       const consume=c.get('workspaceBudget') as BudgetConsumer | undefined
       if(!consume)throw new Error('Verified workspace budget missing')
       return consume(kind)
@@ -68,6 +70,14 @@ export function createGateway(env: ServerEnvironment = process.env) {
       if (path === '/api/session/v1' || path === '/api/auth' || path.startsWith('/api/auth/')) {
         if (!identity) return identityError(503,'AUTH_DISABLED','Account sign-in is not configured on this installation')
         try { return await (await getIdentity()).handle(request) } catch { return identityError(503,'AUTH_UNAVAILABLE','Authentication is temporarily unavailable') }
+      }
+      if (path === '/api/feedback/v1/bug-reports') {
+        if (!identity) return identityError(503,'AUTH_DISABLED','Account sign-in is not configured on this installation')
+        try { return await (await getIdentity()).submitBugReport(request) } catch { return identityError(503,'FEEDBACK_UNAVAILABLE','Bug reporting is temporarily unavailable') }
+      }
+      if (path === '/api/installation/v1/bug-reports') {
+        if (!identity?.installationOwnerId) return identityError(404,'NOT_FOUND','Installation administration is unavailable')
+        try { return await (await getIdentity()).listBugReports(request) } catch { return identityError(503,'INSTALLATION_UNAVAILABLE','Installation administration is temporarily unavailable') }
       }
       if (path === '/api/workspace/v1' || path.startsWith('/api/workspace/v1/')) {
         if (!workspaceApp) return identityError(503,'AUTH_DISABLED','Account sign-in is not configured on this installation')

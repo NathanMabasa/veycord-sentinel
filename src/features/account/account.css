@@ -1,92 +1,102 @@
+/* Sign-in, sign-up and authenticator steps follow the public site: flat near-black panels, hairlines,
+   one orange accent and pill buttons. Colours match DESIGN.md "Public website direction". */
 .account-layout {
   display: grid;
-  grid-template-columns: minmax(0, 470px) minmax(0, 1fr);
-  gap: clamp(28px, 6vw, 70px);
+  grid-template-columns: minmax(0, 460px) minmax(0, 1fr);
+  gap: clamp(28px, 6vw, 72px);
   align-items: start;
 }
 .account-panel {
   max-width: 620px;
   padding: clamp(22px, 3vw, 32px);
-  border: 1px solid #29384a;
-  border-radius: 10px;
-  background: #101823;
-  color: #edf1f6;
-  box-shadow: 0 18px 45px rgb(0 0 0 / 14%);
+  border: 1px solid #1e2229;
+  border-radius: 14px;
+  background: #0e1014;
+  color: #f4f5f7;
 }
 .account-panel h2, .account-context h2 {
-  margin: 0 0 15px;
+  margin: 0 0 12px;
+  color: #f4f5f7;
   font-size: 24px;
+  font-weight: 650;
   line-height: 1.25;
-  letter-spacing: -.035em;
+  letter-spacing: -.02em;
 }
-.account-panel h3 { margin: 24px 0 8px; font-size: 17px; }
+.account-panel h3 { margin: 24px 0 8px; color: #f4f5f7; font-size: 17px; }
 .account-panel p, .account-context p, .account-security p {
-  color: #aab5c4;
+  color: #a3a9b4;
   font-size: 15px;
-  line-height: 1.7;
+  line-height: 1.65;
 }
 .account-panel form, .account-security form { display: grid; gap: 10px; margin: 24px 0; }
-.account-mode-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: -6px 0 24px; padding: 4px; border: 1px solid #29384a; border-radius: 8px; background: #0b121b; }
-.account-panel .account-mode-tabs button { min-height: 42px; padding: 8px 12px; border-color: transparent; background: transparent; color: #aab5c4; }
-.account-panel .account-mode-tabs button[aria-pressed="true"] { border-color: #39495d; background: #192534; color: #f1f4f8; }
+.account-mode-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: -4px 0 26px; padding: 4px; border: 1px solid #1e2229; border-radius: 999px; background: #08090c; }
+.account-panel .account-mode-tabs button { min-height: 40px; margin: 0; padding: 8px 14px; border-color: transparent; border-radius: 999px; background: transparent; color: #a3a9b4; }
+.account-panel .account-mode-tabs button:hover { color: #f4f5f7; }
+.account-panel .account-mode-tabs button[aria-pressed="true"] { border-color: #2b3039; background: #14171c; color: #f4f5f7; }
 .account-invite-help { margin-top: 18px; font-size: 14px !important; }
-.account-panel label, .account-security label { font-size: 14px; font-weight: 600; line-height: 1.5; }
+.account-panel label, .account-security label { color: #f4f5f7; font-size: 14px; font-weight: 600; line-height: 1.5; }
 .account-panel input:not([type=checkbox]), .account-security input {
   width: 100%; min-width: 0; min-height: 48px; box-sizing: border-box;
-  margin-bottom: 8px; padding: 11px 13px; border: 1px solid #39495d;
-  border-radius: 7px; background: #0b121b; color: #f1f4f8;
+  margin-bottom: 8px; padding: 11px 14px; border: 1px solid #2b3039;
+  border-radius: 10px; background: #08090c; color: #f4f5f7;
   font-family: inherit; font-size: 16px; line-height: 1.5; color-scheme: dark;
 }
-.account-panel input::placeholder, .account-security input::placeholder { color: #8290a2; }
+.account-panel input:not([type=checkbox]):hover, .account-security input:hover { border-color: #3a404b; }
+.account-panel input:not([type=checkbox]):focus, .account-security input:focus { border-color: #ff6a00; }
+.account-panel input::placeholder, .account-security input::placeholder { color: #848b97; }
 .account-panel button, .account-toolbar button, .account-security button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  max-width: 100%; min-height: 44px; padding: 10px 15px; border: 1px solid #39495d;
-  border-radius: 7px; background: #151f2b; color: #e5ebf2; cursor: pointer;
+  max-width: 100%; min-height: 44px; padding: 10px 20px; border: 1px solid #2b3039;
+  border-radius: 999px; background: transparent; color: #f4f5f7; cursor: pointer;
   font: inherit; font-size: 14px; font-weight: 600; white-space: normal;
 }
-.account-panel button.button-primary { margin-top: 8px; border-color: #ff6a00; background: #ff6a00; color: #10151c; }
+.account-panel button:hover, .account-toolbar button:hover, .account-security button:hover { border-color: #3a404b; background: #14171c; }
+.account-panel button.button-primary, .account-security button.button-primary { margin-top: 8px; border-color: #ff6a00; background: #ff6a00; color: #08090c; }
+.account-panel button.button-primary:hover, .account-security button.button-primary:hover { border-color: #ff7f24; background: #ff7f24; }
 .account-panel button:disabled, .account-security button:disabled { cursor: wait; opacity: .55; }
-.account-panel summary, .account-security summary { min-height: 44px; padding: 12px 0; cursor: pointer; font-size: 14px; font-weight: 600; }
-.account-panel details { margin-top: 14px; border-top: 1px solid #29384a; }
-.account-invite-entry { margin-top: 22px; padding-top: 16px; border-top: 1px solid #29384a; }
-.account-invite-entry > p { margin: 0; color: #dce3ec; font-size: 14px; font-weight: 600; }
+.account-panel summary, .account-security summary { min-height: 44px; padding: 12px 0; color: #f4f5f7; cursor: pointer; font-size: 14px; font-weight: 600; }
+.account-panel details { margin-top: 14px; border-top: 1px solid #1e2229; }
+.account-invite-entry { margin-top: 22px; padding-top: 16px; border-top: 1px solid #1e2229; }
+.account-invite-entry > p { margin: 0; color: #f4f5f7; font-size: 14px; font-weight: 600; }
 .account-panel .account-invite-entry form { margin: 12px 0 0; }
 .account-panel .account-invite-entry .account-link { min-height: 44px; margin-top: 4px; }
-.account-panel .account-link {
-  display: flex; justify-content: flex-start; border: 0; background: transparent;
-  color: #ffad7a; padding: 10px 0; text-align: left;
+.account-panel .account-link, .account-panel .account-link:hover {
+  display: flex; justify-content: flex-start; border: 0; border-radius: 0; background: transparent;
+  color: #ff7f24; padding: 10px 0; text-align: left;
 }
-.account-context { max-width: 430px; padding: 20px 0; }
-.account-context > svg { margin-bottom: 22px; color: #ff9a5e; }
+.account-panel .account-link:hover { color: #ff9a55; text-decoration: underline; text-underline-offset: 3px; }
+.account-context { max-width: 430px; padding: 22px 0; }
+.account-context > svg { margin-bottom: 20px; color: #ff6a00; }
 .account-context a, .account-panel a {
   display: inline-flex; align-items: center; gap: 8px; min-height: 44px;
-  color: #ffad7a; font-size: 14px; font-weight: 600; line-height: 1.5;
+  color: #ff7f24; font-size: 14px; font-weight: 600; line-height: 1.5;
 }
 .account-message {
-  margin-bottom: 25px; padding: 14px 18px; border-left: 3px solid #70869e;
-  background: #121d29; color: #d6e0eb; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere;
+  margin-bottom: 25px; padding: 14px 18px; border: 1px solid #2b3039; border-radius: 12px;
+  background: #0e1014; color: #d5d8de; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere;
 }
-.account-message--error { border-color: #ef7771; background: #29191c; color: #ffb2ad; }
+.account-message--error { border-color: #5c2a2a; background: #150c0d; color: #ffb4ad; }
 .account-toolbar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px;
-  margin-bottom: 25px; padding-bottom: 23px; border-bottom: 1px solid #29384a;
+  margin-bottom: 25px; padding-bottom: 23px; border-bottom: 1px solid #1e2229;
 }
-.account-toolbar strong { display: block; font-size: 18px; line-height: 1.5; }
-.account-toolbar span { display: block; color: #9aa8b8; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.account-toolbar strong { display: block; color: #f4f5f7; font-size: 18px; line-height: 1.5; }
+.account-toolbar span { display: block; color: #a3a9b4; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 .account-panel--setup { max-width: 620px; }
 .account-secret { font-family: var(--mono, monospace) !important; }
 .account-recovery {
   display: grid; grid-template-columns: 1fr 1fr; gap: 10px; list-style: none;
-  padding: 18px; border: 1px solid #29384a; border-radius: 8px;
-  background: #0b121b; color: #edf1f6; line-height: 1.7; overflow-wrap: anywhere;
+  padding: 18px; border: 1px solid #1e2229; border-radius: 12px;
+  background: #08090c; color: #f4f5f7; line-height: 1.7; overflow-wrap: anywhere;
 }
 .account-recovery code { font-size: 14px; }
-.account-panel .account-check { display: flex; align-items: flex-start; gap: 10px; margin-top: 20px; font-size: 14px; font-weight: 400; line-height: 1.6; }
+.account-panel .account-check { display: flex; align-items: flex-start; gap: 10px; margin-top: 20px; color: #a3a9b4; font-size: 14px; font-weight: 400; line-height: 1.6; }
 .account-turnstile { min-height: 66px; margin: 10px 0 4px; }
 .account-check input { width: 18px; height: 18px; flex: 0 0 18px; margin-top: 5px; accent-color: #ff6a00; }
-.account-security { margin-bottom: 30px; padding: 0 22px 16px; border: 1px solid #29384a; border-radius: 8px; background: #101823; }
+.account-security { margin-bottom: 30px; padding: 0 22px 16px; border: 1px solid #1e2229; border-radius: 14px; background: #0e1014; }
 .account-security form { max-width: 430px; }
-.account-panel :focus-visible, .account-security :focus-visible { outline: 3px solid #ffad7a; outline-offset: 3px; }
+.account-panel :focus-visible, .account-security :focus-visible, .account-context :focus-visible { outline: 2px solid #ff6a00; outline-offset: 3px; }
+.account-panel input:focus-visible, .account-security input:focus-visible { outline-offset: 2px; }
 @media (max-width: 700px) {
   .account-layout { grid-template-columns: 1fr; gap: 26px; }
   .account-context { padding: 0; }
@@ -155,3 +165,49 @@
 .governance-guide .account-integration-note svg{flex:0 0 auto;margin-top:.1rem;color:#93c5a5}
 @media(max-width:700px){.account-section-heading{align-items:flex-start;flex-direction:column}.connection-options{grid-template-columns:minmax(0,1fr)}.account-source-list li{grid-template-columns:minmax(0,1fr) auto;gap:.65rem}.account-source-list li .account-link{grid-column:1/-1;justify-self:start}.governance-checklist article{grid-template-columns:30px minmax(0,1fr)}.integration-center__links{align-items:stretch;flex-direction:column}.integration-center__links>*{width:100%}}
 .account-panel .account-field-help { margin: 6px 0 0; font-size: 14px; }
+
+/* Sign-in and sign-up, public site look: two-tone headings, a product preview instead of marketing copy. */
+.auth-layout { grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: clamp(28px, 6vw, 80px); }
+.account-panel.auth-panel { padding: clamp(24px, 3vw, 36px); }
+.auth-panel--narrow { max-width: 480px; }
+.account-panel .auth-heading, .auth-heading { margin: 0 0 14px; color: #f4f5f7; font-size: 26px; font-weight: 500; line-height: 1.2; letter-spacing: -.025em; }
+.auth-heading span { color: #848b97; }
+.auth-steps { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 22px; padding: 0; list-style: none; }
+.auth-steps li { display: inline-flex; align-items: center; gap: 8px; color: #848b97; font-size: 13px; font-weight: 600; }
+.auth-steps li > span { display: inline-grid; place-items: center; width: 22px; height: 22px; border: 1px solid #2b3039; border-radius: 999px; font-family: var(--mono, ui-monospace, monospace); font-size: 11px; }
+.auth-steps li.is-current { color: #f4f5f7; }
+.auth-steps li.is-current > span { border-color: #ff6a00; color: #ff6a00; }
+.auth-steps li.is-done { color: #a3a9b4; }
+.auth-steps li.is-done > span { border-color: #2b3039; background: #14171c; color: #a3a9b4; }
+.auth-password { position: relative; margin-bottom: 8px; }
+.account-panel .auth-password input:not([type=checkbox]) { margin-bottom: 0; padding-right: 52px; }
+.account-panel .auth-password__toggle {
+  position: absolute; top: 50%; right: 6px; transform: translateY(-50%);
+  width: 40px; min-height: 40px; height: 40px; padding: 0; border: 0; border-radius: 999px;
+  background: transparent; color: #848b97;
+}
+.account-panel .auth-password__toggle:hover { background: #14171c; color: #f4f5f7; }
+.account-panel input.auth-code { font-family: var(--mono, ui-monospace, monospace); font-size: 24px; letter-spacing: .35em; text-align: center; }
+.auth-showcase { display: grid; gap: 28px; align-content: start; padding-top: 4px; }
+.auth-preview { margin: 0; overflow: hidden; border: 1px solid #1e2229; border-radius: 14px; background: #0e1014; }
+.auth-preview figcaption { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid #1e2229; color: #f4f5f7; font-size: 14px; font-weight: 600; }
+.auth-preview ul { margin: 0; padding: 6px 0; list-style: none; }
+.auth-preview li { display: grid; grid-template-columns: 64px 30px minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 9px 18px; color: #a3a9b4; font-size: 13.5px; line-height: 1.45; }
+.auth-preview li time, .auth-preview__source { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; color: #848b97; }
+.auth-preview li.is-flagged { background: #14171c; color: #f4f5f7; }
+.auth-preview li.is-flagged time { color: #ff6a00; }
+.auth-preview__finding { margin: 0; padding: 14px 18px 16px; border-top: 1px solid #1e2229; color: #a3a9b4; font-size: 13.5px; line-height: 1.6; }
+.auth-preview__finding strong { color: #f4f5f7; }
+.auth-facts { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.auth-facts li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 12px; align-items: start; }
+.auth-facts li > span { padding-top: 2px; color: #ff6a00; }
+.auth-facts p { margin: 0; color: #a3a9b4; font-size: 14.5px; line-height: 1.6; }
+@media (max-width: 700px) {
+  .auth-layout { grid-template-columns: 1fr; }
+  .account-panel .auth-heading, .auth-heading { font-size: 23px; }
+  .auth-preview li { grid-template-columns: 58px minmax(0, 1fr); }
+  .auth-preview__source { display: none; }
+}
+
+/* Links inside a sentence (Terms, Privacy) stay inline; the 44 px target applies to standalone links. */
+.account-panel label a, .account-panel p a { display: inline; min-height: 0; }

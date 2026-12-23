@@ -84,6 +84,7 @@ BEGIN
   EXECUTE 'GRANT SELECT ON workspaces TO sentinel_app';
   EXECUTE 'GRANT SELECT, INSERT ON events, findings, audit_entries TO sentinel_app';
   EXECUTE 'GRANT SELECT, INSERT, UPDATE ON cases TO sentinel_app';
+  EXECUTE 'GRANT UPDATE (status) ON findings TO sentinel_app';
   IF to_regclass('public.case_activity') IS NOT NULL THEN
     IF NOT EXISTS (SELECT 1 FROM pg_class WHERE oid='public.case_activity'::regclass AND relrowsecurity AND relforcerowsecurity) THEN
       RAISE EXCEPTION 'case activity requires forced row security';
@@ -120,7 +121,9 @@ BEGIN
         'sentinel_identity.release_unconfirmed_open_signup(text)', 'sentinel_identity.open_signup_confirmation_allowed(text,text)',
         'sentinel_identity.claim_verification_send(text)', 'sentinel_identity.claim_password_reset_send(text)', 'sentinel_identity.claim_totp_code(text,text)', 'sentinel_identity.purge_identity_retention()', 'sentinel_identity.record_open_signup(text,text,text,text,text)',
         'sentinel_identity.provision_open_signup_workspace(text,text)', 'sentinel_identity.purge_expired_open_signups()',
-        'sentinel_identity.claim_existing_account_notice(text)'
+        'sentinel_identity.claim_existing_account_notice(text)', 'sentinel_identity.record_auth_failure(text,text,text)',
+        'sentinel_identity.workspace_auth_failure_origins(text,uuid,integer)',
+        'sentinel_identity.submit_bug_report(text,uuid,text,text,text)', 'sentinel_identity.list_bug_reports(integer)', 'sentinel_identity.purge_dashboard_retention()'
       ] LOOP
         IF to_regprocedure(fn_name) IS NOT NULL THEN
           EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO sentinel_identity_app', to_regprocedure(fn_name));

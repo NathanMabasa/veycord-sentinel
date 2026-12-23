@@ -8,6 +8,7 @@ export type IdentityConfig = {
   turnstile: { siteKey: string; secret: string } | null
   trustedIpHeader: TrustedIpHeader | null
   openSignup: { dailyLimit: number } | null
+  installationOwnerId?: string
 }
 export function identityConfig(env: Record<string, string | undefined>): IdentityConfig | null {
   if (env.SENTINEL_AUTH_ENABLED === undefined || env.SENTINEL_AUTH_ENABLED === 'false') return null
@@ -53,7 +54,9 @@ export function identityConfig(env: Record<string, string | undefined>): Identit
     // Kept well under the shared 10,000-account capacity guard that invited and operator accounts also use.
     if(dailyLimit>1000)throw new Error()
     const openSignup=open?{dailyLimit}:null
-    return { origin: url.origin, secret, database, local: localDatabase, workspaceId, email, turnstile, trustedIpHeader, openSignup }
+    const installationOwnerId = env.SENTINEL_INSTALLATION_OWNER_ID || undefined
+    if (installationOwnerId !== undefined && !/^[A-Za-z0-9_-]{16,128}$/.test(installationOwnerId)) throw new Error()
+    return { origin: url.origin, secret, database, local: localDatabase, workspaceId, email, turnstile, trustedIpHeader, openSignup, installationOwnerId }
   } catch { throw new Error('Identity configuration is incomplete or unsafe') }
 }
 

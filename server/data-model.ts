@@ -41,6 +41,7 @@ export interface DataStore {
   ingest(events: EventInput[], matches: DetectionMatch[][]): Promise<{ accepted: number; duplicates: number; findings: number }>
   listEvents(query: EventQuery): Promise<PageResult<StoredEvent>>
   listFindings(limit: number): Promise<StoredFinding[]>
+  updateFindingStatus(id: string, status: StoredFinding['status']): Promise<StoredFinding | null>
   listCases(limit: number): Promise<StoredCase[]>
   listMembers(): Promise<WorkspaceMember[]>
   listCollectorSources(): Promise<CollectorSource[]>
@@ -51,6 +52,8 @@ export interface DataStore {
   updateCase(id: string, patch: { note?: string; status?: 'open' | 'closed'; disposition?: CaseDisposition; assigneeId?: string | null; version: number }, actorId?: string): Promise<StoredCase | null>
   caseReport(id: string): Promise<CaseReport | null>
   analytics(): Promise<WorkspaceAnalytics>
+  /** Attack-like events in the last 7 days by resolved source country. Never returns addresses. */
+  attackOrigins(): Promise<{ country: string; count: number }[]>
   operations(): Promise<OperationsStatus>
   listAudit(limit: number): Promise<AuditEntry[]>
   close(): Promise<void>
@@ -65,7 +68,7 @@ export type OperationsStatus = {
 export type AuditEntry = {
   id: string
   occurredAt: string
-  action: 'events.ingested' | 'case.created' | 'case.updated' | 'case.reported' | 'retention.applied' | 'limits.updated' | 'collector.issued' | 'collector.revoked'
+  action: 'events.ingested' | 'case.created' | 'case.updated' | 'case.reported' | 'retention.applied' | 'limits.updated' | 'collector.issued' | 'collector.revoked' | 'finding.triaged'
   actor: 'operator-service' | 'maintenance' | 'user' | 'collector'
   resourceId: string | null
   details: Record<string, string | number | boolean | null>
