@@ -34,8 +34,8 @@ def open_page(browser, config, width=1440, height=900, motion='reduce', turnstil
         if path == '/sign-in/email': state['session'] = SESSION
         if path == '/two-factor/enable':
             return reply(route, {'totpURI': 'otpauth://totp/Veycord%20Sentinel:thandi@example.test?secret=JBSWY3DPEHPK3PXP&issuer=Veycord%20Sentinel', 'backupCodes': [f'synth-code{n}' for n in range(8)]})
-        if invited and path == '/confirm-email' and 'newPassword' not in route.request.post_data_json:
-            return reply(route, {'error': {'code': 'PASSWORD_REQUIRED', 'message': 'Choose a password.'}}, 400)
+        if invited and path == '/confirm-email' and not {'newPassword', 'decline'} & set(route.request.post_data_json):
+            return reply(route, {'error': {'code': 'PASSWORD_REQUIRED', 'message': 'Choose a password.', 'invitation': {'workspace': 'Example Traders', 'invitedBy': 'lerato@example.test'}}}, 400)
         if path in fail: return reply(route, {'error': {'message': 'This link has expired.'}}, 400)
         reply(route, {'ok': True})
     page.route('**/api/auth/**', auth)
@@ -62,6 +62,11 @@ with sync_playwright() as p:
     create = page.get_by_role('button', name='Create account', exact=True)
     expect(create).to_be_enabled()
     page.screenshot(path=str(output / 'signup-1440.png'))
+    # Fonts differ between computers, so there must be room to spare: with wider text it still fits.
+    wider = page.add_style_tag(content='.auth-form * { letter-spacing: .02em !important; }')
+    bottom = create.bounding_box()['y'] + create.bounding_box()['height']
+    check(f'the sign-up button is on a laptop screen without scrolling ({bottom:.0f} of 900)', bottom <= 900)
+    wider.evaluate('style => style.remove()')
     check('the bot check stays hidden unless it needs a person', page.evaluate('window.__turnstile.appearance') == 'interaction-only')
     check('the bot check is bound to sign-up', page.evaluate('window.__turnstile.action') == 'signup')
     create.click()
@@ -112,6 +117,7 @@ with sync_playwright() as p:
     check('focus moves to the password step', page.evaluate("document.activeElement.classList.contains('auth-heading')"))
     check('the password step fits 320px', fits(page, 320))
     page.screenshot(path=str(output / 'choose-password-320.png'), full_page=True)
+    check('the person invited sees who invited them, and to what', page.get_by_text('lerato@example.test').is_visible() and page.get_by_text('Example Traders').is_visible())
     page.get_by_label('Create a password', exact=True).fill(PASSWORD)
     page.get_by_role('button', name='Set password and confirm', exact=True).click()
     expect(page.get_by_role('heading', level=1, name='Welcome back. Sign in to your workspace.', exact=True)).to_be_visible()

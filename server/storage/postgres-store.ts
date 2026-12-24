@@ -39,6 +39,11 @@ import type {
   UptimeSchedule,
   UptimeState,
   UptimeStore,
+  FindingAlert,
+  FindingAlertSchedule,
+  FindingAlertStore,
+  FindingEmail,
+  FindingEmailLevel,
 } from '../data-model.js'
 import { COLLECTOR_SOURCE_PATTERN } from '../collector-contract.js'
 import { endpointCondition } from '../endpoint/condition.js'
@@ -57,7 +62,7 @@ const SEVERITIES = new Set<SeverityLevel>(['high', 'medium', 'low'])
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 // Heavy tenant reads release a shared pool connection well before the pool-wide 5 s limit.
 const HEAVY_READ_STATEMENT_TIMEOUT = '1500ms'
-const DATA_TABLES = ['workspaces', 'events', 'findings', 'cases', 'audit_entries', 'collector_credentials', 'case_activity', 'endpoints', 'endpoint_enrolments', 'endpoint_credentials', 'endpoint_processes', 'uptime_monitors', 'uptime_days', 'uptime_outages', 'uptime_alerts', 'uptime_reads', 'uptime_email_days', 'ai_settings', 'ai_requests', 'ai_days']
+const DATA_TABLES = ['workspaces', 'events', 'findings', 'cases', 'audit_entries', 'collector_credentials', 'case_activity', 'endpoints', 'endpoint_enrolments', 'endpoint_credentials', 'endpoint_processes', 'uptime_monitors', 'uptime_days', 'uptime_outages', 'uptime_alerts', 'uptime_reads', 'uptime_email_days', 'ai_settings', 'ai_requests', 'ai_days', 'finding_alerts', 'finding_alert_reads', 'finding_email_days']
 
 export class StoreInputError extends Error {
   constructor(message = 'Storage input is invalid') {
@@ -341,7 +346,7 @@ export function makePoolOptions(connectionString: string, allowLocalInsecure: bo
   return {
     connectionString: parsed.toString(),
     ssl,
-    max: 5,
+    max: 8,
     connectionTimeoutMillis: 3000,
     idleTimeoutMillis: 10000,
     statement_timeout: 5000,
@@ -350,13 +355,17 @@ export function makePoolOptions(connectionString: string, allowLocalInsecure: bo
   }
 }
 
-export class PostgresStore implements DataStore, EndpointStore, UptimeStore, UptimeSchedule, AiStore {
+export class PostgresStore implements DataStore, EndpointStore, UptimeStore, UptimeSchedule, AiStore, FindingAlertStore, FindingAlertSchedule {
   private readonly pool: Pool
-  // The pool has five connections, so two always stay free for events coming in and for ordinary pages.
+  // The pool has eight connections, so two always stay free for ordinary pages however busy searches and writes are.
   private readonly heavyReads = new HeavyReads({ total: 3, perWorkspace: 2, waiting: 60, waitMs: 3000 })
+  // Writes in one workspace queue behind each other anyway. Waiting here keeps that queue from holding connections.
+  private readonly writes = new HeavyReads({ total: 3, perWorkspace: 1, waiting: 60, waitMs: 3000 })
   private readonly defaultWorkspaceId: string
   private readonly identityEnabled: boolean
   private readonly countryOf: (address: string) => string | null
+  /** Called after the change is saved, never inside its transaction. */
+  private readonly onChange: (workspaceId: string, change: { events?: number; work?: boolean }) => void
 
   private readonly actorContext = new AsyncLocalStorage<string>()
   private get workspaceId(): string { return currentWorkspace(this.defaultWorkspaceId) }
@@ -367,16 +376,19 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
     if (!userId || userId.length > 128) throw new StoreInputError('Actor is invalid')
     return this.actorContext.run(userId, operation)
   }
-  constructor(options: { connectionString: string; workspaceId: string; allowLocalInsecure?: boolean; identityEnabled?: boolean; countryOf?: (address: string) => string | null }) {
+  constructor(options: { connectionString: string; workspaceId: string; allowLocalInsecure?: boolean; identityEnabled?: boolean; countryOf?: (address: string) => string | null; onChange?: (workspaceId: string, change: { events?: number; work?: boolean }) => void }) {
     if (!options || typeof options.connectionString !== 'string' || !isUuid(options.workspaceId)) {
       throw new Error('Storage configuration is invalid')
     }
     this.defaultWorkspaceId = options.workspaceId
     this.identityEnabled = options.identityEnabled === true
     this.countryOf = options.countryOf ?? (() => null)
+    this.onChange = options.onChange ?? (() => {})
     try {
       this.pool = new Pool(makePoolOptions(options.connectionString, options.allowLocalInsecure === true))
       this.pool.on('error', () => {})
+      // A connection in use has no other listener, and an unhandled error there would stop the whole process.
+      this.pool.on('connect', client => { client.on('error', () => {}) })
     } catch {
       throw new Error('Database connection configuration is invalid')
     }
@@ -407,6 +419,13 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
   private heavyRead<T>(operation: (client: PoolClient) => Promise<T>): Promise<T> {
     return this.heavyReads.run(this.workspaceId, () => this.withWorkspace(async (client) => {
       await this.limitHeavyRead(client)
+      return operation(client)
+    }), () => new StorageOperationError())
+  }
+
+  private write<T>(operation: (client: PoolClient) => Promise<T>): Promise<T> {
+    return this.writes.run(this.workspaceId, () => this.withWorkspace(async (client) => {
+      await this.lockWorkspaceWrites(client)
       return operation(client)
     }), () => new StorageOperationError())
   }
@@ -547,11 +566,12 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
       batchBytes += Buffer.byteLength(JSON.stringify(matches[index]), 'utf8')
     })
     if (batchBytes > MAX_BATCH_BYTES || batchFindingCount > MAX_BATCH_FINDINGS) throw new StoreInputError()
-    return this.withWorkspace(client => this.storeBatch(client, events, matches, collectorHash))
+    const result = await this.write(client => this.storeBatch(client, events, matches, collectorHash))
+    if (result.accepted > 0) this.onChange(this.workspaceId, { events: result.accepted, work: result.findings > 0 })
+    return result
   }
 
   private async storeBatch(client: PoolClient, events: EventInput[], matches: DetectionMatch[][], collectorHash?: string): Promise<IngestResult> {
-    await this.lockWorkspaceWrites(client)
     let collectorId: string | undefined
     let collectorSource: string | undefined
     if (collectorHash) {
@@ -582,6 +602,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
     let acceptedBytes = 0
     let skipped = 0
     const stored: string[] = []
+    const raised: string[] = []
     for (let index = 0; index < events.length; index += 1) {
       const input = events[index]
       const fullness = Math.max(eventCount / limits.maxEvents, eventBytes / limits.maxEventBytes)
@@ -617,17 +638,22 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
       accepted += 1
       stored.push(inserted.rows[0].id)
       for (const match of matches[index]) {
-        const finding = await client.query(
+        const finding = await client.query<{ id: string }>(
           `INSERT INTO findings (id, workspace_id, event_uuid, rule_id, name, severity, technique_id, reason, evidence, rule_version)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
-           ON CONFLICT (workspace_id, event_uuid, rule_id) DO NOTHING`,
+           ON CONFLICT (workspace_id, event_uuid, rule_id) DO NOTHING RETURNING id`,
           [randomUUID(), this.workspaceId, inserted.rows[0].id, match.ruleId, match.name, match.severity,
             match.techniqueId, match.reason, JSON.stringify(match.evidence), match.ruleVersion ?? null],
         )
         findings += finding.rowCount ?? 0
+        raised.push(...finding.rows.map(row => row.id))
       }
     }
-    findings += await this.raiseFailedSignIns(client, stored)
+    const signIns = await this.raiseFailedSignIns(client, stored)
+    findings += signIns.length
+    raised.push(...signIns)
+    // Not for what a signed-in person adds, such as sample events or the practice attack: they are looking at it already.
+    if (raised.length > 0 && !this.actorContext.getStore()) await client.query('SELECT public.raise_finding_alerts($1::uuid[])', [raised])
     if (accepted > 0 && collectorId) {
       const recorded = await client.query<{ ok: boolean }>('SELECT public.record_ingest($1,$2,$3,$4,$5) AS ok', [collectorId, accepted, duplicates, findings, acceptedBytes])
       if (!recorded.rows[0]?.ok) throw new StorageOperationError()
@@ -651,18 +677,18 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
    * A resolved one covers only its own window, so marking a test as expected cannot hide a real attack that follows.
    * Windows end at each new event: one that arrives late can miss a window that ended after it.
    */
-  private async raiseFailedSignIns(client: PoolClient, stored: string[]): Promise<number> {
-    let raised = 0
+  private async raiseFailedSignIns(client: PoolClient, stored: string[]): Promise<string[]> {
+    const raised: string[] = []
     // A sender that was offline can deliver several attacks at once. Each round finds the next one that is not covered.
-    while (stored.length > 0 && raised < stored.length) {
+    while (stored.length > 0 && raised.length < stored.length) {
       const found = await this.raiseNextFailedSignIns(client, stored)
-      if (!found) break
-      raised += found
+      if (!found.length) break
+      raised.push(...found)
     }
     return raised
   }
 
-  private async raiseNextFailedSignIns(client: PoolClient, stored: string[]): Promise<number> {
+  private async raiseNextFailedSignIns(client: PoolClient, stored: string[]): Promise<string[]> {
     const reached = await client.query<{ id: string; source: string; threshold: number }>(
       `SELECT DISTINCT ON (e.source) e.id, e.source, w.failed_sign_in_threshold AS threshold
          FROM events e JOIN workspaces w ON w.id = e.workspace_id
@@ -675,15 +701,18 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
         ORDER BY e.source, e.timestamp, e.id`,
       [this.workspaceId, stored, FAILED_SIGN_IN_WINDOW_MINUTES, failedSignInRule.id],
     )
+    const ids: string[] = []
     for (const row of reached.rows) {
+      const id = randomUUID()
+      ids.push(id)
       await client.query(
         `INSERT INTO findings (id, workspace_id, event_uuid, rule_id, name, severity, technique_id, reason, evidence, rule_version)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)`,
-        [randomUUID(), this.workspaceId, row.id, failedSignInRule.id, failedSignInRule.name, failedSignInRule.severity, failedSignInRule.techniqueId, failedSignInRule.rationale,
+        [id, this.workspaceId, row.id, failedSignInRule.id, failedSignInRule.name, failedSignInRule.severity, failedSignInRule.techniqueId, failedSignInRule.rationale,
           JSON.stringify([`Source: ${row.source}`, `Failed sign-ins: at least ${row.threshold}`, `Time window: ${FAILED_SIGN_IN_WINDOW_MINUTES} minutes`]), failedSignInRule.version],
       )
     }
-    return reached.rows.length
+    return ids
   }
 
   async practiceAttack(): Promise<StoredFinding> {
@@ -821,8 +850,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
 
   async updateFindingStatus(id: string, status: StoredFinding['status']): Promise<StoredFinding | null> {
     if (!isUuid(id) || !['new', 'investigating', 'resolved'].includes(status)) throw new StoreInputError()
-    return this.withWorkspace(async (client) => {
-      await this.lockWorkspaceWrites(client)
+    const saved = await this.write(async (client) => {
       const current = await client.query<{ status: StoredFinding['status'] }>(
         'SELECT status FROM findings WHERE workspace_id = $1 AND id = $2 FOR UPDATE', [this.workspaceId, id],
       )
@@ -840,6 +868,8 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
       )
       return result.rows[0] ? findingFromRow(result.rows[0]) : null
     })
+    if (saved) this.onChange(this.workspaceId, { work: true })
+    return saved
   }
 
   async listCases(limit: number): Promise<StoredCase[]> {
@@ -957,8 +987,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
     boundedString(input?.title, 'title', 200)
     boundedString(input?.note, 'note', 5000, false)
     if (input.findingId !== undefined && !isUuid(input.findingId)) throw new StoreInputError()
-    return this.withWorkspace(async (client) => {
-      await this.lockWorkspaceWrites(client)
+    const saved = await this.write(async (client) => {
       const limits = await this.getWorkspaceLimits(client)
       const usage = await client.query<{ case_count: string }>('SELECT count(*) AS case_count FROM cases WHERE workspace_id = $1', [this.workspaceId])
       if (Number(usage.rows[0].case_count) >= limits.maxCases) throw new StoreQuotaError()
@@ -978,6 +1007,8 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
       }
       return caseFromRow(result.rows[0])
     })
+    this.onChange(this.workspaceId, { work: true })
+    return saved
   }
 
   async updateCase(id: string, patch: { note?: string; status?: 'open' | 'closed'; disposition?: CaseDisposition; assigneeId?: string | null; version: number }, actorId?: string): Promise<StoredCase | null> {
@@ -986,8 +1017,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
     if (patch.status !== undefined && patch.status !== 'open' && patch.status !== 'closed') throw new StoreInputError()
     if (patch.disposition !== undefined && !['undetermined','benign','confirmed','escalated'].includes(patch.disposition)) throw new StoreInputError()
     if (patch.assigneeId !== undefined && patch.assigneeId !== null && (typeof patch.assigneeId !== 'string' || patch.assigneeId.length < 1 || patch.assigneeId.length > 128)) throw new StoreInputError()
-    return this.withWorkspace(async (client) => {
-      await this.lockWorkspaceWrites(client)
+    const saved = await this.write(async (client) => {
       if (patch.assigneeId && !this.identityEnabled) throw new StoreInputError()
       if (patch.assigneeId && this.identityEnabled) {
         const membership = await client.query('SELECT 1 FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2 AND active=true', [patch.assigneeId, this.workspaceId])
@@ -1017,6 +1047,8 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
       if (patch.assigneeId !== undefined) await this.appendCaseActivity(client, id, 'assignment', actor, patch.assigneeId ? 'Case assigned' : 'Case unassigned', null)
       return caseFromRow(result.rows[0])
     })
+    if (saved) this.onChange(this.workspaceId, { work: true })
+    return saved
   }
 
   private async appendCaseActivity(client: PoolClient, caseId: string, kind: CaseActivity['kind'], actorId: string | undefined, summary: string, findingId: string | null) {
@@ -1034,7 +1066,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
   async listCollectorSources(): Promise<CollectorSource[]> {
     return this.withWorkspace(async client => {
       const result = await client.query<{ id: string; source: string; created_at: Date; expires_at: Date; revoked_at: Date | null }>(
-        'SELECT id,source,created_at,expires_at,revoked_at FROM collector_credentials WHERE workspace_id=$1 ORDER BY created_at DESC,id LIMIT 32',
+        'SELECT id,source,created_at,expires_at,revoked_at FROM collector_credentials WHERE workspace_id=$1 ORDER BY (revoked_at IS NULL AND expires_at>now()) DESC,created_at DESC,id LIMIT 64',
         [this.workspaceId],
       )
       return result.rows.map(row => ({ id: row.id, source: row.source, createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), revokedAt: row.revoked_at?.toISOString() ?? null }))
@@ -1237,6 +1269,35 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
   }
   async finishUptimeEmail(email: UptimeEmail, sent: number): Promise<void> {
     await this.withWorkspace(client => client.query('SELECT public.finish_uptime_email($1,$2,$3)', [email.workspaceId, email.id, sent]))
+  }
+
+  async findingAlerts(): Promise<{ level: FindingEmailLevel; alerts: FindingAlert[]; unread: number }> {
+    return this.withWorkspace(async client => {
+      const level = (await client.query<{ level: FindingEmailLevel }>('SELECT finding_email_level AS level FROM workspaces WHERE id=$1', [this.workspaceId])).rows[0]?.level
+      if (!level) throw new StorageOperationError()
+      const alerts = (await client.query<{ id: string; rule_id: string; name: string; severity: 'high' | 'medium'; source: string; first_seen_at: Date; finding_count: number; last_seen_at: Date; unread: boolean; emailed_at: Date | null; email_count: number }>(
+        `SELECT id,rule_id,name,severity,source,first_seen_at,finding_count,last_seen_at,emailed_at,email_count,
+                last_seen_at > COALESCE((SELECT r.read_at FROM finding_alert_reads r WHERE r.workspace_id=$1 AND r.user_id=$2),'-infinity') AS unread
+           FROM finding_alerts WHERE workspace_id=$1 ORDER BY (severity='high' AND last_seen_at > COALESCE((SELECT r.read_at FROM finding_alert_reads r WHERE r.workspace_id=$1 AND r.user_id=$2),'-infinity')) DESC,last_seen_at DESC,id LIMIT 30`, [this.workspaceId, this.actorContext.getStore() ?? ''])).rows
+      return {
+        level, unread: alerts.filter(row => row.unread).length,
+        alerts: alerts.map(row => ({ id: row.id, ruleId: row.rule_id, name: row.name, severity: row.severity, source: row.source, firstSeenAt: row.first_seen_at.toISOString(), lastSeenAt: row.last_seen_at.toISOString(), count: row.finding_count, unread: row.unread, emailedAt: row.emailed_at?.toISOString() ?? null, emailCount: row.email_count })),
+      }
+    })
+  }
+  async setFindingEmailLevel(level: FindingEmailLevel): Promise<boolean> {
+    return this.withWorkspace(async client => (await client.query<{ changed: boolean }>('SELECT public.set_finding_email_level($1,$2) AS changed', [level, this.actorContext.getStore() ?? null])).rows[0].changed)
+  }
+  async readFindingAlerts(until: string): Promise<boolean> {
+    return this.withWorkspace(async client => (await client.query<{ done: boolean }>('SELECT public.read_finding_alerts($1,$2) AS done', [this.actorContext.getStore() ?? null, until])).rows[0].done)
+  }
+  async claimFindingEmails(limit: number): Promise<FindingEmail[]> {
+    return this.withWorkspace(async client => (await client.query<{ workspace_key: string; alert_id: string; alert_rule: string; alert_name: string; alert_severity: 'high' | 'medium'; alert_source: string; first_seen: Date; found: number }>('SELECT * FROM public.claim_finding_emails($1)', [limit])).rows
+      .map(row => ({ workspaceId: row.workspace_key, id: row.alert_id, ruleId: row.alert_rule, name: row.alert_name, severity: row.alert_severity, source: row.alert_source, firstSeenAt: row.first_seen.toISOString(), count: row.found })))
+  }
+  async finishFindingEmail(email: FindingEmail, sent: number): Promise<void> {
+    await this.withWorkspace(client => client.query('SELECT public.finish_finding_email($1,$2,$3)', [email.workspaceId, email.id, sent]))
+    if (sent > 0) this.onChange(email.workspaceId, { work: true })
   }
 
   async aiEnabled(): Promise<boolean> {

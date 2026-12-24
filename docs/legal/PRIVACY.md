@@ -22,7 +22,7 @@ Giving your name and email address is voluntary, but without them there can be n
 - To protect the service from abuse: rate limits and bot checks.
 - To keep a record that you accepted the Terms.
 - To show workspace administrators who is in their team, what they changed, and how many failed sign-ins the team's accounts had, by country.
-- To send service emails: confirmation and password links, security notices, and alerts about websites your workspace monitors. There is no marketing email.
+- To send service emails: confirmation and password links, security notices, and, if you are a workspace administrator, alerts about websites your workspace monitors and about new findings. A finding alert names the rule, the app, the severity, a time and a count, not the people or addresses involved. An administrator can turn finding alerts off. There is no marketing email.
 
 The lawful basis is performing the agreement with you, and the legitimate interest in keeping the service secure. Account data is not sold.
 
@@ -30,7 +30,7 @@ The lawful basis is performing the agreement with you, and the legitimate intere
 
 - Sessions do not store your IP address.
 - Failed sign-ins are counted by day and country. The network address is used to look up the country and is not stored with the count.
-- Rate limits use one-way hashes of client network and email address, and delete them within about 10 minutes.
+- Rate limits use one-way hashes of client network and email address, and delete them within about 10 minutes. While sign-up is open, a hash of the network made with a secret key is kept for the rest of the day, so one network cannot use up everyone's sign-ups.
 - Passwords are stored only as hashes. They cannot be read back.
 
 ## 4. Who processes data for the service
@@ -59,6 +59,7 @@ Veycord AI is off until an administrator of your workspace turns it on. While it
 - Workspace events are kept for 30 days by default, or as your workspace's retention setting says. Events that belong to a case are kept for as long as the case.
 - Activity recorded from connected devices is kept for 14 days.
 - For monitored websites the service keeps 30 days of daily results, the last 100 outages and 90 days of alerts.
+- Alerts about findings are kept for at least 90 days. Older ones are removed when a new alert is made, and all of them with the workspace.
 - Failed sign-in counts are kept for 30 days and bug reports for 180 days.
 - An invitation holds the invited email address. It is deleted about a day after it expires, or 30 days after it is accepted. The workspace's activity log also shows who was invited; that address is removed when the invited person's account is deleted.
 - Cases and the workspace's own activity log are kept while the workspace exists.

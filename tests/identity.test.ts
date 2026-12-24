@@ -50,9 +50,9 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       await admin.query('DROP FUNCTION IF EXISTS sentinel_identity.signup_invite_valid(text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.issue_signup_invite(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.reserve_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_reserved_signup_invite(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_open_signup_slot(integer);DROP FUNCTION IF EXISTS sentinel_identity.release_open_signup_slot();DROP FUNCTION IF EXISTS sentinel_identity.release_unconfirmed_open_signup(text);DROP FUNCTION IF EXISTS sentinel_identity.open_signup_confirmation_allowed(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_verification_send(text);DROP FUNCTION IF EXISTS sentinel_identity.claim_password_reset_send(text);DROP FUNCTION IF EXISTS sentinel_identity.record_open_signup(text,text,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.provision_open_signup_workspace(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_expired_open_signups();DROP FUNCTION IF EXISTS sentinel_identity.claim_existing_account_notice(text);DROP TABLE IF EXISTS sentinel_identity.open_signups,sentinel_identity.open_signup_daily,sentinel_identity.existing_account_notices,sentinel_identity.verification_sends,sentinel_identity.password_reset_sends,sentinel_identity.totp_codes_used;DROP FUNCTION IF EXISTS sentinel_identity.claim_totp_code(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_identity_retention();DROP FUNCTION IF EXISTS sentinel_identity.record_auth_failure(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.workspace_auth_failure_origins(text,uuid,integer);DROP FUNCTION IF EXISTS sentinel_identity.installation_auth_failure_origins(integer);DROP FUNCTION IF EXISTS sentinel_identity.submit_bug_report(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.list_bug_reports(integer);DROP FUNCTION IF EXISTS sentinel_identity.purge_dashboard_retention();DROP TABLE IF EXISTS sentinel_identity.auth_failure_origins,sentinel_identity.bug_reports;DROP TABLE IF EXISTS sentinel_identity.signup_invites CASCADE;DROP TABLE IF EXISTS sentinel_identity.workspace_directory CASCADE;DROP TABLE sentinel_identity.workspace_budget');await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version>1')
       await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)
       await fixture.setup();await fixture.setup()
-      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8,9,10,11,12,13])
-      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (14)')
-      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=14')}
+      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8,9,10,11,12,13,14])
+      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (15)')
+      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=15')}
     })
     await t.test('anonymous, alternative routes, origin, content type and body bounds fail closed',async()=>{
       const client=new Client();assert.equal((await client.request('/api/workspace/v1/summary')).status,401)
@@ -237,7 +237,9 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         assert.equal((await new Client(signupGateway).request('/api/auth/sign-up/email',{inviteToken:claimedToken,email:claimedAddress,name:'Synthetic invitee',password:signupPassword,turnstileToken:'synthetic-pass'})).status,200)
         const claimedLink=await confirmationToken(claimedAddress),addressOwner=new Client(signupGateway)
         const undecided=await addressOwner.request('/api/auth/confirm-email',{token:claimedLink})
-        assert.equal(undecided.status,400);assert.equal((await undecided.json()).error.code,'PASSWORD_REQUIRED')
+        const undecidedError=(await undecided.json()).error
+        assert.equal(undecided.status,400);assert.equal(undecidedError.code,'PASSWORD_REQUIRED')
+        assert.deepEqual(undecidedError.invitation,{workspace:'Invitation-only college',invitedBy:email},'the person who confirms sees what they are joining and who asked')
         assert.equal((await addressOwner.request('/api/auth/confirm-email',{token:claimedLink,newPassword:'too-short'})).status,400)
         assert.equal((await admin.query('SELECT "emailVerified" FROM sentinel_identity."user" WHERE email=$1',[claimedAddress])).rows[0].emailVerified,false,'nothing is confirmed until a password is chosen')
         assert.equal((await new Client(signupGateway).request('/api/auth/sign-in/email',{email:claimedAddress,password:signupPassword})).status,401,'the password sent at sign-up never works')
@@ -280,6 +282,31 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         await resetBudgets()
         assert.equal((await new Client(signupGateway).request('/api/auth/sign-in/email',{email:claimedAddress,password:signupPassword})).status,401,'the password sent at sign-up never works')
         assert.equal((await new Client(signupGateway).request('/api/auth/sign-in/email',{email:claimedAddress,password:ownerPassword})).status,200,'the person who confirmed signs in with their own password')
+        // Declining frees the address and ends the invitation, and cancelling an invitation does the same.
+        const accounts=async(address:string)=>Number((await admin.query('SELECT count(*) FROM sentinel_identity."user" WHERE email=$1',[address])).rows[0].count)
+        for(const [address,end] of [['declined@college.example.test','decline'],['cancelled@college.example.test','cancel']] as const){
+          await resetBudgets()
+          const inviteToken=await inviteFor(address)
+          assert.equal((await new Client(signupGateway).request('/api/auth/sign-up/email',{inviteToken,email:address,name:'Synthetic invitee',turnstileToken:'synthetic-pass'})).status,200)
+          const link=await confirmationToken(address);assert.equal(await accounts(address),1)
+          if(end==='cancel')assert.equal((await client.request('/api/workspace/v1/team/invitations/cancel',{email:address},{'x-veycord-workspace-id':workspace})).status,200)
+          else{const declined=await new Client(signupGateway).request('/api/auth/confirm-email',{token:link,decline:true});assert.equal(declined.status,200);assert.deepEqual(await declined.json(),{data:{declined:true}})}
+          assert.equal(await accounts(address),0,`${end} removes the unconfirmed account`)
+          assert.equal((await new Client(signupGateway).request('/api/auth/confirm-email',{token:link,newPassword:ownerPassword})).status,400)
+          assert.equal((await new Client(signupGateway).request('/api/auth/sign-up/email',{inviteToken,email:address,name:'Synthetic invitee',turnstileToken:'synthetic-pass'})).status,400,'the invitation has ended')
+        }
+        assert.equal((await new Client(signupGateway).request('/api/auth/confirm-email',{token:claimedLink,decline:true})).status,400);assert.equal(await accounts(claimedAddress),1,'a confirmed account cannot be declined away')
+        // One workspace cannot send confirmation emails to strangers all day.
+        await admin.query('INSERT INTO sentinel_identity.invited_signup_daily VALUES ((now() AT TIME ZONE \'UTC\')::date,$1,30) ON CONFLICT(day,workspace_id) DO UPDATE SET attempts=30',[workspace]);await resetBudgets()
+        const overAddress='over@college.example.test',overToken=await inviteFor(overAddress);await resetBudgets()
+        const over=await new Client(signupGateway).request('/api/auth/sign-up/email',{inviteToken:overToken,email:overAddress,name:'Synthetic invitee',turnstileToken:'synthetic-pass'})
+        assert.equal(over.status,429);assert.equal((await over.json()).error.code,'SIGNUP_LIMIT_REACHED');assert.equal(await accounts(overAddress),0)
+        // Using one link again and again counts once, so its holder cannot use up the day for the team.
+        await admin.query('TRUNCATE sentinel_identity.invited_signup_daily')
+        const overHash=createHash('sha256').update(overToken).digest('hex')
+        for(let index=0;index<35;index++)assert.equal((await admin.query('SELECT sentinel_identity.claim_invited_signup($1) AS ok',[overHash])).rows[0].ok,true)
+        assert.equal((await admin.query('SELECT attempts FROM sentinel_identity.invited_signup_daily WHERE workspace_id=$1',[workspace])).rows[0].attempts,1)
+        await admin.query('TRUNCATE sentinel_identity.invited_signup_daily,sentinel_identity.workspace_budget');await resetBudgets()
         const newAddress='new-colleague@college.example.test',existingToken=await inviteFor(users.viewer.email),newToken=await inviteFor(newAddress)
         const signUpWith=async(inviteToken:string,address:string)=>{const response=await new Client(signupGateway).request('/api/auth/sign-up/email',{inviteToken,email:address,name:'Synthetic invitee',password:randomBytes(24).toString('base64url'),turnstileToken:'synthetic-pass'});return {status:response.status,body:await response.json() as unknown}}
         const existingResult=await signUpWith(existingToken,users.viewer.email),newResult=await signUpWith(newToken,newAddress)
@@ -430,6 +457,21 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
           for(const sql of ['INSERT INTO sentinel_identity.open_signups(user_id,workspace_name,terms_version,browser_nonce_hash) VALUES($1,$2,$3,$4)','INSERT INTO sentinel_identity.memberships(user_id,workspace_id,role) SELECT $1,gen_random_uuid(),$2 WHERE $3::text IS NOT NULL AND $4::text IS NOT NULL'])
             await assert.rejects(identityPool.query(sql,[randomUUID(),'admin','2026-12-11','a'.repeat(64)]),{code:'42501'},'the runtime role has no direct write access')
         } finally { await identityPool.end() }
+        // A self-service account has no invitation, so declining must neither confirm nor remove it.
+        await resetBudgets();await admin.query('TRUNCATE sentinel_identity.open_signup_daily')
+        const undecided=new Client(open);assert.equal((await signup(undecided,'undecided@open.example.test')).status,200)
+        const undecidedLink=await confirmationToken('undecided@open.example.test')
+        assert.equal((await undecided.request('/api/auth/confirm-email',{token:undecidedLink,decline:true})).status,400)
+        assert.equal(await count('SELECT count(*) FROM sentinel_identity."user" WHERE email=$1 AND NOT "emailVerified"',['undecided@open.example.test']),1)
+        // The same address again takes no second place in the day, and one network cannot take them all.
+        for(let i=0;i<6;i++){await resetBudgets();assert.equal((await signup(new Client(open),'undecided@open.example.test')).status,200)}
+        assert.equal(await count('SELECT sum(attempts) AS count FROM sentinel_identity.open_signup_daily'),1)
+        const claim=async(limit:number,address:string,networks:string[])=>(await admin.query('SELECT sentinel_identity.claim_open_signup($1,$2,$3) AS answer',[limit,address,networks])).rows[0].answer
+        assert.equal(await claim(1,'undecided@open.example.test',[]),'day','a full day answers the same for an address that is waiting')
+        const home='a'.repeat(64),street='b'.repeat(64);const answers:string[]=[]
+        for(let i=0;i<11;i++)answers.push(await claim(1000,`n${i}@open.example.test`,[home,street]))
+        assert.deepEqual(answers,[...Array(10).fill('ok'),'network']);assert.equal(await claim(1000,'elsewhere@open.example.test',['c'.repeat(64),street]),'ok')
+        assert.equal(await count('SELECT sum(attempts) AS count FROM sentinel_identity.open_signup_daily'),12,'a refused network takes no place')
         // The founder completes MFA and reaches only their own workspace.
         await resetBudgets()
         const login=await founder.request('/api/auth/sign-in/email',{email:'founder@open.example.test',password:'synthetic-open-signup-password'})

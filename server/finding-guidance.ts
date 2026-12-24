@@ -81,5 +81,5 @@ const guidance: Record<string, FindingGuidance> = {
 };
 
 export function getFindingGuidance(ruleId: string): FindingGuidance | null {
-  return guidance[ruleId] ?? null;
+  return Object.hasOwn(guidance, ruleId) ? guidance[ruleId] : null;
 }

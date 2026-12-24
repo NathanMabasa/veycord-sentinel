@@ -1,7 +1,7 @@
 import { Braces, Code2, Layers, Newspaper, Server, type LucideIcon } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { confirmAuthenticator, scope, send } from './devices'
-import { getFindingGuidance } from './finding-guidance'
+import { getFindingGuidance } from '../../../server/finding-guidance'
 import { APP_KINDS, starterFiles, type AppKind } from './starter-code'
 import './devices.css'
 import './get-started.css'
@@ -107,7 +107,7 @@ function FindingCard({ finding, practice, children }: { finding: Finding; practi
   </section>
 }
 
-export default function GetStarted({ workspaceId, onOpen }: { workspaceId: string; onOpen: (view: 'overview' | 'findings') => void }) {
+export default function GetStarted({ workspaceId, onOpen }: { workspaceId: string; onOpen: (view: 'overview' | 'findings' | 'uptime') => void }) {
   const [enabled, setEnabled] = useState<boolean | null>(null)
   const [kind, setKind] = useState<AppKind>('nextjs')
   const [step, setStep] = useState<Step>(1)
@@ -171,7 +171,7 @@ export default function GetStarted({ workspaceId, onOpen }: { workspaceId: strin
       <button type="button" className="devices-button" onClick={() => onOpen('findings')}>Open findings</button>
       <p role="status" className="start-copied">{problem || (expected ? 'Marked as resolved. A later attack will still raise a new finding.' : '')}</p>
     </FindingCard>
-      <aside className="start-side"><section className="devices-panel is-padded"><h2>Next</h2><p>Have Veycord check that your website is up, or invite a colleague from Account.</p><button type="button" className="devices-button" onClick={() => onOpen('overview')}>Go to Overview</button></section></aside></div>
+      <aside className="start-side"><section className="devices-panel is-padded"><h2>Next</h2><p>Have Veycord check that your website is up, or invite a colleague from Account.</p><button type="button" className="devices-button" onClick={() => onOpen('uptime')}>Watch a website</button></section></aside></div>
   </div>
 
   return <div className="devices start">
@@ -207,11 +207,13 @@ export default function GetStarted({ workspaceId, onOpen }: { workspaceId: strin
           <div className="start-wait" role="status"><span className="start-dots" aria-hidden="true"><b /><b /><b /></span><strong>{arrivals.first ? 'Connected. Waiting for a finding' : 'Waiting for your first event'}</strong></div>
           {arrivals.problem && <p className="devices-problem start-retry">{arrivals.problem} Trying again by itself.</p>}</div>
           <div className="start-aside"><h3>Nothing arriving?</h3><ul><li>Restart your app after changing its settings.</li><li>Check that the code runs on your server, not in the browser.</li><li>Look in your app’s log for a line that mentions Veycord.</li></ul></div></div>
-        <div className="start-stage__foot"><button type="button" className="devices-button" onClick={() => setStep(3)}>Back to the code</button>{arrivals.first && <button type="button" className="devices-button" onClick={() => onOpen('overview')}>Go to Overview</button>}</div>
+        <div className="start-stage__foot"><button type="button" className="devices-button" onClick={() => setStep(3)}>Back to the code</button>{arrivals.first && <button type="button" className="devices-button" onClick={() => onOpen('overview')}>Go to the dashboard</button>}</div>
       </>}
     </section>
     {!connection && <section className="start-practice" aria-labelledby="start-practice-title"><div><h2 id="start-practice-title">Rather look around first?</h2><p>Veycord makes up a few failed sign-ins and shows you the finding. Nothing is saved, and no website is contacted.</p>
       <p role="alert" className="devices-problem">{practiceProblem}</p></div>
       <button type="button" className="devices-button" disabled={pending !== ''} onClick={() => void runPractice()}>{pending === 'practice' ? 'Running…' : 'Run a practice attack'}</button></section>}
+    {!connection && <section className="start-practice" aria-labelledby="start-website-title"><div><h2 id="start-website-title">Only have a website, and no code to change?</h2><p>Give Veycord its address. It checks every 5 minutes and tells you when the website stops working.</p></div>
+      <button type="button" className="devices-button" onClick={() => onOpen('uptime')}>Watch a website</button></section>}
   </div>
 }

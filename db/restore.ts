@@ -125,6 +125,12 @@ BEGIN
     -- A workspace may have turned AI off after the snapshot. Its administrator can turn it on again.
     EXECUTE 'UPDATE ai_settings SET enabled=false, changed_at=now()';
   END IF;
+  IF to_regclass('public.finding_alerts') IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM pg_class WHERE oid IN ('public.finding_alerts'::regclass,'public.finding_alert_reads'::regclass,'public.finding_email_days'::regclass) AND NOT (relrowsecurity AND relforcerowsecurity)) THEN
+      RAISE EXCEPTION 'finding alert tables require forced row security';
+    END IF;
+    EXECUTE 'GRANT SELECT ON finding_alerts, finding_alert_reads TO sentinel_app';
+  END IF;
   -- --no-acl drops every REVOKE ... FROM PUBLIC, so restored functions fall back to PUBLIC EXECUTE.
   FOR fn IN
     SELECT p.oid::regprocedure AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -132,7 +138,7 @@ BEGIN
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', fn.signature);
   END LOOP;
-  FOREACH fn_name IN ARRAY ARRAY['public.resolve_collector_workspace(text)', 'public.issue_collector_credential(uuid,text,text,integer,text)', 'public.revoke_collector_credential(uuid,text)', 'public.set_failed_sign_in_threshold(integer,text)', 'public.record_ingest(uuid,integer,integer,integer,bigint)', 'public.issue_endpoint_enrolment(uuid,text,text)', 'public.approve_endpoint(uuid,text)', 'public.revoke_endpoint(uuid,text)', 'public.add_uptime_monitor(uuid,text,text,text)', 'public.remove_uptime_monitor(uuid,text)', 'public.read_uptime_alerts(text,uuid)', 'public.claim_uptime_checks(integer)', 'public.record_uptime_check(uuid,uuid,uuid,text,integer,integer,text,timestamptz)', 'public.claim_uptime_emails(integer)', 'public.finish_uptime_email(uuid,uuid,integer)', 'public.set_ai_enabled(boolean,text)', 'public.claim_ai_request(uuid,text,text,uuid,text,text)', 'public.finish_ai_request(uuid,text,text,text,integer,integer,jsonb)'] LOOP
+  FOREACH fn_name IN ARRAY ARRAY['public.resolve_collector_workspace(text)', 'public.issue_collector_credential(uuid,text,text,integer,text)', 'public.revoke_collector_credential(uuid,text)', 'public.set_failed_sign_in_threshold(integer,text)', 'public.record_ingest(uuid,integer,integer,integer,bigint)', 'public.issue_endpoint_enrolment(uuid,text,text)', 'public.approve_endpoint(uuid,text)', 'public.revoke_endpoint(uuid,text)', 'public.add_uptime_monitor(uuid,text,text,text)', 'public.remove_uptime_monitor(uuid,text)', 'public.read_uptime_alerts(text,uuid)', 'public.claim_uptime_checks(integer)', 'public.record_uptime_check(uuid,uuid,uuid,text,integer,integer,text,timestamptz)', 'public.claim_uptime_emails(integer)', 'public.finish_uptime_email(uuid,uuid,integer)', 'public.raise_finding_alerts(uuid[])', 'public.set_finding_email_level(text,text)', 'public.read_finding_alerts(text,timestamptz)', 'public.claim_finding_emails(integer)', 'public.finish_finding_email(uuid,uuid,integer)', 'public.set_ai_enabled(boolean,text)', 'public.claim_ai_request(uuid,text,text,uuid,text,text)', 'public.finish_ai_request(uuid,text,text,text,integer,integer,jsonb)'] LOOP
     IF to_regprocedure(fn_name) IS NOT NULL THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO sentinel_app', to_regprocedure(fn_name));
     END IF;
@@ -153,6 +159,7 @@ BEGIN
       FOREACH fn_name IN ARRAY ARRAY[
         'sentinel_identity.signup_invite_valid(text,text)', 'sentinel_identity.issue_signup_invite(text,uuid,text,text,text)',
         'sentinel_identity.reserve_signup_invite(text,text,text)', 'sentinel_identity.redeem_reserved_signup_invite(text,text)',
+        'sentinel_identity.claim_open_signup(integer,text,text[])', 'sentinel_identity.claim_invited_signup(text)', 'sentinel_identity.pending_invitation(text)', 'sentinel_identity.remove_unconfirmed_invitee(text)',
         'sentinel_identity.claim_open_signup_slot(integer)', 'sentinel_identity.release_open_signup_slot()',
         'sentinel_identity.release_unconfirmed_open_signup(text)', 'sentinel_identity.open_signup_confirmation_allowed(text,text)',
         'sentinel_identity.claim_verification_send(text)', 'sentinel_identity.claim_password_reset_send(text)', 'sentinel_identity.claim_totp_code(text,text)', 'sentinel_identity.purge_identity_retention()', 'sentinel_identity.record_open_signup(text,text,text,text,text)',

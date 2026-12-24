@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import type { StoredFinding } from '../../../server/data-model'
 import type { Subject } from './ai'
-import { getFindingGuidance } from './finding-guidance'
+import { getFindingGuidance } from '../../../server/finding-guidance'
 import { openFindings } from './overview/brief'
 import { severityName } from './overview/WorkspaceOverview'
 import { original } from './readable'

@@ -37,6 +37,8 @@ def go(page, view):
 with sync_playwright() as p:
     browser=p.chromium.launch(headless=True)
     context=browser.new_context(viewport={'width':1440,'height':1000}, reduced_motion='reduce')
+    # A waiting request never leaves the network idle. scripts/workspace_audit.py covers live updates.
+    context.route('**/api/workspace/v1/live*',lambda route:route.fulfill(status=204))
     page=context.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
     pending_requests=set(); responses=[]
     page.on('request',lambda request:pending_requests.add(request.url))

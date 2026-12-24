@@ -22,7 +22,7 @@ export interface CollectorStore {
 }
 
 export const OSV_SCAN_PATH = `${COLLECTOR_PREFIX}/osv-scans`
-/** Steps that may hold a pool connection: below the shared store pool (5 connections) so the workspace API always keeps one. */
+/** Steps that may hold a pool connection: below the shared store pool (8 connections) so the workspace API always keeps some. */
 export const COLLECTOR_CONCURRENCY = 4
 /** One in-flight request per workspace: starving the receiver then takes as many tenants as there are slots. */
 export const WORKSPACE_CONCURRENCY = 1

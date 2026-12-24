@@ -19,6 +19,7 @@
 .report__table thead th { color: #8e9bab; font-size: 12px; font-weight: 600; overflow-wrap: normal; white-space: nowrap; }
 .report__table-wrap { overflow-x: auto; }
 .report__table tbody th { font-weight: 600; }
+.report__table tbody tr:last-child > * { border-bottom: 1px solid #1e2a38; }
 .report__pair { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
 .report__list { display: grid; margin: 0; padding: 0; list-style: none; font-size: 13px; }
 .report__list li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid #1e2a38; }
@@ -28,7 +29,7 @@
   .report__figures { grid-template-columns: 1fr 1fr; }
   .report__pair { grid-template-columns: 1fr; }
   .report__table { font-size: 12.5px; }
-  .report__table th, .report__table td { padding: 6px 5px; }
+  .report__table th, .report__table td { padding: 6px 12px 6px 0; overflow-wrap: break-word; }
 }
 @media print {
   @page { margin: 16mm; }

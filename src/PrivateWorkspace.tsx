@@ -25,7 +25,8 @@ import { createPrivateSamples } from "./data/private-samples";
 import type { Subject } from "./features/workspace/ai";
 import WorkspaceOverview, { type OverviewTarget } from "./features/workspace/overview/WorkspaceOverview";
 import ReportView from "./features/workspace/ReportView";
-import { clearRecentSearches, readPreferences, rememberSearch } from "./features/workspace/preferences";
+import { clearRecentSearches, readPreferences, rememberSearch, usePreferences } from "./features/workspace/preferences";
+import { eventsKey, isAhead, newEvents, usePaced, workKey, type Live } from "./features/workspace/live";
 import type { AttackOrigins } from "../server/attack-origins";
 import { original, readable } from "./features/workspace/readable";
 import KeyReminders from "./features/workspace/KeyReminders";
@@ -36,7 +37,7 @@ import "./private-workspace.css";
 const API_BASE = "/api/workspace/v1";
 type ApiPage<T> = { data: T[]; page?: { nextCursor: string | null } };
 type ApiData<T> = { data: T };
-type EventPage = { data: StoredEvent[]; page?: { nextCursor: string | null } };
+type EventPage = { data: StoredEvent[]; page?: { nextCursor: string | null; live?: string } };
 const rangeOf = (filters: Filters): EventRange => filters.range ?? lastHours(filters.hours);
 function eventParams(filters: Filters, range: EventRange) {
   const params = new URLSearchParams({ from: range.from, to: range.to });
@@ -144,7 +145,7 @@ function isoDate(value: string | null) {
 type WorkspaceView = "overview" | "coverage" | "sources" | "events" | "findings" | "cases" | "reporting" | "operations";
 type WorkspaceNavigate = (view: WorkspaceView | OverviewTarget) => void;
 
-export default function PrivateWorkspace({ sessionAccess, view, active, onNavigate, uptime, devices, refreshRequest = 0, onExplain }: { active: boolean; uptime: Uptime; devices: DeviceList; sessionAccess: { name: string; role: 'admin' | 'analyst' | 'viewer'; workspaceId?: string }; view: WorkspaceView; onNavigate: WorkspaceNavigate; refreshRequest?: number; onExplain?: (subject: Subject) => void }) {
+export default function PrivateWorkspace({ sessionAccess, view, active, onNavigate, uptime, devices, live, refreshRequest = 0, onExplain }: { active: boolean; live: Live; uptime: Uptime; devices: DeviceList; sessionAccess: { name: string; role: 'admin' | 'analyst' | 'viewer'; workspaceId?: string }; view: WorkspaceView; onNavigate: WorkspaceNavigate; refreshRequest?: number; onExplain?: (subject: Subject) => void }) {
   const administrator = sessionAccess.role === 'admin';
   const canWrite = sessionAccess.role !== 'viewer';
   const requestJson = useCallback(<T,>(path:string,signal:AbortSignal,init?:RequestInit) => fetchWorkspace<T>(path,signal,init,sessionAccess.workspaceId),[sessionAccess.workspaceId]);
@@ -170,6 +171,8 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
   const [wantedFilters, setWantedFilters] = useState<Filters | null>(null);
   const [outdated, setOutdated] = useState(false);
   const [auditError, setAuditError] = useState(false);
+  const [eventsReadAt, setEventsReadAt] = useState<string | null>(null);
+  const [preferences] = usePreferences();
   const [eventRange, setEventRange] = useState<EventRange | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [findingId, setFindingId] = useState<string | null>(null);
@@ -179,11 +182,16 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
   const [notice, setNotice] = useState("");
   const [selectedEvent, setSelectedEvent] = useState<StoredEvent | null>(null);
   const [caseFinding, setCaseFinding] = useState<StoredFinding | null>(null);
+  const [members, setMembers] = useState<{ id: string; name: string }[] | null>(null);
   const [caseTitle, setCaseTitle] = useState("");
   const [caseNote, setCaseNote] = useState("");
   const requestRef = useRef<AbortController | null>(null);
   const sequenceRef = useRef(0);
+  /** What the lists and figures on screen already include. */
+  const shown = useRef<{ work: string | null; stored: string | null }>({ work: null, stored: null });
   const caseDialogRef = useRef<HTMLDialogElement>(null);
+  const written = useRef({ cases, drafts: caseDrafts });
+  written.current = { cases, drafts: caseDrafts };
 
   const cancelRequest = useCallback(() => {
     requestRef.current?.abort();
@@ -226,6 +234,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
       return {
         events: Array.isArray(result.data) ? readable(result.data.slice(0, 50)) : [],
         nextCursor: result.page?.nextCursor ?? null,
+        readAt: result.page?.live ?? null,
       };
     },
     [],
@@ -236,6 +245,18 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
       if (caught instanceof PrivateApiError && (caught.status === 401 || caught.status === 403)) failure.current(caught);
       throw caught;
     }), [requestJson]);
+
+  const showWork = useCallback((nextSummary: StoreSummary, nextFindings: ApiPage<StoredFinding>, nextCases: ApiPage<StoredCase>) => {
+    setFindings(Array.isArray(nextFindings.data) ? readable(nextFindings.data.slice(0, 100)) : []);
+    // Open findings come first, so one resolved item in the list proves that every open one is in it.
+    setMoreOpen(nextSummary.findingCount > nextFindings.data.length && nextFindings.data.every((item) => item.status !== "resolved"));
+    const list = Array.isArray(nextCases.data) ? nextCases.data.slice(0, 100) : [];
+    // The list holds the 100 newest. A case someone is writing in stays, even when others push it out.
+    const { cases: before, drafts } = written.current;
+    list.push(...before.filter((item) => drafts[item.id] && drafts[item.id].note !== item.note && !list.some((next) => next.id === item.id)));
+    setCases(list);
+    setCaseDrafts((current) => Object.fromEntries(list.flatMap((item) => current[item.id] && current[item.id].note !== item.note ? [[item.id, current[item.id]]] : [])));
+  }, []);
 
   const refreshWorkspace = useCallback(
     async (activeFilters = filters, quiet = false) => {
@@ -283,12 +304,9 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
         setEvents(eventPage.events);
         setEventRange(range);
         setEventsCursor(eventPage.nextCursor);
-        setFindings(Array.isArray(nextFindings.data) ? readable(nextFindings.data.slice(0, 100)) : []);
-        // Open findings come first, so one resolved item in the list proves that every open one is in it.
-        setMoreOpen(nextSummary.data.findingCount > nextFindings.data.length && nextFindings.data.every((item) => item.status !== "resolved"));
-        const nextCaseList = Array.isArray(nextCases.data) ? nextCases.data.slice(0, 100) : [];
-        setCases(nextCaseList);
-        setCaseDrafts((current) => Object.fromEntries(nextCaseList.flatMap((item) => current[item.id] && current[item.id].note !== item.note ? [[item.id, current[item.id]]] : [])));
+        setEventsReadAt(eventPage.readAt);
+        shown.current = { work: workKey(eventPage.readAt), stored: eventsKey(eventPage.readAt) };
+        showWork(nextSummary.data, nextFindings, nextCases);
         setWorkspaceState("ready");
       } catch (caught) {
         // A background refresh may fail quietly, except when access has ended: the data must leave the screen.
@@ -314,14 +332,67 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
     void sessionRefresh.current();
   },[refreshRequest]);
   // The bell and the device list ask on every page. When they are refused, everything else must be checked too.
-  const refused = uptime.refused + devices.refused;
+  const refused = uptime.refused + devices.refused + live.refused;
   const refusedSeen = useRef(0);
   useEffect(() => {
     // Waits for a save that is under way, because a refresh would cancel it.
-    if (refused <= refusedSeen.current || pending !== null) return;
+    if (sessionEnded || refused <= refusedSeen.current || pending !== null) return;
     refusedSeen.current = refused;
     void sessionRefresh.current();
-  }, [refused, pending]);
+  }, [refused, pending, sessionEnded]);
+  // The server only says that something changed. What changed is read here, the ordinary way and with the ordinary limits.
+  const work = usePaced(workKey(live.state?.version), 20_000), paced = usePaced(eventsKey(live.state?.version), 30_000);
+  const figures = active && (view === "overview" || view === "sources");
+  const stored = figures ? paced : null;
+  const due = useRef(false);
+  const [again, setAgain] = useState(0);
+  // Silence sends no signal, yet it is news: figures age, and an app that stopped sending must show as quiet.
+  useEffect(() => {
+    if (!figures) return;
+    const timer = setInterval(() => { if (document.visibilityState === "visible") { due.current = true; setAgain((value) => value + 1); } }, 5 * 60_000);
+    return () => clearInterval(timer);
+  }, [figures]);
+  useEffect(() => {
+    if (workspaceState !== "ready" || !preferences.liveUpdates) return;
+    const newWork = isAhead(work, shown.current.work), old = figures && due.current, newFigures = old || isAhead(stored, shown.current.stored);
+    // Waits for whatever is running, which may be a save. This runs again when it ends.
+    if (pending !== null || (!newWork && !newFigures)) return;
+    const controller = new AbortController(), sequence = sequenceRef.current;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    void (async () => {
+      try {
+        const get = <T,>(path: string) => requestJson<T>(path, controller.signal);
+        const [nextSummary, nextAnalytics, nextFindings, nextCases, nextSources, nextOrigins] = await Promise.all([
+          get<ApiData<StoreSummary>>("/summary"), get<ApiData<WorkspaceAnalytics>>("/analytics"),
+          newWork ? get<ApiPage<StoredFinding>>("/findings") : null, newWork ? get<ApiPage<StoredCase>>("/cases") : null,
+          newFigures ? get<ApiData<{ enabled: boolean; windowHours: number; sources: SourceHealth[] }>>("/source-health") : null,
+          old ? get<ApiData<AttackOrigins>>("/attack-origins") : null,
+        ]);
+        if (controller.signal.aborted || sequenceRef.current !== sequence) return;
+        shown.current = { work: newWork ? work : shown.current.work, stored: isAhead(stored, shown.current.stored) ? stored : shown.current.stored };
+        if (old) due.current = false;
+        if (nextOrigins) { setOrigins(nextOrigins.data); setOriginsError(false); }
+        setSummary(nextSummary.data);
+        setAnalytics(nextAnalytics.data); setAnalyticsError(false);
+        if (nextFindings && nextCases) showWork(nextSummary.data, nextFindings, nextCases);
+        if (nextSources) { setSourceHealth(nextSources.data); setSourceHealthError(false); }
+        setUpdatedAt(new Date().toISOString()); setOutdated(false);
+      } catch (caught) {
+        if (controller.signal.aborted || sequenceRef.current !== sequence) return;
+        if (caught instanceof PrivateApiError && (caught.status === 401 || caught.status === 403)) failure.current(caught);
+        else { setOutdated(true); retry = setTimeout(() => setAgain((value) => value + 1), Math.max(30, caught instanceof PrivateApiError ? caught.retryAfterSeconds ?? 0 : 0) * 1000); }
+      }
+    })();
+    return () => { controller.abort(); clearTimeout(retry); };
+  }, [work, stored, figures, again, pending, workspaceState, preferences.liveUpdates, requestJson, showWork]);
+  const arrived = newEvents(eventsReadAt, live.state);
+  const showsActivity = active && view === "operations" && administrator && workspaceState === "ready";
+  useEffect(() => {
+    if (!showsActivity) return;
+    const controller = new AbortController();
+    requestJson<ApiData<{ id: string; name: string }[]>>("/members", controller.signal).then((result) => setMembers(result.data), () => {});
+    return () => controller.abort();
+  }, [showsActivity, updatedAt, requestJson]);
   const unsaved = cases.some((item) => caseDrafts[item.id] !== undefined && caseDrafts[item.id].note !== item.note);
   useEffect(() => {
     if (!unsaved) return;
@@ -389,6 +460,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
       setEventRange(range);
       setFilters(next);
       setEvents(page.events);
+      setEventsReadAt(page.readAt);
       setEventsCursor(page.nextCursor);
     } catch (caught) {
       if (!controller.signal.aborted && sequenceRef.current === sequence) reportFailure(caught);
@@ -581,9 +653,6 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
   const openEvent = active ? selectedEvent : null;
   // Searching may replace a running search or refresh, but never a change that is being saved.
   const saving = pending !== null && !["refresh", "events", "events-more"].includes(pending);
-  const quietRefresh = useCallback((quiet: boolean) => { if (!sessionRefreshBlocked.current) void sessionRefresh.current(undefined, quiet); }, []);
-  const sessionRefreshBlocked = useRef(false);
-  sessionRefreshBlocked.current = sessionEnded || pending !== null;
   const message = error ? <p className="private-workspace__message is-error" role="alert"><CircleAlert size={17} aria-hidden="true" />{error}</p>
     : notice ? <p className="private-workspace__message is-success" role="status"><Check size={17} aria-hidden="true" />{notice}</p> : null;
   const panelOpen = Boolean((view === "findings" && selectedFinding) || (view === "cases" && selectedCase) || (view === "events" && openEvent));
@@ -614,7 +683,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
       ) : (
         <div className="private-workspace__content">
           {view === "overview" && <WorkspaceOverview summary={summary} findings={findings} moreOpen={moreOpen} sourceHealth={sourceHealth} sourceHealthError={sourceHealthError} analytics={analytics} analyticsError={analyticsError} origins={origins} originsError={originsError} uptime={uptime} devices={devices} admin={administrator} briefing={Boolean(onExplain)} updatedAt={updatedAt} outdated={outdated} refreshing={pending === "refresh"}
-            reminders={administrator && <KeyReminders sources={sourceHealth?.sources ?? []} />} onNavigate={onNavigate} onToday={() => { if (saving) onNavigate("events"); else showEvents({ hours: 24 }); }} onFinding={openFinding} onApp={(source) => { if (!saving) showEvents({ hours: 24, source }); }} onPick={(from, to) => { if (!saving) showEvents({ hours: 24, range: { from, to } }); }} onRefresh={quietRefresh} />}
+            reminders={administrator && <KeyReminders sources={sourceHealth?.sources ?? []} />} onNavigate={onNavigate} onToday={() => { if (saving) onNavigate("events"); else showEvents({ hours: 24 }); }} onFinding={openFinding} onApp={(source) => { if (!saving) showEvents({ hours: 24, source }); }} onPick={(from, to) => { if (!saving) showEvents({ hours: 24, range: { from, to } }); }} onRefresh={() => { if (!sessionEnded && pending === null) void refreshWorkspace(); }} />}
 
           {view === "coverage" && <CoverageView rules={rules} findings={findings} origins={origins} originsError={originsError} onFindings={() => onNavigate("findings")} />}
 
@@ -635,7 +704,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
               : <p className="wk-empty">Nothing is sending events yet.</p>}
           </section>}
 
-          {view === "events" && <EventsView events={events} filters={filters} wanted={wantedFilters ?? filters} range={eventRange} sources={sources} loading={pending === "events" || pending === "refresh"} locked={saving} more={Boolean(eventsCursor)} admin={administrator} status={message} selected={openEvent}
+          {view === "events" && <EventsView events={events} filters={filters} wanted={wantedFilters ?? filters} range={eventRange} sources={sources} loading={pending === "events" || pending === "refresh"} locked={saving} more={Boolean(eventsCursor)} admin={administrator} status={message} selected={openEvent} arrived={filters.range ? 0 : arrived}
             onSelect={setSelectedEvent} onQuery={(next) => void runEventQuery(next)} onMore={() => void loadMoreEvents()} onSamples={() => void addSyntheticSamples()} loadCounts={loadCounts} />}
 
           {view === "findings" && <FindingsView findings={findings} moreOpen={moreOpen} total={summary?.findingCount ?? findings.length} selected={selectedFinding} onSelect={setFindingId} busy={pending !== null} canWrite={canWrite} status={message}
@@ -653,24 +722,25 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
                 <div><dt>Events</dt><dd>{operations.usage.eventCount.toLocaleString()} / {operations.limits.maxEvents.toLocaleString()}</dd></div>
                 <div><dt>Stored event data</dt><dd>{formatBytes(operations.usage.eventBytes)} / {formatBytes(operations.limits.maxEventBytes)}</dd></div>
                 <div><dt>Cases</dt><dd>{operations.usage.caseCount.toLocaleString()} / {operations.limits.maxCases.toLocaleString()}</dd></div>
-                <div><dt>Audit entries</dt><dd>{operations.usage.auditCount.toLocaleString()} / {operations.limits.maxAuditEntries.toLocaleString()}</dd></div>
-                <div><dt>Retention period</dt><dd>{operations.limits.retentionDays} days</dd></div>
-                <div><dt>Retention eligible</dt><dd>{operations.retention.eligibleEvents.toLocaleString()} events</dd></div>
-                <div><dt>Retention holds</dt><dd>{operations.retention.heldEvents.toLocaleString()} events</dd></div>
+                <div><dt>Activity log entries</dt><dd>{operations.usage.auditCount.toLocaleString()} / {operations.limits.maxAuditEntries.toLocaleString()}</dd></div>
+                <div><dt>Events are kept for</dt><dd>{operations.limits.retentionDays} days</dd></div>
+                <div><dt>Older than that</dt><dd>{operations.retention.eligibleEvents.toLocaleString()} events</dd></div>
+                <div><dt>Kept for a case</dt><dd>{operations.retention.heldEvents.toLocaleString()} events</dd></div>
               </dl>
-              <p className="private-workspace__operation-caveat">Eligible events are past the reported cutoff ({isoDate(operations.retention.cutoff)}). Held events remain retained; eligibility does not mean deletion has run.</p>
+              <p className="private-workspace__operation-caveat">Events from before {isoDate(operations.retention.cutoff)} are removed by the next clean-up. Events that belong to a case stay for as long as the case.</p>
             </> : <p className="private-workspace__operation-caveat">Operations status is not available yet.</p>}
           </section>}
 
           {view === "operations" && administrator && <section className="private-workspace__section private-workspace__audit" aria-labelledby="private-audit-title">
-            <div className="private-workspace__section-heading"><div><h2 id="private-audit-title">Recent audit activity</h2></div></div>
+            <div className="private-workspace__section-heading"><div><h2 id="private-audit-title">Activity log</h2></div></div>
+            {auditError && audit.length > 0 && <p className="private-workspace__operation-caveat" role="status">The log could not be refreshed, so newer entries may be missing. Refresh to try again.</p>}
             {audit.length ? <ol className="private-workspace__audit-list">
               {audit.map((entry) => <li key={entry.id}>
-                <div><strong>{auditActionLabel(entry.action)}</strong><time dateTime={entry.occurredAt}>{isoDate(entry.occurredAt)}</time></div>
-                <span>{entry.actor === "user" ? `Account ${entry.details.actorId ?? "unknown"}` : entry.actor === "operator-service" ? "Service operator" : entry.actor === "collector" ? "Collector" : entry.actor === "endpoint" ? "Device" : "Maintenance"}</span>
-                {entry.resourceId && <code>{entry.resourceId}</code>}
+                <div><strong>{activityText(entry)}</strong><time dateTime={entry.occurredAt}>{isoDate(entry.occurredAt)}</time></div>
+                <span>{entry.actor === "user" ? personName(entry.details.actorId, members) : entry.actor === "operator-service" ? "Service operator" : entry.actor === "collector" ? "Collector" : entry.actor === "endpoint" ? "Device" : "Maintenance"}</span>
+                {entry.resourceId && !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(entry.resourceId) && <code>{entry.resourceId}</code>}
               </li>)}
-            </ol> : <p className="private-workspace__operation-caveat">{auditError ? "The log could not be loaded. Refresh to try again." : "No audit entries have been recorded."}</p>}
+            </ol> : <p className="private-workspace__operation-caveat">{auditError ? "The log could not be loaded. Refresh to try again." : "Nothing yet. Changes your team makes are listed here."}</p>}
           </section>}
 
         </div>
@@ -698,21 +768,35 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
 function formatBytes(value: number) {
   if (value < 1024) return `${value} B`;
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
-  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+  if (value < 1024 * 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(value / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+function personName(id: unknown, members: { id: string; name: string }[] | null) {
+  if (members === null) return "Someone in your team";
+  return members.find((member) => member.id === id)?.name ?? "Someone not in the team list";
+}
+
+function activityText(entry: AuditEntry): string {
+  const { findingEmails, failedSignInThreshold } = entry.details;
+  if (findingEmails === "off") return "Finding emails turned off";
+  if (findingEmails) return `Finding emails set to ${findingEmails === "high" ? "high only" : "medium and above"}`;
+  if (failedSignInThreshold) return `Failed sign-ins before a finding set to ${failedSignInThreshold}`;
+  return auditActionLabel(entry.action);
 }
 
 function auditActionLabel(action: AuditEntry["action"]): string {
   switch (action) {
-    case "events.ingested": return "Events ingested";
+    case "events.ingested": return "Events received";
     case "case.created": return "Case created";
     case "case.updated": return "Case updated";
-    case "retention.applied": return "Retention applied";
+    case "retention.applied": return "Old events removed";
     case "limits.updated": return "Workspace limits updated";
-    case "collector.issued": return "Collector credential issued";
-    case "collector.revoked": return "Collector credential revoked";
-    case "case.reported": return "Case report generated";
-    case "finding.triaged": return "Finding triaged";
-    case "endpoint.code_issued": return "Device enrolment code created";
+    case "collector.issued": return "App key created";
+    case "collector.revoked": return "App key ended";
+    case "case.reported": return "Case report created";
+    case "finding.triaged": return "Finding status changed";
+    case "endpoint.code_issued": return "Device code created";
     case "endpoint.enrolled": return "Device enrolled";
     case "endpoint.approved": return "Device approved";
     case "endpoint.revoked": return "Device access revoked";

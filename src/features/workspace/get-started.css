@@ -10,10 +10,10 @@
 .start-stepper strong { display: block; font-size: 14px; font-weight: 560; }
 .start-stepper [aria-current] strong, .start-stepper .is-done strong { color: #f4f6f8; }
 .start-stepper small { display: block; font-size: 13px; }
-.start-stage__body { padding: 30px 32px 32px; }
+.start-stage__body { padding: 30px 0 32px; }
 .start-stage h2 { font-size: 21px; letter-spacing: -.02em; outline: none; }
 .start-stage p { max-width: 70ch; margin: 6px 0 0; color: #aab5c3; }
-.start-stage__foot { display: flex; justify-content: space-between; gap: 12px; padding: 16px 32px; border-top: 1px solid var(--line); }
+.start-stage__foot { display: flex; justify-content: space-between; gap: 12px; padding: 16px 0; border-top: 1px solid var(--line); }
 .start-stage fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .start-stage legend { padding: 0; }
 .start-split { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) minmax(220px, 300px); gap: 48px; }
@@ -28,7 +28,8 @@
 .start-choices label:hover { border-color: #5a6b80; }
 .start-choices .is-on { border-color: #ff6a00; color: #ff8533; }
 .start-choices label:focus-within { outline: 3px solid #ff9a5e; outline-offset: 2px; }
-.start-choices input { position: absolute; top: 18px; right: 16px; width: 16px; height: 16px; margin: 0; accent-color: #ff6a00; color-scheme: dark; outline: none; }
+.start-choices input { position: absolute; top: 18px; right: 16px; width: 16px; height: 16px; margin: 0; appearance: none; border: 1px solid #5a6b80; border-radius: 50%; outline: none; }
+.start-choices input:checked { border: 5px solid #ff6a00; }
 .start-choices strong { margin-top: auto; color: #f4f6f8; font-size: 15px; }
 .start-choices span { margin-top: 2px; color: #95a3b4; font-size: 13px; line-height: 1.35; }
 .start-practice { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-top: 28px; }
@@ -72,8 +73,8 @@
   .start-stepper li:not(:last-child)::after { right: 8px; left: 40px; }
   /* The panel below names the step, so the row only shows numbers on a phone. The names are still read aloud. */
   .start-stepper__text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .start-stage__body { padding: 22px 18px; }
-  .start-stage__foot { padding: 14px 18px; }
+  .start-stage__body { padding: 22px 0; }
+  .start-stage__foot { padding: 14px 0; }
   .start-split { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .start-aside { padding: 20px 0 0; border-top: 1px solid var(--line); border-left: 0; }
   .start-choices { grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 18px; }

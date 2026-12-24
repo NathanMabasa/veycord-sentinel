@@ -25,7 +25,7 @@
 .alert-bell__button { position: relative; display: grid; width: 40px; height: 40px; place-items: center; border: 1px solid transparent; border-radius: 4px; background: transparent; color: #c5ced9; cursor: pointer; }
 .alert-bell__button:hover, .alert-bell__button[aria-expanded="true"] { background: #16212d; color: #fff; }
 .alert-bell__button b { position: absolute; top: 3px; right: 2px; min-width: 16px; padding: 0 4px; border-radius: 3px; background: #ff6a00; color: #140a03; font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; }
-.alert-bell__list { position: absolute; z-index: 20; top: calc(100% + 8px); right: 0; width: min(360px, calc(100vw - 32px)); border: 1px solid #354355; border-radius: 6px; background: #0d151f; color: #f4f6f8; font-size: 14px; line-height: 1.45; text-align: left; }
+.alert-bell__list { position: absolute; z-index: 20; max-height: min(560px, calc(100dvh - 90px)); overflow-y: auto; top: calc(100% + 8px); right: 0; width: min(360px, calc(100vw - 32px)); border: 1px solid #354355; border-radius: 6px; background: #0d151f; color: #f4f6f8; font-size: 14px; line-height: 1.45; text-align: left; }
 .alert-bell__list li { padding: 13px 18px; border-top: 1px solid #1f2b39; }
 .alert-bell__list li:first-child { border-top: 0; }
 .alert-bell__list li.is-fresh { box-shadow: inset 3px 0 #ff6a00; }
@@ -44,7 +44,7 @@
   .uptime-past li { grid-template-columns: minmax(0, 1fr) auto; gap: 3px 16px; padding: 13px 16px; }
   .uptime-past strong { grid-area: 1 / 1; } .uptime-past span { grid-area: 1 / 2; } .uptime-past time, .uptime-past p { grid-column: 1 / -1; }
   .alert-bell__button { width: 44px; height: 44px; }
-  .alert-bell__list { position: fixed; top: 66px; right: 16px; }
+  .alert-bell__list { position: fixed; top: 66px; right: 16px; max-height: calc(100dvh - 82px); }
 }
 /* The bell needs room in the phone top bar. The role stays on the Account page. */
 @media (max-width: 480px) {

@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react'
 
-export type WorkspacePreferences = { defaultHours: 1 | 24 | 168 | 720; autoRefresh: boolean; reduceMotion: boolean; recentSearches: string[] }
+export type WorkspacePreferences = { defaultHours: 1 | 24 | 168 | 720; liveUpdates: boolean; reduceMotion: boolean; recentSearches: string[] }
 type DisplayPreferences = Omit<WorkspacePreferences, 'recentSearches'>
 
 const KEY = 'veycord.workspace.preferences.v1'
@@ -8,7 +8,7 @@ const KEY = 'veycord.workspace.preferences.v1'
 // belong to one signed-in person in one workspace. A different scope reads as empty and is overwritten.
 const RECENT_KEY = 'veycord.workspace.recent.v1'
 const EVENT = 'veycord:preferences'
-const DEFAULTS: WorkspacePreferences = { defaultHours: 24, autoRefresh: false, reduceMotion: false, recentSearches: [] }
+const DEFAULTS: WorkspacePreferences = { defaultHours: 24, liveUpdates: true, reduceMotion: false, recentSearches: [] }
 let scope = ''
 // Used when the browser refuses storage (private browsing), so a choice still lasts for this page.
 let memoryDisplay: DisplayPreferences | null = null
@@ -22,7 +22,7 @@ export function parsePreferences(raw: string | null): DisplayPreferences {
     const value = JSON.parse(raw) as Partial<WorkspacePreferences>
     return {
       defaultHours: [1, 24, 168, 720].includes(value.defaultHours as number) ? value.defaultHours as WorkspacePreferences['defaultHours'] : defaults.defaultHours,
-      autoRefresh: value.autoRefresh === true,
+      liveUpdates: value.liveUpdates !== false,
       reduceMotion: value.reduceMotion === true,
     }
   } catch {

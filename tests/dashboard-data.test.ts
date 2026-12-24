@@ -120,11 +120,11 @@ test('the ATT&CK matrix counts unresolved findings and keeps unknown techniques 
 })
 
 test('browser preferences fall back to safe defaults for tampered or oversized values', () => {
-  assert.deepEqual(parsePreferences(null), { defaultHours: 24, autoRefresh: false, reduceMotion: false })
+  assert.deepEqual(parsePreferences(null), { defaultHours: 24, liveUpdates: true, reduceMotion: false })
   assert.deepEqual(parsePreferences('not json'), parsePreferences(null))
   assert.deepEqual(parsePreferences('x'.repeat(5000)), parsePreferences(null))
-  const parsed = parsePreferences(JSON.stringify({ defaultHours: 9999, autoRefresh: 'yes', reduceMotion: true, recentSearches: ['legacy'] }))
-  assert.deepEqual(parsed, { defaultHours: 24, autoRefresh: false, reduceMotion: true }, 'legacy shared searches are never read back')
+  const parsed = parsePreferences(JSON.stringify({ defaultHours: 9999, liveUpdates: false, reduceMotion: true, recentSearches: ['legacy'] }))
+  assert.deepEqual(parsed, { defaultHours: 24, liveUpdates: false, reduceMotion: true }, 'legacy shared searches are never read back')
 })
 
 test('recent searches belong to one person in one workspace', () => {

@@ -1,3 +1,4 @@
+import { plainDate } from './plain-date'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { confirmAuthenticator, scope, send } from '../workspace/devices'
 
@@ -41,7 +42,7 @@ export default function TeamPanel({ workspaceId, refresh }: { workspaceId: strin
         <button type="button" disabled={pending} aria-label={`Remove ${person.name}`} onClick={() => ask({ question: `Remove ${person.name} from this workspace?${person.role === 'admin' ? ' Open invitations they sent stop working. Also replace any connection keys they may have copied.' : ''}`, button: 'Remove person', path: 'members', body: { memberId: person.id, role: 'removed' }, done: `${person.name} was removed.` })}>Remove</button></>}
     </li>)}</ul>}
     {team && team.invitations.length > 0 && <><h3>Open invitations</h3><ul className="team__list">{team.invitations.map(item => <li key={`${item.email} ${item.role}`}>
-      <div><strong>{item.email}</strong><span>{ROLES[item.role]}, ends {new Date(item.expiresAt).toLocaleDateString()}</span></div>
+      <div><strong>{item.email}</strong><span>{ROLES[item.role]}, ends {plainDate(item.expiresAt)}</span></div>
       <button type="button" disabled={pending} aria-label={`Cancel the invitation for ${item.email}`} onClick={() => ask({ question: `Cancel the invitation for ${item.email}? The link stops working.`, button: 'Cancel invitation', path: 'invitations/cancel', body: { email: item.email }, done: `The invitation for ${item.email} was cancelled.` })}>Cancel</button>
     </li>)}</ul></>}
     {change && <form onSubmit={confirm} aria-label={change.question}><p><strong>{change.question}</strong></p><label htmlFor="team-code">Current authenticator code</label>

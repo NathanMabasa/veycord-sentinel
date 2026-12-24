@@ -19,7 +19,7 @@ const RANGES: [number, string][] = [[1, 'Last hour'], [24, 'Last 24 hours'], [16
 /** Bars shorter than this say nothing more than the list does. */
 const SMALLEST_ZOOM_MS = 5 * 60_000
 
-export default function EventsView({ events, filters, wanted, range, sources, loading, locked, more, admin, status, selected, onSelect, onQuery, onMore, onSamples, loadCounts }: {
+export default function EventsView({ events, filters, wanted, range, sources, loading, locked, more, admin, status, selected, arrived, onSelect, onQuery, onMore, onSamples, loadCounts }: {
   events: StoredEvent[]
   filters: Filters
   /** What was last asked for. It runs ahead of `filters` until the answer arrives. */
@@ -32,6 +32,8 @@ export default function EventsView({ events, filters, wanted, range, sources, lo
   admin: boolean
   status: ReactNode
   selected: StoredEvent | null
+  /** Events stored since this list was read, whether or not they match the search. */
+  arrived: number
   onSelect: (event: StoredEvent | null) => void
   onQuery: (next: Filters) => void
   onMore: () => void
@@ -80,13 +82,14 @@ export default function EventsView({ events, filters, wanted, range, sources, lo
       {known && known.total > 0 && <EventChart buckets={known.buckets} to={known.to} name="Matching events over time" onPick={zoomable ? (from, to) => { if (!locked) change({ range: { from, to } }) } : undefined} />}
       {counts === 'failed' && <p className="wk-empty">The chart could not be drawn. Try a shorter time range. The list below still works.</p>}
 
+      <p className="wk-arrived" role="status">{arrived > 0 && <>{arrived.toLocaleString()} new {arrived === 1 ? 'event' : 'events'} since you opened this list. <button type="button" className="wk-link" disabled={locked} onClick={() => change({})}>Show {arrived === 1 ? 'it' : 'them'}</button></>}</p>
       {events.length ? <table className="wk-table is-events" aria-busy={loading}><caption className="sr-only">Matching events, newest first</caption>
         <thead><tr><th scope="col">Time</th><th scope="col">Event</th><th scope="col">App</th><th scope="col">Host</th><th scope="col">Severity</th><th scope="col"><span className="sr-only">Action</span></th></tr></thead>
         <tbody>{events.map(item => <tr key={item.id} className={`is-link${selected?.id === item.id ? ' is-selected' : ''}`} onClick={() => onSelect(item)}>
           <td className="wk-time"><ShortTime value={item.timestamp} seconds /></td><td className="wk-main"><strong>{item.event}</strong></td><td>{item.source}</td><td className="wk-where">{item.host}</td>
           <td className={`wk-severity is-${item.severity}`}>{severityName(item.severity)}</td>
           <td className="wk-act"><button type="button" className="wk-link" data-row={item.id} aria-current={selected?.id === item.id || undefined} onClick={event => { event.stopPropagation(); onSelect(item) }}>Details <span className="sr-only">{item.event}</span></button></td></tr>)}</tbody></table>
-        : <p className="wk-empty">{loading ? 'Loading events…' : narrowed ? 'No events match. Try a longer time range or remove a filter.' : 'No events in this time range.'}{!loading && !narrowed && admin && <> <button type="button" className="wk-link" disabled={locked} title="Adds eight made-up events" onClick={onSamples}>Add sample events</button></>}</p>}
+        : <p className="wk-empty">{loading ? 'Loading events…' : narrowed ? 'No events match. Try a longer time range or remove a filter.' : 'No events in this time range. To connect an app, open Sources.'}{!loading && !narrowed && admin && <> <button type="button" className="wk-link" disabled={locked} title="Adds eight made-up events" onClick={onSamples}>Add sample events</button></>}</p>}
       {more && <button type="button" className="wk-button wk-list__more" disabled={locked || loading} onClick={onMore}>Load 50 more</button>}
       {events.length > 0 && <details className="wk-more"><summary>Busiest hosts and people</summary><TopEntities events={events} onSearch={query => { if (!locked) change({ q: query }) }} /></details>}
     </section>

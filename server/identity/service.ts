@@ -1,23 +1,24 @@
 import { Pool } from 'pg'
 import { consumeWorkspaceBudget, type WorkspaceBudgetKind } from '../workspace-budget.js'
 import { IDENTITY_SCHEMA_VERSION } from './schema-version.js'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { identityPoolOptions, type IdentityConfig } from './config.js'
-import { makeIdentity } from './options.js'
+import { makeIdentity, type IdentityOptions } from './options.js'
 import { createVerificationMailer } from './email.js'
 import { verifySignupChallenge } from './turnstile.js'
 import { budgetBuckets, clientNetworks, type Budget } from './request-budget.js'
 import { TERMS_VERSION } from './terms.js'
 import type { CountryOf } from '../geo/country-lookup.js'
 import { parseBugReport } from './bug-report.js'
-import type { UptimeEmail } from '../data-model.js'
+import type { FindingEmail, UptimeEmail } from '../data-model.js'
+import { findingMessage, type FindingMessage } from '../finding-alerts.js'
 import { uptimeMessage } from '../uptime/message.js'
 import { isEmail, ValidationError } from '../private-validation.js'
 import { BodyLimitError, BodyTimeoutError, readBoundedJson } from '../receiver-guard.js'
 
 const AI_FINDING = /^\/ai\/findings\/[0-9a-f-]{36}$/i
 const AI_CASE = /^\/ai\/cases\/[0-9a-f-]{36}$/i
-const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/attack-origins', '/events', '/event-counts', '/findings', '/source-health', '/cases', '/members', '/sources', '/endpoints', '/uptime', '/ai'])
+const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/attack-origins', '/events', '/event-counts', '/findings', '/source-health', '/cases', '/members', '/sources', '/endpoints', '/uptime', '/ai', '/live', '/finding-alerts'])
 const CASE_ITEM = /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ENDPOINT_PROCESSES = /^\/endpoints\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/processes$/i
 const FINDING_ITEM = /^\/findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -42,6 +43,8 @@ export function identityError(status: number, code: string, message: string) {
 }
 export async function createIdentityService(config: IdentityConfig, options: { countryOf?: CountryOf } = {}) {
   const pool = new Pool(identityPoolOptions(config.database, config.local)); pool.on('error', () => {})
+  // A connection in use has no other listener, and an unhandled error there would stop the whole process.
+  pool.on('connect', client => { client.on('error', () => {}) })
   try {
     const row = (await pool.query<{ unsafe: boolean }>(`
       SELECT (
@@ -155,8 +158,8 @@ export async function createIdentityService(config: IdentityConfig, options: { c
       }
       const path = url.pathname.slice('/api/auth'.length)
       if (request.method !== 'POST' || !AUTH_POST.has(path)) return identityError(404,'NOT_FOUND','Authentication route not available')
+      const networks=config.trustedIpHeader?clientNetworks(request.headers.get(config.trustedIpHeader))??['unidentified']:null
       const budgetExceeded=async(email:unknown,phases:readonly Budget['phase'][]=['client','account'])=>{
-        const networks=config.trustedIpHeader?clientNetworks(request.headers.get(config.trustedIpHeader))??['unidentified']:null
         const budgets=budgetBuckets(path,networks,email)
         await sweepExpiredBudgets()
         for(const phase of phases)if(await overBudget(budgets.filter(budget=>budget.phase===phase)))return true
@@ -197,7 +200,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         }
       }
       let inviteHash:string|undefined
-      let openSignup:{email:string;workspaceName:string;nonce:string}|undefined
+      let openSignup:{email:string;workspaceName:string;nonce:string;tookPlace:boolean}|undefined
       if (path === '/change-password' || path === '/revoke-other-sessions') {
         const current=await session(request)
         if(!current?.mfa || !current.verifiedAt || Date.now()-current.verifiedAt.getTime()>300000) return identityError(403,'FRESH_MFA_REQUIRED','Verify an authenticator code before changing account security')
@@ -209,7 +212,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         if(!mailer)return identityError(503,'SIGNUP_UNAVAILABLE','Email confirmation is not configured on this installation yet.')
         const token=body.token
         if(typeof token!=='string'||token.length>2048||!/^[A-Za-z0-9._-]+$/.test(token))return identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)
-        const newPassword=body.newPassword
+        const newPassword=body.newPassword,decline=body.decline===true
         if(newPassword!==undefined&&(typeof newPassword!=='string'||newPassword.length<14||newPassword.length>128))return identityError(400,'PASSWORD_INVALID','Choose a password of 14 to 128 characters.')
         // A pending self-service account may only be confirmed from the browser that created it. The signature is
         // not checked yet, so every refusal uses the same response as an invalid link and reveals nothing.
@@ -219,11 +222,15 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         if(isEmail(tokenEmail)&&!(await pool.query<{ok:boolean}>('SELECT sentinel_identity.open_signup_confirmation_allowed($1,$2) AS ok',[tokenEmail,nonceHash])).rows[0]?.ok)return identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)
         // No callbackURL: with one, Better Auth answers invalid tokens with a redirect instead of an error status.
         const verifyURL=new URL('/api/auth/verify-email',config.origin);verifyURL.searchParams.set('token',token)
-        const confirmation={password:newPassword,nonceHash,reached:false}
+        const confirmation:NonNullable<IdentityOptions['confirmation']>={password:newPassword,nonceHash,reached:false,decline}
         const verified=await makeIdentity(config,pool,{mailer,confirmation}).handler(new Request(verifyURL,{method:'GET',headers:{origin:config.origin,accept:'application/json'}}))
         const outcome=await verified.json().catch(()=>null) as {status?:unknown;code?:unknown}|null
+        if(decline){
+          await audit('invitation.declined',null,confirmation.declined===true)
+          return confirmation.declined?Response.json({data:{declined:true}},{headers:{'Cache-Control':'no-store'}}):identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)
+        }
         // Only reached with a validly signed link, so it says nothing about an address to anyone else.
-        if(verified.status===400&&outcome?.code==='PASSWORD_REQUIRED')return identityError(400,'PASSWORD_REQUIRED','Choose a password to finish setting up your account.')
+        if(verified.status===400&&outcome?.code==='PASSWORD_REQUIRED')return Response.json({error:{code:'PASSWORD_REQUIRED',message:'Choose a password to finish setting up your account.',...(confirmation.invitation?{invitation:confirmation.invitation}:{})}},{status:400,headers:{'Cache-Control':'no-store'}})
         if(verified.status!==200||outcome?.status!==true){await audit('email.confirmed',null,false);return identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)}
         // Better Auth also reports success for an address that was already confirmed, without running the password step.
         // Saying so stops someone retrying after a lost response from trusting a password that was never saved.
@@ -250,9 +257,13 @@ export async function createIdentityService(config: IdentityConfig, options: { c
       }
       if(openFields&&config.openSignup){
         // Charged after the bot check, so requests without a valid Turnstile token cannot use up the day's allowance.
-        if(!(await pool.query<{ok:boolean}>('SELECT sentinel_identity.claim_open_signup_slot($1) AS ok',[config.openSignup.dailyLimit])).rows[0]?.ok)return identityError(429,'SIGNUP_LIMIT_REACHED','New sign-ups are paused for today. Try again tomorrow.')
+        // Keyed, so a copy of the table cannot be turned back into addresses.
+        const places=(networks??[]).filter(network=>network!=='unidentified').map(network=>createHmac('sha256',config.secret).update(`sign-up network\n${network}`).digest('hex'))
+        const claimed=(await pool.query<{answer:string}>('SELECT sentinel_identity.claim_open_signup($1,$2,$3) AS answer',[config.openSignup.dailyLimit,openFields.email,places])).rows[0]?.answer
+        if(claimed==='network')return identityError(429,'SIGNUP_NETWORK_LIMIT','Too many sign-ups came from your network today. Try again tomorrow, or use another connection.')
+        if(claimed!=='ok'&&claimed!=='repeat')return identityError(429,'SIGNUP_LIMIT_REACHED','New sign-ups are paused for today. Try again tomorrow.')
         await pool.query('SELECT sentinel_identity.release_unconfirmed_open_signup($1)',[openFields.email])
-        openSignup={email:openFields.email,workspaceName:openFields.workspaceName,nonce:randomBytes(32).toString('base64url')}
+        openSignup={email:openFields.email,workspaceName:openFields.workspaceName,nonce:randomBytes(32).toString('base64url'),tookPlace:claimed==='ok'}
         body={email:openFields.email,name:openFields.name,password:openFields.password}
       } else if(path==='/sign-up/email'){
         const token=body.inviteToken
@@ -263,6 +274,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         inviteHash=createHash('sha256').update(token).digest('hex')
         const valid=(await pool.query<{valid:boolean}>('SELECT sentinel_identity.signup_invite_valid($1,$2) AS valid',[email,inviteHash])).rows[0]?.valid
         if(!valid)return identityError(400,'INVITE_INVALID','This invitation is invalid or expired. Ask your administrator for a new invitation.')
+        if(!(await pool.query<{ok:boolean}>('SELECT sentinel_identity.claim_invited_signup($1) AS ok',[inviteHash])).rows[0]?.ok)return identityError(429,'SIGNUP_LIMIT_REACHED','New accounts are paused for today. Try again tomorrow, or ask for a new invitation if yours has ended.')
         // Whoever holds the invitation link may not own the address, so no password is accepted here. This random one is
         // never shown; the person who confirms the address replaces it.
         body={email,name,password:randomBytes(32).toString('base64url')}
@@ -307,7 +319,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         // An existing address gets Better Auth's look-alike response with an id that matches no row. A real new
         // row that could not be recorded would never receive a workspace, so remove it rather than strand it.
         else if(userId&&(await pool.query('DELETE FROM sentinel_identity."user" WHERE id=$1 AND NOT "emailVerified"',[userId])).rowCount)return identityError(503,'SIGNUP_UNAVAILABLE','Account setup could not be completed. Try again later.')
-        else await pool.query('SELECT sentinel_identity.release_open_signup_slot()')
+        else if(openSignup.tookPlace)await pool.query('SELECT sentinel_identity.release_open_signup_slot()')
         // Set for new and existing addresses alike, so the response does not reveal which it was.
         responseHeaders.append('Set-Cookie',`${signupCookieName(config.origin)}=${openSignup.nonce}; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax${config.origin.startsWith('https:')?'; Secure':''}`)
       } else if(result.ok&&path==='/sign-up/email'){
@@ -355,6 +367,10 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         if(!confirmed?.user.twoFactorEnabled) return identityError(503,'MFA_UNAVAILABLE','Sign in again to complete verification')
         await pool.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now(),"lastActiveAt"=now() WHERE id=$1',[confirmed.session.id])
         await audit('mfa.verified',confirmed.user.id,true)
+      } else if(path==='/change-password') {
+        await audit('change-password',actorBefore?.userId??null,result.ok)
+        // Not awaited: the password is already changed, and a slow mail service must not make that look uncertain.
+        if(result.ok&&actorBefore&&mailer)void mailer.sendPasswordChanged(actorBefore.email).catch(()=>audit('password.changed_email',actorBefore.userId,false))
       } else if(path==='/reset-password') {
         // Successful resets are audited with the account in onPasswordReset; a refused token has no trustworthy owner.
         if(!result.ok)await audit('password.reset',null,false)
@@ -402,7 +418,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
     const endpointProcesses = read && ENDPOINT_PROCESSES.test(path)
     // Everyone may ask about what they can already read. Case activity is for analysts, so a case summary is too.
     const askAi = request.method === 'POST' && (path === '/ai/briefing' || AI_FINDING.test(path) || (member.role === 'analyst' && AI_CASE.test(path)))
-    const readAlerts = request.method === 'POST' && path === '/uptime/alerts/read'
+    const readAlerts = request.method === 'POST' && (path === '/uptime/alerts/read' || path === '/finding-alerts/read')
     const permitted = member.role === 'admin' || askAi || readAlerts || (read && WORKSPACE_READ.has(path)) || (member.role === 'analyst' && (caseWrite || caseReport || endpointProcesses))
     if (!permitted) {
       // security_audit has an installation-wide cap, so unthrottled denials from one viewer could fill it and block every sign-in audit.
@@ -504,18 +520,25 @@ export async function createIdentityService(config: IdentityConfig, options: { c
     const rows = (await pool.query<{ country: string; failures: string }>('SELECT * FROM sentinel_identity.workspace_auth_failure_origins($1,$2,7)', [member.userId, member.workspaceId])).rows
     return { scope: 'workspace', countries: rows.map(row => ({ country: row.country, failures: Number(row.failures) })) }
   }
-  /** Emails a workspace's administrators about one of its websites. Each person gets a second try, because an alert counts as sent once anyone received it. */
   async function sendUptimeAlert(alert: UptimeEmail): Promise<{ sent: number; failed: number }> {
     const message = uptimeMessage(alert)
-    if (!mailer || !message) return { sent: 0, failed: 0 }
+    return message && mailer ? emailAdministrators(alert.workspaceId, email => mailer.sendUptimeAlert(email, message)) : { sent: 0, failed: 0 }
+  }
+  async function sendFindingAlert(alert: FindingEmail): Promise<{ sent: number; failed: number }> {
+    return emailFindingMessage(alert.workspaceId, findingMessage(alert))
+  }
+  async function emailFindingMessage(workspaceId: string, message: FindingMessage): Promise<{ sent: number; failed: number }> {
+    return mailer ? emailAdministrators(workspaceId, email => mailer.sendFindingAlert(email, message)) : { sent: 0, failed: 0 }
+  }
+  /** Each person gets a second try, because an alert counts as sent once anyone received it. */
+  async function emailAdministrators(workspaceId: string, deliver: (email: string) => Promise<void>): Promise<{ sent: number; failed: number }> {
     const people = (await pool.query<{ email: string }>(`SELECT u.email FROM sentinel_identity.memberships m JOIN sentinel_identity."user" u ON u.id=m.user_id
-      WHERE m.workspace_id=$1 AND m.active AND m.role='admin' AND u."emailVerified" ORDER BY u.id LIMIT 10`, [alert.workspaceId])).rows
+      WHERE m.workspace_id=$1 AND m.active AND m.role='admin' AND u."emailVerified" ORDER BY u.id LIMIT 10`, [workspaceId])).rows
     const results = await Promise.allSettled(people.map(async person => {
-      const send = () => mailer.sendUptimeAlert(person.email, message)
-      try { await send() } catch { await new Promise(resolve => setTimeout(resolve, 1000)); await send() }
+      try { await deliver(person.email) } catch { await new Promise(resolve => setTimeout(resolve, 1000)); await deliver(person.email) }
     }))
     const sent = results.filter(result => result.status === 'fulfilled').length
     return { sent, failed: results.length - sent }
   }
-  return {handle,sendUptimeAlert,authorize,authorizeMember,issueInvitation,listTeam,cancelInvitation,changeMember,authorizeFreshWorkspaceAdmin,submitBugReport,listBugReports,authFailureOrigins,close:()=>pool.end()}
+  return {handle,sendUptimeAlert,sendFindingAlert,emailFindingMessage,authorize,authorizeMember,issueInvitation,listTeam,cancelInvitation,changeMember,authorizeFreshWorkspaceAdmin,submitBugReport,listBugReports,authFailureOrigins,close:()=>pool.end()}
 }

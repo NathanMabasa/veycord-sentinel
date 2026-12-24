@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Bell } from 'lucide-react'
 import { ago } from './devices'
-import { addMonitor, availability, daysLeft, duration, isStale, lastThirtyDays, markRead, moment, removeMonitor, shortAddress, why, withScheme, type Alert, type Monitor, type Uptime } from './uptime'
+import { addMonitor, availability, daysLeft, duration, isStale, lastThirtyDays, moment, removeMonitor, shortAddress, why, withScheme, type Alert, type Monitor, type Uptime } from './uptime'
 import './devices.css'
 import './uptime.css'
 
@@ -114,42 +113,5 @@ export default function UptimeView({ uptime, role, workspaceId }: { uptime: Upti
     {data?.enabled && monitors.length > 0 && <p className="devices-note">{data.emailAlerts ? 'Alerts appear under the bell and are emailed to this workspace’s administrators.' : 'Alerts appear under the bell. Email is not set up on this installation.'} Checks run from the same server as this app, so an outage of that server is not reported here.</p>}
     {adding && <AddWebsite workspaceId={workspaceId} onClose={() => setAdding(false)} onAdded={() => void refresh()} />}
     {removing && <RemoveWebsite monitor={removing} workspaceId={workspaceId} onClose={() => setRemoving(null)} onRemoved={() => void refresh()} />}
-  </div>
-}
-
-function news(alert: Alert, now: number): [string, string] {
-  if (alert.kind === 'certificate') return [`Certificate for ${alert.host} ends soon`, alert.certificateExpiresAt ? `Renew it before ${moment(alert.certificateExpiresAt, now)}.` : '']
-  if (alert.kind === 'up') return [`${alert.host} is back up`, alert.outage?.endedAt ? `It was down for ${duration(alert.outage.startedAt, Date.parse(alert.outage.endedAt))}.` : '']
-  return [`${alert.host} went down`, alert.outage ? `Two checks failed: ${why(alert.outage)}.` : '']
-}
-
-export function AlertBell({ uptime, workspaceId, onOpen }: { uptime: Uptime; workspaceId: string | null; onOpen: () => void }) {
-  const [open, setOpen] = useState(false)
-  const root = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null)
-  const { data, refresh } = uptime
-  // Kept while the list is open, so opening it does not wipe the marks that show what is new.
-  const [fresh, setFresh] = useState<Set<string>>(new Set())
-  useEffect(() => {
-    if (!open) return
-    const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { setOpen(false); button.current?.focus() } }
-    document.addEventListener('pointerdown', outside); document.addEventListener('keydown', escape)
-    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
-  }, [open])
-  if (!data || !workspaceId || (!data.enabled && !data.alerts.length)) return null
-  const now = Date.now(), alerts = data.alerts.slice(0, 6), count = data.unread > 9 ? '9+' : String(data.unread)
-  function toggle() {
-    if (open) { setOpen(false); return }
-    setOpen(true); setFresh(new Set(data!.alerts.filter(alert => alert.unread).map(alert => alert.id)))
-    if (data!.unread && data!.alerts[0]) void markRead(workspaceId!, data!.alerts[0].id).then(reply => { if (reply.ok) void refresh() })
-  }
-  return <div className="alert-bell" ref={root}>
-    <button ref={button} type="button" className="alert-bell__button" aria-expanded={open} aria-controls="alert-bell-list" aria-label={data.unread ? `Alerts, ${data.unread} new` : 'Alerts'} onClick={toggle}><Bell size={18} aria-hidden="true" />{data.unread > 0 && <b aria-hidden="true">{count}</b>}</button>
-    <span className="devices-visually-hidden" role="status">{data.unread > 0 ? `${data.unread} new ${data.unread === 1 ? 'alert' : 'alerts'}` : ''}</span>
-    {open && <section id="alert-bell-list" className="alert-bell__list" aria-label="Alerts">
-      {alerts.length ? <ul>{alerts.map(alert => { const [title, text] = news(alert, now); return <li key={alert.id} className={`is-${alert.kind}${fresh.has(alert.id) ? ' is-fresh' : ''}`}><strong>{title}{fresh.has(alert.id) && <span className="devices-visually-hidden"> (new)</span>}</strong><p>{text}</p><time dateTime={alert.createdAt}>{moment(alert.createdAt, now)}</time></li> })}</ul>
-        : <p className="alert-bell__empty">No alerts yet. You will see one here when a website stops working.</p>}
-      <button type="button" className="alert-bell__all" onClick={() => { setOpen(false); button.current?.focus(); onOpen() }}>Open Uptime</button>
-    </section>}
   </div>
 }

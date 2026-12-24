@@ -14,9 +14,9 @@ with sync_playwright() as p:
     page = context.new_page()
     page.goto(os.environ["VEYCORD_AUDIT_URL"] + "/workspace", wait_until="networkidle")
     page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Operations", exact=True).click()
-    audit = page.get_by_role("region", name="Recent audit activity", exact=True)
-    expect(audit.get_by_text("Collector credential issued", exact=True)).to_be_visible()
-    expect(audit.get_by_text("Collector credential revoked", exact=True)).to_be_visible()
+    audit = page.get_by_role("region", name="Activity log", exact=True)
+    expect(audit.get_by_text("App key created", exact=True)).to_be_visible()
+    expect(audit.get_by_text("App key ended", exact=True)).to_be_visible()
     expect(audit.get_by_text("Collector", exact=True).first).to_be_visible()
     for width in [1440, 320]:
         page.set_viewport_size({"width": width, "height": 1000})

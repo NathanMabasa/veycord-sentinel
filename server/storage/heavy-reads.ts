@@ -25,7 +25,9 @@ export class HeavyReads {
   }
 
   private wait(workspace: string, busy: () => Error): Promise<void> {
-    if (this.waiting.length >= this.limits.waiting) return Promise.reject(busy())
+    // One workspace may fill a quarter of the queue, so it cannot leave the others without a place.
+    const own = this.waiting.filter((item) => item.workspace === workspace).length
+    if (this.waiting.length >= this.limits.waiting || own >= Math.ceil(this.limits.waiting / 4)) return Promise.reject(busy())
     return new Promise((resolve, reject) => {
       const entry: Waiting = { workspace, start: () => { clearTimeout(timer); this.take(workspace); resolve() } }
       const timer = setTimeout(() => { this.waiting.splice(this.waiting.indexOf(entry), 1); reject(busy()) }, this.limits.waitMs)

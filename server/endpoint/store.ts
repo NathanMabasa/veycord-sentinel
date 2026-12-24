@@ -21,6 +21,8 @@ export class PostgresEndpointStore implements EndpointReceiverStore {
   constructor(options: { connectionString: string; allowLocalInsecure: boolean }) {
     this.pool = new Pool(makePoolOptions(options.connectionString, options.allowLocalInsecure))
     this.pool.on('error', () => {})
+    // A connection in use has no other listener, and an unhandled error there would stop the whole process.
+    this.pool.on('connect', client => { client.on('error', () => {}) })
   }
 
   private async run<T>(operation: (client: PoolClient) => Promise<T>): Promise<T> {
