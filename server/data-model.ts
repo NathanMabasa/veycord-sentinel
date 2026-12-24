@@ -149,4 +149,6 @@ export type WorkspaceAnalytics = {
   buckets: { timestamp: string; count: number }[]
   sources: { source: string; count: number }[]
   severities: { severity: SeverityLevel; count: number }[]
+  /** Findings of the last eight days by when their event happened, in quarter hours so every time zone can add up its own days. Empty quarters are left out. */
+  findingTimes: { timestamp: string; severity: SeverityLevel; count: number }[]
 }

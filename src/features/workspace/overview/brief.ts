@@ -3,8 +3,8 @@ import { inSentence, when } from '../when'
 
 export type BriefInput = {
   findings: Pick<StoredFinding, 'id' | 'name' | 'severity' | 'status' | 'timestamp'>[]
-  /** Everything stored. Only the newest findings are loaded, so a larger number means some were not looked at. */
-  findingTotal: number
+  /** Open findings come first and most serious first, but the list has an end. */
+  moreOpen: boolean
   sitesDown: string[]
   devicesWaiting: string[]
   /** Checks that are still running or failed. "All clear" must never be claimed for something nobody looked at. */
@@ -49,7 +49,7 @@ export function writeBrief(input: BriefInput): Brief {
     input.failed.length ? `Your ${join(input.failed)} could not be checked.` : '',
     input.quietApps.length && input.eventsToday !== 0 ? `${input.quietApps.length > 3 ? `${input.quietApps.length} apps` : join(input.quietApps)} sent nothing in the last 24 hours.` : '',
     input.loading.length ? `Still checking your ${join(input.loading)}.` : '',
-    input.findingTotal > input.findings.length ? `Only the latest ${input.findings.length} findings were looked at.` : '',
+    input.moreOpen ? 'More findings are open than can be listed.' : '',
   ].filter(Boolean).join(' ')
   if (open.length) return {
     title: 'Nothing urgent right now.',

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Menu, X } from "lucide-react";
+import { Activity, AlertTriangle, BookOpen, BriefcaseBusiness, Bug, Compass, Database, FileText, Globe2, HeartPulse, Laptop, LayoutDashboard, MapPinned, Menu, Settings, Settings2, ShieldCheck, Sparkles, X, type LucideIcon } from "lucide-react";
 import { Link, Navigate } from "react-router-dom";
 import { appConfig } from "../../config";
 import { PageFrame } from "../site/SitePages";
@@ -33,11 +33,9 @@ type WorkspaceView = "start" | "overview" | "coverage" | "url" | "devices" | "up
 const SEPARATE = ["start", "url", "devices", "uptime", "reports", "settings", "ai", "explain", "firewall"] as const;
 type SeparateView = typeof SEPARATE[number];
 const isSeparate = (view: WorkspaceView): view is SeparateView => (SEPARATE as readonly string[]).includes(view);
-const WATCH = ["sources", "uptime", "devices"] as const;
-const isWatch = (view: WorkspaceView): view is typeof WATCH[number] => (WATCH as readonly string[]).includes(view);
 /** These write their own heading. */
 const OWN_HEADING: WorkspaceView[] = ["start", "ai", "explain", "firewall", "devices", "uptime"];
-const TITLES: Record<WorkspaceView, string> = { start: "Get started", overview: "Dashboard", coverage: "Attack map and coverage", url: "Review a URL", devices: "Devices", uptime: "Uptime", sources: "Sources", events: "Events", findings: "Findings", cases: "Cases", reporting: "Reports", ai: "Veycord AI", explain: "Explanation", firewall: "AI Firewall", operations: "Operations", reports: "Bug reports", settings: "Settings" };
+const TITLES: Record<WorkspaceView, string> = { start: "Get started", overview: "Dashboard", coverage: "Attack map", url: "Review a URL", devices: "Devices", uptime: "Uptime", sources: "Sources", events: "Events", findings: "Findings", cases: "Cases", reporting: "Reports", ai: "Veycord AI", explain: "Explanation", firewall: "AI Firewall", operations: "Operations", reports: "Bug reports", settings: "Settings" };
 const DESCRIPTIONS: Partial<Record<WorkspaceView, string>> = {
   coverage: "Where attempts come from, and which attack techniques your rules watch for.",
   url: "Check a web address for warning signs without visiting it.",
@@ -63,8 +61,6 @@ export default function WorkspacePage() {
   const closeButton=useRef<HTMLButtonElement>(null);
   const drawerWasOpen=useRef(false);
   const otherPage=isSeparate(view);
-  const lastWatch=useRef<typeof WATCH[number]>("sources");
-  if(isWatch(view))lastWatch.current=view;
   const lastWorkspaceView=useRef<Exclude<WorkspaceView,SeparateView>>("overview");
   if(!isSeparate(view))lastWorkspaceView.current=view;
   useEffect(()=>{
@@ -128,36 +124,33 @@ export default function WorkspacePage() {
   const session=access.session;
   const attention=session.role==="admin"?deviceList.devices.filter(needsAttention).length:0;
   const sitesDown=uptime.data?.enabled?uptime.data.monitors.filter(monitor=>monitor.state==="down").length:0;
-  const watchCount=attention+sitesDown;
-  const links:[WorkspaceView,string][]=[
-    ...(newWorkspace||view==="start"?[["start","Get started"] as [WorkspaceView,string]]:[]),
-    ["overview","Dashboard"],["findings","Findings"],["events","Events"],["cases","Cases"],["sources","What you watch"],["reporting","Reports"],
-  ];
-  const watchTabs:[typeof WATCH[number],string,number,string][]=[["sources","Sources",0,""],["uptime","Uptime",sitesDown,"down"],["devices","Devices",attention,attention===1?"needs attention":"need attention"]];
-  const inSettings=view==="settings"||view==="operations"||view==="reports"||view==="ai"||view==="firewall";
-  const openLink=view==="explain"?(subject?.kind==="case"?"cases":"findings"):isWatch(view)?"sources":view==="coverage"?"overview":view;
   const owner=session.installationOwner===true;
-  // Goes straight to whatever is wrong, otherwise to the tab that was open last.
-  const openWatch=()=>setView(sitesDown?"uptime":attention?"devices":lastWatch.current);
+  const groups:[string,[WorkspaceView,LucideIcon,string][]][]=[
+    ["Overview",[...(newWorkspace||view==="start"?[["start",Compass,"Get started"] as [WorkspaceView,LucideIcon,string]]:[]),["overview",LayoutDashboard,"Dashboard"],["coverage",MapPinned,"Attack map"]]],
+    ["Monitor",[["events",Activity,"Events"],["devices",Laptop,"Devices"],["uptime",HeartPulse,"Uptime"],["sources",Database,"Sources"]]],
+    ["Investigate",[["findings",AlertTriangle,"Findings"],["cases",BriefcaseBusiness,"Cases"],["url",Globe2,"Review a URL"],["reporting",FileText,"Reports"]]],
+    ["AI",[["ai",Sparkles,"Veycord AI"],["firewall",ShieldCheck,"AI Firewall"]]],
+    ["Manage",[...(session.role==="admin"?[["operations",Settings2,"Operations"] as [WorkspaceView,LucideIcon,string]]:[]),...(owner?[["reports",Bug,"Bug reports"] as [WorkspaceView,LucideIcon,string]]:[])]],
+  ];
+  const counts:Partial<Record<WorkspaceView,[number,string]>>={devices:[attention,attention===1?"needs attention":"need attention"],uptime:[sitesDown,"down"]};
+  const openLink=view==="explain"?(subject?.kind==="case"?"cases":"findings"):view;
   const closeNavigation=()=>setNavigationOpen(false);
   return <main className="workspace-app">
     <aside ref={sidebar} className={`workspace-app__sidebar${navigationOpen?" is-open":""}`} role={navigationOpen?"dialog":undefined} aria-modal={navigationOpen?true:undefined} aria-label="Workspace navigation">
       <div className="workspace-app__brand"><Brand placement="site"/><button ref={closeButton} type="button" className="workspace-app__close" aria-label="Close navigation" onClick={closeNavigation}><X size={19}/></button></div>
       <nav className="workspace-app__nav" aria-label="Main navigation">
-        {links.map(([key,label])=>{const count=key==="sources"?watchCount:0;return <button key={key} type="button" aria-current={openLink===key?"page":undefined} onClick={()=>{if(key==="sources")openWatch();else setView(key);closeNavigation();}}><span>{label}</span>{count>0&&<b className="workspace-app__nav-count">{count}<span className="sr-only"> {count===1?"needs":"need"} attention</span></b>}</button>;})}
+        {groups.filter(([,links])=>links.length>0).map(([heading,links])=><div className="workspace-app__nav-group" role="group" aria-label={heading} key={heading}><span className="workspace-app__nav-label" aria-hidden="true">{heading}</span>
+          {links.map(([key,Icon,label])=>{const [count,meaning]=counts[key]??[0,""];return <button key={key} type="button" aria-current={openLink===key?"page":undefined} onClick={()=>{setView(key);closeNavigation();}}><Icon size={17} aria-hidden="true"/><span>{label}</span>{count>0&&<b className="workspace-app__nav-count">{count}<span className="sr-only"> {meaning}</span></b>}</button>;})}</div>)}
       </nav>
-      <div className="workspace-app__sidebar-footer"><button type="button" className="workspace-app__settings" aria-current={inSettings?"page":undefined} onClick={()=>{setView("settings");closeNavigation();}}>Settings</button><a href={`${appConfig.websiteUrl}/docs`}>Documentation</a></div>
+      <div className="workspace-app__sidebar-footer"><button type="button" className="workspace-app__settings" aria-current={view==="settings"?"page":undefined} onClick={()=>{setView("settings");closeNavigation();}}><Settings size={17} aria-hidden="true"/>Settings</button><a href={`${appConfig.websiteUrl}/docs`}><BookOpen size={17} aria-hidden="true"/>Documentation</a></div>
     </aside>
     {navigationOpen&&<button className="workspace-app__scrim" type="button" aria-label="Close navigation" onClick={closeNavigation}/>}
     <div className="workspace-app__main" inert={navigationOpen}>
       <header className="workspace-app__topbar"><div className="workspace-app__mobile-brand"><button ref={menuButton} type="button" aria-label="Open navigation" aria-expanded={navigationOpen} onClick={()=>setNavigationOpen(true)}><Menu size={20}/></button><Brand placement="site"/></div><span className="workspace-app__crumb">{session.workspaces.find(item=>item.workspaceId===session.workspaceId)?.workspaceName??"Workspace"}</span><div className="workspace-app__identity"><AlertBell uptime={uptime} workspaceId={session.workspaceId} onOpen={()=>setView("uptime")}/>{session&&<BugReportDialog page={view==="start"||view==="ai"||view==="explain"||view==="firewall"||view==="reports"||view==="settings"||view==="reporting"||view==="devices"||view==="uptime"||view==="coverage"?"other":view} workspaceId={session.workspaceId} openRequest={bugRequest}/>}{session&&<><span>{session.name}</span><b>{session.role}</b></>}<Link to="/account" aria-label="Account settings">Account</Link></div></header>
-      {isWatch(view)&&<nav className="wk-watch-tabs" aria-label="What you watch">{watchTabs.map(([key,label,count,meaning])=><button key={key} type="button" aria-current={view===key?"page":undefined} onClick={()=>setView(key)}>{label}{count>0&&<b>{count}<span className="sr-only"> {meaning}</span></b>}</button>)}</nav>}
       {view==="overview"?<h1 className="sr-only">{TITLES.overview}</h1>:!OWN_HEADING.includes(view)&&<section className="workspace-app__page-heading"><div>
-        {view!=="settings"&&inSettings&&<button type="button" className="wk-link" onClick={()=>setView("settings")}>Settings</button>}
-        {view==="coverage"&&<button type="button" className="wk-link" onClick={()=>setView("overview")}>Dashboard</button>}
-        <h1>{TITLES[view]}</h1><p>{DESCRIPTIONS[view]}</p></div>{(view==="findings"||view==="events")&&<button className="wk-button" type="button" onClick={()=>setView("url")}>Review a URL</button>}</section>}
+        <h1>{TITLES[view]}</h1><p>{DESCRIPTIONS[view]}</p></div></section>}
       <div className="workspace-app__content">
-        {view==="start"?<GetStarted workspaceId={session.workspaceId!} onOpen={next=>{setRefreshRequest(value=>value+1);setView(next);}}/>:view==="ai"?<AiView workspaceId={session.workspaceId!} admin={session.role==="admin"} {...ai} onOpen={setView}/>:view==="firewall"?<AiFirewallView workspaceId={session.workspaceId!} admin={session.role==="admin"} {...ai}/>:view==="explain"&&subject?<AiExplainView key={subject.id} workspaceId={session.workspaceId!} subject={subject} onBack={()=>setView(subject.kind==="case"?"cases":"findings")} onTurnOn={()=>setView("ai")} onAnswered={()=>void ai.refresh()}/>:view==="url"?<UrlReview/>:view==="devices"?<DevicesView list={deviceList} refresh={refreshDevices} role={session.role!} workspaceId={session.workspaceId!}/>:view==="uptime"?<UptimeView uptime={uptime} role={session.role!} workspaceId={session.workspaceId!}/>:view==="settings"?<SettingsView workspaceId={session.workspaceId!} role={session?.role??null} onReportBug={session?()=>setBugRequest(value=>value+1):undefined} owner={owner} onOpen={setView}/>:view==="reports"?(owner&&<BugReports/>):null}
+        {view==="start"?<GetStarted workspaceId={session.workspaceId!} onOpen={next=>{setRefreshRequest(value=>value+1);setView(next);}}/>:view==="ai"?<AiView workspaceId={session.workspaceId!} admin={session.role==="admin"} {...ai} onOpen={setView}/>:view==="firewall"?<AiFirewallView workspaceId={session.workspaceId!} admin={session.role==="admin"} {...ai}/>:view==="explain"&&subject?<AiExplainView key={subject.id} workspaceId={session.workspaceId!} subject={subject} onBack={()=>setView(subject.kind==="case"?"cases":"findings")} onTurnOn={()=>setView("ai")} onAnswered={()=>void ai.refresh()}/>:view==="url"?<UrlReview/>:view==="devices"?<DevicesView list={deviceList} refresh={refreshDevices} role={session.role!} workspaceId={session.workspaceId!}/>:view==="uptime"?<UptimeView uptime={uptime} role={session.role!} workspaceId={session.workspaceId!}/>:view==="settings"?<SettingsView workspaceId={session.workspaceId!} role={session?.role??null} onReportBug={session?()=>setBugRequest(value=>value+1):undefined}/>:view==="reports"?(owner&&<BugReports/>):null}
         {/* Kept mounted while another page is open, so live refresh and loaded data survive a visit to Settings. */}
         <div hidden={otherPage}>
           <PrivateWorkspace sessionAccess={{name:session.name,role:session.role!,workspaceId:session.workspaceId??undefined}} view={lastWorkspaceView.current} active={!otherPage} onNavigate={setView} uptime={uptime} devices={deviceList} refreshRequest={refreshRequest} onExplain={ai.status?.connected&&ai.status.enabled?explain:undefined}/>

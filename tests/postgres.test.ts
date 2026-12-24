@@ -178,6 +178,8 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
           { severity: 'low', count: 0 },
         ])
 
+        assert.deepEqual(emptyAnalytics.findingTimes, [])
+
         const now = Date.now()
         const analyticsBase = { event: 'Synthetic analytics event', host: 'analytics.example.test' }
         const analyticsEvents = [
@@ -187,7 +189,15 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
           { ...analyticsBase, eventId: 'analytics-outside-old', timestamp: new Date(now - 25 * 60 * 60_000).toISOString(), source: 'outside-old', severity: 'high' as const },
           { ...analyticsBase, eventId: 'analytics-outside-future', timestamp: new Date(now + 60_000).toISOString(), source: 'outside-future', severity: 'high' as const },
         ]
-        await analyticsStore.ingest(analyticsEvents, analyticsEvents.map(() => []))
+        const found = (severity: 'high' | 'medium' | 'low') => ({ ruleId: 'TEST-002', ruleVersion: '1.0.0', name: `A ${severity} finding`, severity, techniqueId: 'T1110', reason: 'Synthetic.', evidence: [] })
+        const days = (count: number) => new Date(now - count * 86_400_000).toISOString()
+        await analyticsStore.ingest(analyticsEvents, [[found('low')], [], [], [found('high')], []])
+        // Delivered last, although they happened first.
+        await analyticsStore.ingest([{ ...analyticsBase, eventId: 'late-delivery', timestamp: days(10), source: 'late', severity: 'low' as const }, { ...analyticsBase, eventId: 'late-medium', timestamp: days(6), source: 'late', severity: 'low' as const }], [[found('low')], [found('medium')]])
+        const listed = await analyticsStore.listFindings(10)
+        assert.deepEqual(listed.map(item => item.severity), ['high', 'medium', 'low', 'low'], 'the limit can never hide a more serious open finding')
+        await analyticsStore.updateFindingStatus(listed[0].id, 'resolved')
+        assert.deepEqual((await analyticsStore.listFindings(10)).map(item => item.status), ['new', 'new', 'new', 'resolved'])
         const analytics = await analyticsStore.analytics()
         assert.equal(Date.parse(analytics.to) - Date.parse(analytics.from), 24 * 60 * 60_000)
         assert.equal(analytics.buckets.length, 24)
@@ -202,6 +212,8 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
           { severity: 'medium', count: 1 },
           { severity: 'low', count: 1 },
         ])
+        const quarter = (at: string) => new Date(Math.floor(Date.parse(at) / 900_000) * 900_000).toISOString()
+        assert.deepEqual(analytics.findingTimes, [{ timestamp: quarter(days(6)), severity: 'medium', count: 1 }, { timestamp: quarter(analyticsEvents[3].timestamp), severity: 'high', count: 1 }, { timestamp: quarter(analyticsEvents[0].timestamp), severity: 'low', count: 1 }], 'counted when the event happened, resolved or not')
         assert.equal(analytics.buckets[22].count, 1)
         assert.equal(analytics.buckets[23].count, 2)
       } finally {

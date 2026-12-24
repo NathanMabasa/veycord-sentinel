@@ -51,7 +51,7 @@ CASE = {'id': key(80), 'title': 'Review: Repeated failed sign-ins', 'note': 'Ask
 def monitor(number, host, state='up', ms=142):
     outage = [{'startedAt': ago(minutes=24), 'endedAt': None, 'reason': 'timeout', 'status': None}] if state == 'down' else []
     return {'id': key(number), 'url': f'https://{host}/', 'host': host, 'state': state, 'createdAt': ago(days=40), 'lastCheckedAt': ago(minutes=2), 'lastMs': ms, 'certificateExpiresAt': ago(days=-70),
-            'days': [{'day': ago(days=back)[:10], 'checks': 288, 'downChecks': 0} for back in range(29, -1, -1)], 'outages': outage}
+            'days': [{'day': ago(days=back)[:10], 'checks': 288, 'downChecks': 5 if state == 'down' and back in (0, 12) else 0} for back in range(29, -1, -1)], 'outages': outage}
 
 def device(number, name, condition):
     return {'id': key(number), 'hostName': name, 'platform': 'macos', 'osVersion': 'macOS 27.2', 'agentVersion': '5.24.1', 'enrolledAt': ago(days=2), 'approvedAt': None if condition == 'waiting' else ago(days=2), 'revokedAt': None,
@@ -116,7 +116,7 @@ class Server:
             '/operations': {'limits': {'maxEvents': 1000000, 'maxEventBytes': 2000000000, 'maxCases': 1000, 'maxAuditEntries': 200000, 'retentionDays': 30}, 'usage': {'eventCount': 21040, 'eventBytes': 9000000, 'caseCount': 1, 'auditCount': 40}, 'retention': {'cutoff': ago(days=30), 'eligibleEvents': 0, 'heldEvents': 0}},
             '/source-health': {'enabled': True, 'windowHours': 24, 'sources': [] if self.day == 'empty' else [{'source': 'online-shop', 'eventsLast24Hours': 0 if self.day == 'silent' else 804, 'lastReceivedAt': None if self.day == 'silent' else self.latest, 'credentialStatus': 'active', 'credentialExpiresAt': ago(days=-60)},
                 {'source': 'office-login', 'eventsLast24Hours': 0 if self.day == 'silent' else 169, 'lastReceivedAt': None if self.day == 'silent' else self.latest, 'credentialStatus': 'active', 'credentialExpiresAt': ago(days=-60)}] + ([{'source': 'old-website', 'eventsLast24Hours': 0, 'lastReceivedAt': None, 'credentialStatus': 'expired', 'credentialExpiresAt': ago(days=6)}] if self.day == 'busy' else [])},
-            '/analytics': {'from': ago(hours=24), 'to': ago(), 'buckets': [{'timestamp': ago(hours=24 - hour), 'count': count} for hour, count in enumerate(self.hours)], 'sources': [], 'severities': []},
+            '/analytics': {'from': ago(hours=24), 'to': ago(), 'buckets': [{'timestamp': ago(hours=24 - hour), 'count': count} for hour, count in enumerate(self.hours)], 'findingTimes': [{'timestamp': item['timestamp'], 'severity': item['severity'], 'count': 1} for item in self.findings], 'sources': [{'source': 'online-shop', 'count': 804}, {'source': 'office-login', 'count': 169}] if sum(self.hours) else [], 'severities': []},
             '/attack-origins': {'windowDays': 7, 'lookupConfigured': True, 'signInScope': 'workspace', 'countries': [{'country': 'NL', 'sourceEvents': 14, 'signInFailures': 22}, {'country': 'BR', 'sourceEvents': 9, 'signInFailures': 0}], 'other': {'sourceEvents': 2, 'signInFailures': 0, 'countries': 1}, 'unknown': {'sourceEvents': 0, 'signInFailures': 0}},
             '/endpoints': {'enabled': True, 'endpoints': self.devices}, '/uptime': {'enabled': True, 'emailAlerts': True, 'monitors': self.monitors, 'alerts': [], 'unread': 0},
             '/detection-settings': {'failedSignInThreshold': 5},
@@ -175,6 +175,10 @@ with sync_playwright() as play:
         expect(page.get_by_role('heading', name=re.compile('^Two things need you today'))).to_be_visible()
         counts = page.get_by_role('list', name='Workspace counts')
         check('the counts match the data', counts.inner_text().replace('\n', ' ') == '973 events in 24 hours 3 findings open 1 website down 1 case in progress')
+        check('the severity ring adds up', page.get_by_role('list', name='Open findings by severity').inner_text().split() == ['High', '1', 'Medium', '1', 'Low', '1'])
+        check('findings per day in words', page.get_by_role('list', name='Findings per day').locator('.sr-only').all_inner_texts()[-1].endswith('1 high, 1 medium, 1 low'))
+        check('a quiet app is named beside the busy ones', page.get_by_role('list', name='Events per app in the last 24 hours').inner_text().split('\n') == ['online-shop', '804', 'office-login', '169', 'old-website', 'Key expired'])
+        check('attempts per country', page.get_by_role('list', name=re.compile('^Attempts per country')).inner_text().split('\n') == ['Netherlands', '36', 'Brazil', '9'])
         inspect(page, 'dashboard', width)
         page.get_by_role('button', name='Review the first one').click()
         panel = page.get_by_role('dialog', name='Repeated failed sign-ins')
@@ -225,18 +229,16 @@ with sync_playwright() as play:
         inspect(page, 'case', width, full=False)
         close(page)
         inspect(page, 'cases', width)
-        go(page, 'What you watch')
-        tabs = page.get_by_role('navigation', name='What you watch')
+        go(page, 'Uptime')
         expect(page.get_by_role('heading', level=1, name='Uptime')).to_be_visible()
         inspect(page, 'uptime', width)
-        tabs.get_by_role('button', name='Sources').click()
+        go(page, 'Sources')
         expect(page.get_by_role('table', name='Apps and tools that send events')).to_be_visible()
         inspect(page, 'sources', width)
-        tabs.get_by_role('button', name='Devices').click()
+        go(page, 'Devices')
         expect(page.get_by_role('heading', level=1, name='Devices')).to_be_visible()
         inspect(page, 'devices', width)
-        go(page, 'Dashboard')
-        page.get_by_role('button', name='Attack map and coverage').click()
+        go(page, 'Attack map')
         inspect(page, 'coverage', width)
         go(page, 'Reports')
         inspect(page, 'reports', width)
@@ -245,7 +247,7 @@ with sync_playwright() as play:
             menu.click()
         page.get_by_role('button', name='Settings', exact=True).click()
         inspect(page, 'settings', width)
-        page.get_by_role('button', name=re.compile('^Operations')).click()
+        go(page, 'Operations')
         expect(page.get_by_role('heading', name='Capacity')).to_be_visible()
         inspect(page, 'operations', width)
         context.close()
@@ -262,6 +264,16 @@ with sync_playwright() as play:
     page.get_by_text('Show as a list').click()
     page.get_by_role('list', name='Events in the last 24 hours, as a list').get_by_role('button').last.click()
     expect(page.get_by_role('heading', level=1, name='Events')).to_be_visible()
+    context.close()
+
+    server = Server()
+    context, page = visit(browser, server)
+    page.get_by_role('button', name='office-login', exact=True).click()
+    expect(page.get_by_role('heading', level=1, name='Events')).to_be_visible()
+    expect(page.get_by_role('heading', name='2 events', exact=True)).to_be_visible()
+    check('choosing an app shows only its events', server.queries[-1][1].get('source') == 'office-login')
+    menu = page.get_by_role('navigation', name='Main navigation')
+    check('every page is one click away', [' '.join(name.split()) for name in menu.get_by_role('button').all_inner_texts()] == ['Dashboard', 'Attack map', 'Events', 'Devices', 'Uptime 1 down', 'Sources', 'Findings', 'Cases', 'Review a URL', 'Reports', 'Veycord AI', 'AI Firewall', 'Operations'])
     context.close()
 
     # Quick choices add up, typed text counts, and a number on the dashboard opens the events it counted.
@@ -317,6 +329,10 @@ with sync_playwright() as play:
     server.broken = {'/source-health'}
     page.get_by_role('button', name='Refresh').click()
     expect(page.get_by_role('heading', name=re.compile('^Nothing needs you in what could be checked. Your apps'))).to_be_visible()
+    server.broken = {'/analytics', '/endpoints'}
+    page.get_by_role('button', name='Refresh').click()
+    expect(page.get_by_text('Findings could not be counted. Refresh to try again.')).to_be_visible()
+    check('a failed count is never drawn as zero', page.get_by_text('No findings in the last 7 days.').count() == 0)
     server.broken = {'/event-counts'}
     go(page, 'Events')
     expect(page.get_by_text('The chart could not be drawn.')).to_be_visible()

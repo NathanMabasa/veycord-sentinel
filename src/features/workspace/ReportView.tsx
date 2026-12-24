@@ -78,7 +78,7 @@ export default function ReportView({ workspaceName, generatedBy, summary, findin
 
     <section className="report__section" aria-labelledby="report-findings">
       <h3 id="report-findings">Findings by severity and status</h3>
-      <p className="report__scope">Latest {findings.length.toLocaleString()} findings{summary ? ` of ${summary.findingCount.toLocaleString()} recorded` : ''}.</p>
+      <p className="report__scope">Based on {findings.length.toLocaleString()} findings{summary ? ` of ${summary.findingCount.toLocaleString()} recorded, open and most serious first` : ''}.</p>
       <div className="report__table-wrap"><table className="report__table">
         <thead><tr><th scope="col">Severity</th>{STATUSES.map(status => <th scope="col" key={status}>{label(status)}</th>)}<th scope="col">Total</th></tr></thead>
         <tbody>{grid.map(row => <tr key={row.severity}><th scope="row">{label(row.severity)}</th>{row.counts.map((count, index) => <td key={STATUSES[index]}>{count}</td>)}<td>{row.counts.reduce((a, b) => a + b, 0)}</td></tr>)}</tbody>

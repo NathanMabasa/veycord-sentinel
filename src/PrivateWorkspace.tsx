@@ -150,10 +150,9 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
   const [analytics, setAnalytics] = useState<WorkspaceAnalytics | null>(null);
   const [analyticsError, setAnalyticsError] = useState(false);
   const [events, setEvents] = useState<StoredEvent[]>([]);
-  // The Overview always shows the last 24 hours unfiltered; the Events view keeps its own filters and range.
-  const [overviewEvents, setOverviewEvents] = useState<StoredEvent[]>([]);
   const [eventsCursor, setEventsCursor] = useState<string | null>(null);
   const [findings, setFindings] = useState<StoredFinding[]>([]);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [sourceHealth, setSourceHealth] = useState<{ enabled: boolean; windowHours: number; sources: SourceHealth[] } | null>(null);
   const [sourceHealthError, setSourceHealthError] = useState(false);
   const [origins, setOrigins] = useState<AttackOrigins | null>(null);
@@ -249,12 +248,6 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
         const sourceHealthRequest = requestJson<ApiData<{ enabled: boolean; windowHours: number; sources: SourceHealth[] }>>("/source-health", controller.signal).catch(() => null);
         const originsRequest = requestJson<ApiData<AttackOrigins>>("/attack-origins", controller.signal).catch(() => null);
         const rulesRequest = requestJson<ApiData<RuleSummary[]>>("/rules", controller.signal).catch(() => null);
-        const overviewFilters: Filters = { q: "", source: "", severity: "", hours: 24 };
-        const sameAsOverview = !activeFilters.range && !activeFilters.q && !activeFilters.source && !activeFilters.severity && activeFilters.hours === 24;
-        const overviewRequest = sameAsOverview ? null : loadEvents(overviewFilters, controller.signal, {
-          from: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-          to: new Date().toISOString(),
-        }).catch(() => null);
         const [nextSummary, eventPage, nextFindings, nextCases, nextOperations, nextAudit, nextAnalytics, nextSourceHealth, nextOrigins, nextRules] = await Promise.all([
           requestJson<ApiData<StoreSummary>>("/summary", controller.signal),
           loadEvents(activeFilters, controller.signal, range),
@@ -267,7 +260,6 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
           originsRequest,
           rulesRequest,
         ]);
-        const overviewPage = overviewRequest ? await overviewRequest : null;
         if (sequenceRef.current !== sequence) return;
         setSummary(nextSummary.data);
         setOperations(nextOperations.data);
@@ -283,9 +275,10 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
         setOutdated(false);
         setEvents(eventPage.events);
         setEventRange(range);
-        setOverviewEvents(sameAsOverview ? eventPage.events : overviewPage?.events ?? []);
         setEventsCursor(eventPage.nextCursor);
         setFindings(Array.isArray(nextFindings.data) ? readable(nextFindings.data.slice(0, 100)) : []);
+        // Open findings come first, so one resolved item in the list proves that every open one is in it.
+        setMoreOpen(nextSummary.data.findingCount > nextFindings.data.length && nextFindings.data.every((item) => item.status !== "resolved"));
         const nextCaseList = Array.isArray(nextCases.data) ? nextCases.data.slice(0, 100) : [];
         setCases(nextCaseList);
         setCaseDrafts((current) => Object.fromEntries(nextCaseList.flatMap((item) => current[item.id] && current[item.id].note !== item.note ? [[item.id, current[item.id]]] : [])));
@@ -326,7 +319,6 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
       setAnalytics(null);
       setAnalyticsError(false);
       setEvents([]);
-      setOverviewEvents([]);
       setOrigins(null);
       setOriginsError(false);
       setRules([]);
@@ -598,8 +590,8 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
         </section>
       ) : (
         <div className="private-workspace__content">
-          {view === "overview" && <WorkspaceOverview summary={summary} findings={findings} sourceHealth={sourceHealth} sourceHealthError={sourceHealthError} analytics={analytics} analyticsError={analyticsError} events={overviewEvents} uptime={uptime} devices={devices} admin={administrator} briefing={Boolean(onExplain)} updatedAt={updatedAt} outdated={outdated} refreshing={pending === "refresh"}
-            reminders={administrator && <KeyReminders sources={sourceHealth?.sources ?? []} />} onNavigate={onNavigate} onToday={() => { if (saving) onNavigate("events"); else showEvents({ hours: 24 }); }} onFinding={openFinding} onEvent={(event) => { setSelectedEvent(event); onNavigate("events"); }} onPick={(from, to) => { if (!saving) showEvents({ hours: 24, range: { from, to } }); }} onRefresh={quietRefresh} />}
+          {view === "overview" && <WorkspaceOverview summary={summary} findings={findings} moreOpen={moreOpen} sourceHealth={sourceHealth} sourceHealthError={sourceHealthError} analytics={analytics} analyticsError={analyticsError} origins={origins} originsError={originsError} uptime={uptime} devices={devices} admin={administrator} briefing={Boolean(onExplain)} updatedAt={updatedAt} outdated={outdated} refreshing={pending === "refresh"}
+            reminders={administrator && <KeyReminders sources={sourceHealth?.sources ?? []} />} onNavigate={onNavigate} onToday={() => { if (saving) onNavigate("events"); else showEvents({ hours: 24 }); }} onFinding={openFinding} onApp={(source) => { if (!saving) showEvents({ hours: 24, source }); }} onPick={(from, to) => { if (!saving) showEvents({ hours: 24, range: { from, to } }); }} onRefresh={quietRefresh} />}
 
           {view === "coverage" && <CoverageView rules={rules} findings={findings} origins={origins} originsError={originsError} onFindings={() => onNavigate("findings")} />}
 

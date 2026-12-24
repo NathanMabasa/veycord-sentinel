@@ -76,8 +76,7 @@ def visit(browser, server, role='admin', width=1440, page_name='Uptime'):
     if page_name:
         if width < 760:
             page.get_by_role('button', name='Open navigation', exact=True).click()
-        page.get_by_role('navigation', name='Main navigation').get_by_role('button', name=re.compile('^What you watch')).click()
-        page.get_by_role('navigation', name='What you watch').get_by_role('button', name=re.compile('^' + page_name)).click()
+        page.get_by_role('navigation', name='Main navigation').get_by_role('button', name=re.compile('^' + page_name)).click()
         expect(page.get_by_role('heading', level=1, name=page_name, exact=True)).to_be_visible()
     return page
 
@@ -113,7 +112,7 @@ with sync_playwright() as playwright:
             page.context.close()
 
     server = Server(); page = visit(browser, server)
-    check('the menu names how many websites are down', page.get_by_role('button', name='What you watch 1 needs attention', exact=True).count() == 1 and page.get_by_role('button', name='Uptime 1 down', exact=True).count() == 1)
+    check('the menu names how many websites are down', page.get_by_role('button', name='Uptime 1 down', exact=True).count() == 1)
     row = lambda name: page.locator('.uptime-site').filter(has_text=name)
     expect(row('booking.example.test')).to_contain_text('Certificate ends in 9 days')
     expect(row('old.example.test')).to_contain_text('Not checked')

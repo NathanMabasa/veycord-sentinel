@@ -169,22 +169,22 @@ test('short times stay clear: today, yesterday, this year, another year', () => 
 test('the headline puts the most serious thing first and never claims calm it has not checked', () => {
   const now = Date.parse('2026-11-18T12:00:00.000Z')
   const finding = (id: string, severity: 'high' | 'medium' | 'low', status: 'new' | 'investigating' | 'resolved' = 'new', timestamp = '2026-11-18T10:00:00.000Z') => ({ id, name: `Finding ${id}`, severity, status, timestamp })
-  const calm: BriefInput = { findings: [], findingTotal: 0, sitesDown: [], devicesWaiting: [], loading: [], failed: [], quietApps: [], outdated: false, eventsToday: 12, latestEventAt: '2026-11-18T11:59:00.000Z', now }
+  const calm: BriefInput = { findings: [], moreOpen: false, sitesDown: [], devicesWaiting: [], loading: [], failed: [], quietApps: [], outdated: false, eventsToday: 12, latestEventAt: '2026-11-18T11:59:00.000Z', now }
   assert.match(writeBrief(calm).title, /^Nothing needs you today\.$/)
   assert.equal(writeBrief(calm).action, null)
 
-  const busy = writeBrief({ ...calm, findings: [finding('old', 'high', 'new', '2026-11-17T10:00:00.000Z'), finding('low', 'low'), finding('done', 'high', 'resolved'), finding('newest', 'high', 'investigating')], findingTotal: 4, sitesDown: ['shop.example.test'] })
+  const busy = writeBrief({ ...calm, findings: [finding('old', 'high', 'new', '2026-11-17T10:00:00.000Z'), finding('low', 'low'), finding('done', 'high', 'resolved'), finding('newest', 'high', 'investigating')], sitesDown: ['shop.example.test'] })
   assert.equal(busy.title, 'Three things need you today.')
   assert.deepEqual(busy.action, { label: 'Review the first one', open: 'finding', id: 'newest' })
   assert.equal(writeBrief({ ...calm, sitesDown: ['shop.example.test'] }).title, 'One thing needs you today.')
   assert.equal(writeBrief({ ...calm, devicesWaiting: ['FIN-MBP-11'] }).action?.open, 'devices')
-  assert.equal(writeBrief({ ...calm, findings: [finding('a', 'medium')], findingTotal: 1 }).title, 'Nothing urgent right now.')
+  assert.equal(writeBrief({ ...calm, findings: [finding('a', 'medium')] }).title, 'Nothing urgent right now.')
 
   for (const [name, unsure] of Object.entries<Partial<BriefInput>>({
     failed: { failed: ['websites'] }, loading: { loading: ['devices'] }, uncounted: { eventsToday: null }, silent: { eventsToday: 0 }, empty: { latestEventAt: null, eventsToday: 0 },
     'one quiet app': { quietApps: ['online-shop'] }, 'a failed update': { outdated: true },
-    'more findings than were loaded': { findings: [finding('done', 'low', 'resolved')], findingTotal: 140 },
+    'more findings than were loaded': { findings: [finding('done', 'low', 'resolved')], moreOpen: true },
   })) assert.doesNotMatch(writeBrief({ ...calm, ...unsure }).title, /Nothing needs you today/, name)
-  assert.match(writeBrief({ ...calm, findings: [finding('a', 'low')], findingTotal: 1, failed: ['websites'] }).detail, /websites could not be checked/)
+  assert.match(writeBrief({ ...calm, findings: [finding('a', 'low')], failed: ['websites'] }).detail, /websites could not be checked/)
   assert.match(writeBrief({ ...calm, quietApps: ['online-shop', 'office-login'] }).detail, /^online-shop and office-login sent nothing in the last 24 hours\.$/)
 })

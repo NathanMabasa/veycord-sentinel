@@ -808,7 +808,8 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
         `SELECT f.id, f.rule_id, f.rule_version, f.name, f.severity, f.technique_id, f.reason, f.evidence, f.status,
                 e.event_id, e.timestamp, e.host, e.source
            FROM findings f JOIN events e ON e.workspace_id = f.workspace_id AND e.id = f.event_uuid
-          WHERE f.workspace_id = $1 ORDER BY f.created_at DESC, f.id DESC LIMIT $2`,
+          WHERE f.workspace_id = $1
+          ORDER BY f.status = 'resolved', CASE f.severity WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, f.created_at DESC, f.id DESC LIMIT $2`,
         [this.workspaceId, limit],
       )
       return result.rows.map(findingFromRow)
@@ -900,12 +901,22 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
           ORDER BY CASE levels.severity WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END`,
         [this.workspaceId],
       )
+      // A finding is stored after its event, give or take the clock skew that is accepted, so its own index can narrow the search.
+      const findingTimes = await client.query<{ quarter: Date; severity: SeverityLevel; count: string }>(
+        `SELECT date_bin('15 minutes', e.timestamp, 'epoch'::timestamptz) AS quarter, f.severity, count(*) AS count
+           FROM findings f JOIN events e ON e.workspace_id = f.workspace_id AND e.id = f.event_uuid
+          WHERE f.workspace_id = $1 AND f.created_at >= $2::timestamptz - interval '9 days'
+            AND e.timestamp >= $2::timestamptz - interval '8 days' AND e.timestamp < $2::timestamptz
+          GROUP BY quarter, f.severity ORDER BY quarter, f.severity`,
+        [this.workspaceId, bounds.to_at],
+      )
       return {
         from: bounds.from_at.toISOString(),
         to: bounds.to_at.toISOString(),
         buckets: buckets.rows.map((row) => ({ timestamp: row.bucket_at.toISOString(), count: Number(row.count) })),
         sources: sources.rows.map((row) => ({ source: row.source, count: Number(row.count) })),
         severities: severities.rows.map((row) => ({ severity: row.severity, count: Number(row.count) })),
+        findingTimes: findingTimes.rows.map((row) => ({ timestamp: row.quarter.toISOString(), severity: row.severity, count: Number(row.count) })),
       }
     })
   }

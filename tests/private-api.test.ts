@@ -74,6 +74,7 @@ class FakeStore implements DataStore {
       { severity: "medium", count: 2 },
       { severity: "low", count: 0 },
     ],
+    findingTimes: [],
   };
   async ping() {
     this.calls += 1;

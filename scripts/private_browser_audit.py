@@ -35,11 +35,7 @@ def go(page, label):
     if opener.is_visible():
         opener.click()
         expect(page.locator('.workspace-app__sidebar.is-open')).to_have_count(1)
-    if label in ['Operations','Veycord AI']:
-        page.get_by_role('button',name='Settings',exact=True).click()
-        page.locator('.settings').get_by_role('button',name=label).click()
-    else:
-        nav.get_by_role('button',name=label,exact=True).click()
+    nav.get_by_role('button',name=label,exact=True).click()
     expect(page.locator('.workspace-app__sidebar.is-open')).to_have_count(0)
     expect(page.get_by_role('heading',level=1,name=label,exact=True)).to_be_visible()
 def invent(context, path, answer):
@@ -170,8 +166,8 @@ try:
         expect(rows).to_have_count(1)
         check('recent searches stay in this tab, scoped, and never in localStorage',page.evaluate("(key)=>(sessionStorage.getItem(key)||'').includes('PowerShell') && !JSON.stringify(localStorage).includes('PowerShell')",RECENT_KEY))
         go(page,'Dashboard')
-        expect(page.get_by_role('table',name='The newest stored events').locator('tbody tr')).to_have_count(6)
-        check('dashboard latest events ignore the Events page search',True)
+        expect(counts.get_by_role('button',name='8 events in 24 hours',exact=True)).to_be_visible()
+        check('dashboard counts ignore the Events page search',True)
         go(page,'Events')
         search('')
         expect(rows).to_have_count(8)

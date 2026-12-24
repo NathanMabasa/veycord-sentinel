@@ -87,8 +87,7 @@ def visit(browser, server, role='admin', width=1440):
     page.goto(BASE + '/workspace', wait_until='networkidle')
     if width < 760:
         page.get_by_role('button', name='Open navigation', exact=True).click()
-    page.get_by_role('navigation', name='Main navigation').get_by_role('button', name=re.compile('^What you watch')).click()
-    page.get_by_role('navigation', name='What you watch').get_by_role('button', name=re.compile('^Devices')).click()
+    page.get_by_role('navigation', name='Main navigation').get_by_role('button', name=re.compile('^Devices')).click()
     expect(page.get_by_role('heading', level=1, name='Devices', exact=True)).to_be_visible()
     return page
 
