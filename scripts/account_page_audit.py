@@ -62,7 +62,11 @@ with sync_playwright() as p:
     create = page.get_by_role('button', name='Create account', exact=True)
     expect(create).to_be_enabled()
     page.screenshot(path=str(output / 'signup-1440.png'))
-    check('the sign-up button is on a laptop screen without scrolling', create.bounding_box()['y'] + create.bounding_box()['height'] <= 900)
+    # Fonts differ between computers, so there must be room to spare: with wider text it still fits.
+    wider = page.add_style_tag(content='.auth-form * { letter-spacing: .02em !important; }')
+    bottom = create.bounding_box()['y'] + create.bounding_box()['height']
+    check(f'the sign-up button is on a laptop screen without scrolling ({bottom:.0f} of 900)', bottom <= 900)
+    wider.evaluate('style => style.remove()')
     check('the bot check stays hidden unless it needs a person', page.evaluate('window.__turnstile.appearance') == 'interaction-only')
     check('the bot check is bound to sign-up', page.evaluate('window.__turnstile.action') == 'signup')
     create.click()
