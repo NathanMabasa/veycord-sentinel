@@ -23,6 +23,7 @@ import type {
 } from "../server/data-model.ts";
 import { createPrivateApi } from "../server/private-api.ts";
 import { StoreQuotaError } from "../server/storage/postgres-store.ts";
+import { isEmail, parseCasePatch, parseEventQuery } from "../server/private-validation.ts";
 
 const TOKEN = "A".repeat(43);
 const CASE_ID = "00000000-0000-4000-8000-000000000001";
@@ -718,3 +719,11 @@ test("half a surrogate pair is refused, because the database can never store it"
   assert.equal((await send({ ...event, attributes: { note: "\ud800" } })).status, 400);
   assert.equal((await send({ ...event, attributes: { note: "fine \u{1f600}" } })).status, 202);
 });
+
+test('characters the database refuses are the caller\'s mistake, not an outage', () => {
+  assert.equal(isEmail('person@example.test'), true)
+  for (const email of ['a\u0000b@example.test', 'a\u200bb@example.test', 'no-at-sign', `${'a'.repeat(250)}@b.cd`, null, ['a@b.cd']]) assert.equal(isEmail(email), false)
+  for (const name of ['q', 'source', 'cursor']) assert.throws(() => parseEventQuery(new URLSearchParams({ [name]: 'a\u0000b' })))
+  assert.throws(() => parseCasePatch({ assigneeId: 'a\u0000b', version: 1 }))
+  assert.equal(parseCasePatch({ assigneeId: 'person_1', version: 1 }).assigneeId, 'person_1')
+})

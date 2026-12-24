@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import { Pool } from 'pg'
 import type { EventInput } from '../server/data-model.js'
 import { buildCountryLookup } from '../server/geo/country-lookup.js'
-import { PostgresStore, StoreNotFoundError, StoreQuotaError, StoreInputError, StorageOperationError } from '../server/storage/postgres-store.js'
+import { CaseConflictError, PostgresStore, StoreNotFoundError, StoreQuotaError, StoreInputError, StorageOperationError } from '../server/storage/postgres-store.js'
 import { exerciseCollectorIntegration } from './collector-integration.js'
 
 const execFile = promisify(execFileCallback)
@@ -299,6 +299,7 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       const caseRecord = await store.createCase({ title: 'Synthetic investigation', note: 'Fixture-only note.', findingId: findings[0].id })
       assert.equal(caseRecord.findingId, findings[0].id)
       assert.equal((await store.updateCase(caseRecord.id, { status: 'closed', version: caseRecord.version }))?.status, 'closed')
+      await assert.rejects(store.updateCase(caseRecord.id, { note: 'From an old page', version: caseRecord.version }), CaseConflictError, 'a stale save is a conflict, not an outage')
       assert.equal((await store.listCases(10)).length, 1)
       const triageAuditBefore = (await store.listAudit(100)).filter(entry => entry.action === 'finding.triaged').length
       assert.equal((await store.updateFindingStatus(findings[0].id, 'investigating'))?.status, 'investigating')

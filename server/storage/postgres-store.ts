@@ -393,7 +393,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
       return result
     } catch (cause) {
       if (inTransaction) await client.query('ROLLBACK').catch(() => {})
-      if (cause instanceof StoreInputError || cause instanceof StoreNotFoundError || cause instanceof StoreQuotaError || cause instanceof StorageOperationError || cause instanceof CollectorDeniedError) throw cause
+      if (cause instanceof StoreInputError || cause instanceof StoreNotFoundError || cause instanceof CaseConflictError || cause instanceof StoreQuotaError || cause instanceof StorageOperationError || cause instanceof CollectorDeniedError) throw cause
       throw new StorageOperationError()
     } finally {
       client.release()

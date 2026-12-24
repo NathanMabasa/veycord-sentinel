@@ -12,7 +12,7 @@ import type { CountryOf } from '../geo/country-lookup.js'
 import { parseBugReport } from './bug-report.js'
 import type { UptimeEmail } from '../data-model.js'
 import { uptimeMessage } from '../uptime/message.js'
-import { ValidationError } from '../private-validation.js'
+import { isEmail, ValidationError } from '../private-validation.js'
 import { BodyLimitError, BodyTimeoutError, readBoundedJson } from '../receiver-guard.js'
 
 const AI_FINDING = /^\/ai\/findings\/[0-9a-f-]{36}$/i
@@ -169,7 +169,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         if(!mailer||!config.turnstile)return identityError(503,'PASSWORD_RESET_UNAVAILABLE','Password recovery is not configured on this installation.')
         if(path==='/request-password-reset'){
           const email=typeof body.email==='string'?body.email.trim().toLowerCase():''
-          if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return identityError(400,'INVALID_REQUEST','Enter a valid email address.')
+          if(!isEmail(email))return identityError(400,'INVALID_REQUEST','Enter a valid email address.')
           // The client budget is the same for every address, so its 429 reveals nothing and it guards the bot check.
           // The account budget comes after the bot check, so locking one victim out of recovery costs a solved
           // challenge per request, and it answers like any other address: a 429 only confirmed accounts could reach
@@ -208,7 +208,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         let tokenEmail:unknown
         try{tokenEmail=(JSON.parse(Buffer.from(token.split('.')[1]??'','base64url').toString('utf8')) as {email?:unknown}).email}catch{tokenEmail=undefined}
         const nonce=signupNonce(request,config.origin),nonceHash=nonce?createHash('sha256').update(nonce).digest('hex'):null
-        if(typeof tokenEmail==='string'&&tokenEmail.length<=254&&!(await pool.query<{ok:boolean}>('SELECT sentinel_identity.open_signup_confirmation_allowed($1,$2) AS ok',[tokenEmail,nonceHash])).rows[0]?.ok)return identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)
+        if(isEmail(tokenEmail)&&!(await pool.query<{ok:boolean}>('SELECT sentinel_identity.open_signup_confirmation_allowed($1,$2) AS ok',[tokenEmail,nonceHash])).rows[0]?.ok)return identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)
         // No callbackURL: with one, Better Auth answers invalid tokens with a redirect instead of an error status.
         const verifyURL=new URL('/api/auth/verify-email',config.origin);verifyURL.searchParams.set('token',token)
         const confirmation={password:newPassword,nonceHash,reached:false}
@@ -230,7 +230,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         const name=typeof body.name==='string'?body.name.trim():''
         const password=typeof body.password==='string'?body.password:''
         const workspaceName=typeof body.workspaceName==='string'?body.workspaceName.trim():''
-        if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!name||name.length>100||CONTROL_CHARACTERS.test(name)||password.length<14||password.length>128)return identityError(400,'SIGNUP_INVALID','Check your name, email address and password. Passwords need 14 to 128 characters.')
+        if(!isEmail(email)||!name||name.length>100||CONTROL_CHARACTERS.test(name)||password.length<14||password.length>128)return identityError(400,'SIGNUP_INVALID','Check your name, email address and password. Passwords need 14 to 128 characters.')
         if(!workspaceName||workspaceName.length>120||CONTROL_CHARACTERS.test(workspaceName))return identityError(400,'WORKSPACE_NAME_INVALID','Enter a workspace name of up to 120 characters.')
         if(body.acceptedTerms!==TERMS_VERSION)return identityError(400,'TERMS_REQUIRED','Accept the current Terms and Privacy notice to create an account.')
         openFields={email,name,password,workspaceName}
@@ -251,7 +251,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         const email=typeof body.email==='string'?body.email.trim().toLowerCase():''
         const name=typeof body.name==='string'?body.name.trim():''
         if(!name||name.length>100||CONTROL_CHARACTERS.test(name))return identityError(400,'SIGNUP_INVALID','Enter your name, up to 100 characters.')
-        if(typeof token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(token)||!email||email.length>254)return identityError(400,'INVITE_INVALID','This invitation is invalid or expired. Ask your administrator for a new invitation.')
+        if(typeof token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(token)||!isEmail(email))return identityError(400,'INVITE_INVALID','This invitation is invalid or expired. Ask your administrator for a new invitation.')
         inviteHash=createHash('sha256').update(token).digest('hex')
         const valid=(await pool.query<{valid:boolean}>('SELECT sentinel_identity.signup_invite_valid($1,$2) AS valid',[email,inviteHash])).rows[0]?.valid
         if(!valid)return identityError(400,'INVITE_INVALID','This invitation is invalid or expired. Ask your administrator for a new invitation.')

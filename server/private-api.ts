@@ -21,6 +21,7 @@ import { listRuleCatalog } from "./detections.js";
 import { combineAttackOrigins, type CountryCount } from "./attack-origins.js";
 import { evaluateIngestBatch } from "./web-detections.js";
 import {
+  isEmail,
   isRecord,
   isUuid,
   MAX_BODY_BYTES,
@@ -573,7 +574,7 @@ export function createPrivateApi({
     })
     app.post(`${PREFIX}/team/invitations/cancel`, sameOriginMutation, rateLimit('case-write'), validateContentLength, bodyLimitMiddleware, async c => {
       const body = await parseJson(c)
-      if (!isRecord(body) || Object.keys(body).join() !== 'email' || typeof body.email !== 'string' || body.email.length > 254) throw new ValidationError()
+      if (!isRecord(body) || Object.keys(body).join() !== 'email' || !isEmail(body.email)) throw new ValidationError()
       const email = body.email
       const result = await withStore(c, () => team.cancelInvitation(c.req.raw, email))
       if (result instanceof Response) return result
@@ -597,7 +598,7 @@ export function createPrivateApi({
     const value=await parseJson(c)
     if(!value||typeof value!=='object'||Array.isArray(value))throw new ValidationError()
     const body=value as Record<string,unknown>
-    if(Object.keys(body).some(key=>!['email','role'].includes(key))||typeof body.email!=='string'||body.email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)||!['admin','analyst','viewer'].includes(String(body.role)))throw new ValidationError()
+    if(Object.keys(body).some(key=>!['email','role'].includes(key))||!isEmail(body.email)||typeof body.role!=='string'||!['admin','analyst','viewer'].includes(body.role))throw new ValidationError()
     const result=await issueInvitation(c.req.raw,{email:body.email.trim().toLowerCase(),role:body.role as 'admin'|'analyst'|'viewer'})
     if(!result)return errorResponse(c,403,'ACCESS_DENIED','A workspace administrator must verify their authenticator before creating invitations')
     if(result==='limit')return errorResponse(c,429,'INVITATION_LIMIT','This workspace has 50 pending invitations. Wait for some to be used or expire.')
