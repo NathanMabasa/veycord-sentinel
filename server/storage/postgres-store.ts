@@ -1,3 +1,4 @@
+import { HeavyReads } from './heavy-reads.js'
 import { assertDatabaseUrlParameters } from '../database-url-policy.js'
 import { CollectorDeniedError, type CollectorDecision } from '../collector-contract.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -9,7 +10,7 @@ import type {
   DetectionMatch,
   EventInput,
   IngestResult,
-  EventQuery,
+  EventCounts, EventQuery,
   PageResult,
   WorkspaceAnalytics,
   OperationsStatus,
@@ -351,6 +352,8 @@ export function makePoolOptions(connectionString: string, allowLocalInsecure: bo
 
 export class PostgresStore implements DataStore, EndpointStore, UptimeStore, UptimeSchedule, AiStore {
   private readonly pool: Pool
+  // The pool has five connections, so two always stay free for events coming in and for ordinary pages.
+  private readonly heavyReads = new HeavyReads({ total: 3, perWorkspace: 2, waiting: 60, waitMs: 3000 })
   private readonly defaultWorkspaceId: string
   private readonly identityEnabled: boolean
   private readonly countryOf: (address: string) => string | null
@@ -398,6 +401,14 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
     } finally {
       client.release()
     }
+  }
+
+  /** Takes a place first and a connection second, so waiting searches never hold connections. */
+  private heavyRead<T>(operation: (client: PoolClient) => Promise<T>): Promise<T> {
+    return this.heavyReads.run(this.workspaceId, () => this.withWorkspace(async (client) => {
+      await this.limitHeavyRead(client)
+      return operation(client)
+    }), () => new StorageOperationError())
   }
 
   private async limitHeavyRead(client: PoolClient): Promise<void> {
@@ -712,33 +723,37 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
       'SELECT public.set_failed_sign_in_threshold($1,$2) AS changed', [threshold, this.actorContext.getStore() ?? null])).rows[0]?.changed ?? false)
   }
 
-  async listEvents(query: EventQuery): Promise<PageResult<StoredEvent>> {
+  private eventConditions(query: EventQuery): { conditions: string[]; values: unknown[] } {
     if (!query || !validateInstant(query.from) || !validateInstant(query.to) || Date.parse(query.from) > Date.parse(query.to) ||
-      Date.parse(query.to) - Date.parse(query.from) > 31 * 24 * 60 * 60 * 1000 || !Number.isInteger(query.limit) || query.limit < 1 || query.limit > MAX_PAGE) {
-      throw new StoreInputError()
-    }
+      Date.parse(query.to) - Date.parse(query.from) > 31 * 24 * 60 * 60 * 1000) throw new StoreInputError()
     if (query.q !== undefined && (query.q.length === 0 || query.q.length > 120)) throw new StoreInputError()
     if (query.source !== undefined) boundedString(query.source, 'source', 128)
     if (query.severity !== undefined && !SEVERITIES.has(query.severity)) throw new StoreInputError()
+    const conditions = ['workspace_id = $1', 'timestamp >= $2::timestamptz', 'timestamp <= $3::timestamptz']
+    const values: unknown[] = [this.workspaceId, query.from, query.to]
+    if (query.source !== undefined) {
+      values.push(query.source)
+      conditions.push(`source = $${values.length}`)
+    }
+    if (query.severity !== undefined) {
+      values.push(query.severity)
+      conditions.push(`severity = $${values.length}`)
+    }
+    if (query.q !== undefined) {
+      values.push(query.q.toLowerCase())
+      conditions.push(`position($${values.length} in lower(concat_ws(' ', event, source, host, event_user, src_ip, outcome, attributes::text, raw))) > 0`)
+    }
+    return { conditions, values }
+  }
+
+  async listEvents(query: EventQuery): Promise<PageResult<StoredEvent>> {
+    const { conditions, values } = this.eventConditions(query)
+    if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > MAX_PAGE) throw new StoreInputError()
     const filters = { q: query.q ?? null, source: query.source ?? null, severity: query.severity ?? null, from: query.from, to: query.to }
     const fingerprint = createHash('sha256').update(JSON.stringify(filters)).digest('base64url')
     const cursor = decodeCursor(query.cursor, fingerprint)
-    return this.withWorkspace(async (client) => {
-      if (query.q !== undefined) await this.limitHeavyRead(client)
-      const conditions = ['workspace_id = $1', 'timestamp >= $2::timestamptz', 'timestamp <= $3::timestamptz']
-      const values: unknown[] = [this.workspaceId, query.from, query.to]
-      if (query.source !== undefined) {
-        values.push(query.source)
-        conditions.push(`source = $${values.length}`)
-      }
-      if (query.severity !== undefined) {
-        values.push(query.severity)
-        conditions.push(`severity = $${values.length}`)
-      }
-      if (query.q !== undefined) {
-        values.push(query.q.toLowerCase())
-        conditions.push(`position($${values.length} in lower(concat_ws(' ', event, source, host, event_user, src_ip, outcome, attributes::text, raw))) > 0`)
-      }
+    const read = <T>(operation: (client: PoolClient) => Promise<T>) => query.q === undefined ? this.withWorkspace(operation) : this.heavyRead(operation)
+    return read(async (client) => {
       if (cursor) {
         values.push(cursor.timestamp, cursor.id)
         conditions.push(`(timestamp, id) < ($${values.length - 1}::timestamptz, $${values.length}::uuid)`)
@@ -756,6 +771,32 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
       return {
         data: rows.map(eventFromRow),
         nextCursor: hasMore && last ? encodeCursor(last.timestamp, last.id, fingerprint) : null,
+      }
+    })
+  }
+
+  /** Unlike the list, this reads every match, so it always runs under the shorter time limit. */
+  async countEvents(query: EventQuery): Promise<EventCounts> {
+    const { conditions, values } = this.eventConditions(query)
+    const from = Date.parse(query.from)
+    const span = Math.max(1, Date.parse(query.to) - from)
+    const hours = span / 3_600_000
+    const slices = hours <= 1 ? 30 : hours <= 24 ? 24 : hours <= 168 ? 28 : 30
+    values.push(slices, span)
+    const [sliceValue, spanValue] = [`$${values.length - 1}::int`, `$${values.length}::bigint`]
+    return this.heavyRead(async (client) => {
+      // The end of the range is included, so an event exactly there belongs to the last slice.
+      const result = await client.query<{ slice: number; count: string }>(
+        `SELECT least(${sliceValue} - 1, floor(extract(epoch FROM timestamp - $2::timestamptz) * 1000 * ${sliceValue} / ${spanValue}))::int AS slice, count(*) AS count
+           FROM events WHERE ${conditions.join(' AND ')} GROUP BY 1`,
+        values,
+      )
+      const counts = new Map(result.rows.map((row) => [row.slice, Number(row.count)]))
+      return {
+        from: query.from,
+        to: query.to,
+        total: [...counts.values()].reduce((sum, count) => sum + count, 0),
+        buckets: Array.from({ length: slices }, (_, index) => ({ timestamp: new Date(from + Math.floor(span * index / slices)).toISOString(), count: counts.get(index) ?? 0 })),
       }
     })
   }
@@ -878,8 +919,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
   }
 
   async attackOrigins(): Promise<{ country: string; count: number }[]> {
-    return this.withWorkspace(async (client) => {
-      await this.limitHeavyRead(client)
+    return this.heavyRead(async (client) => {
       // "Attack-like" is deliberately narrow and explainable: a source rated it high or medium, or reported a
       // refused outcome. Bounded by the partial index, the 7-day window and the workspace event cap.
       const result = await client.query<{ country: string; count: string }>(
@@ -1056,8 +1096,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
   }
 
   async listEndpoints(): Promise<Endpoint[]> {
-    return this.withWorkspace(async client => {
-      await this.limitHeavyRead(client)
+    return this.heavyRead(async (client) => {
       const result = await client.query<{ id: string; host_name: string; platform: Endpoint['platform']; os_version: string; agent_version: string; status: Endpoint['status']; enrolled_at: Date; approved_at: Date | null; revoked_at: Date | null; last_seen_at: Date | null; dropped_events: string; health_reason: Endpoint['cause']; health_reported_at: Date | null; last_record_at: Date | null; last_started_at: Date | null; records_last_day: number }>(
         `SELECT d.id,host_name,platform,os_version,agent_version,status,enrolled_at,approved_at,revoked_at,last_seen_at,dropped_events,health_reason,health_reported_at,
                 newest.received_at AS last_record_at, newest.started_at AS last_started_at,
@@ -1260,8 +1299,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
   }
 
   async aiBriefingItems(): Promise<BriefingItem[]> {
-    return this.withWorkspace(async client => {
-      await this.limitHeavyRead(client)
+    return this.heavyRead(async (client) => {
       const rows = (await client.query<Omit<BriefingItem, 'at'> & { at: Date }>(
         `(SELECT 'finding' AS kind, f.id::text AS id, f.name::text AS title, f.severity::text AS severity, e.source::text AS source, e.timestamp AS at, false AS ongoing
             FROM findings f JOIN events e ON e.workspace_id=f.workspace_id AND e.id=f.event_uuid WHERE f.workspace_id=$1 AND f.status<>'resolved' AND e.received_at > now() - interval '7 days'
@@ -1320,8 +1358,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
   }
 
   async operations(): Promise<OperationsStatus> {
-    return this.withWorkspace(async (client) => {
-      await this.limitHeavyRead(client)
+    return this.heavyRead(async (client) => {
       const result = await client.query<{
         max_events: string
         max_event_bytes: string

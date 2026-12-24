@@ -1,0 +1,64 @@
+import type { StoredFinding } from '../../../../server/data-model'
+import { inSentence, when } from '../when'
+
+export type BriefInput = {
+  findings: Pick<StoredFinding, 'id' | 'name' | 'severity' | 'status' | 'timestamp'>[]
+  /** Everything stored. Only the newest findings are loaded, so a larger number means some were not looked at. */
+  findingTotal: number
+  sitesDown: string[]
+  devicesWaiting: string[]
+  /** Checks that are still running or failed. "All clear" must never be claimed for something nobody looked at. */
+  loading: string[]
+  failed: string[]
+  /** Apps with a key that sent nothing in 24 hours. */
+  quietApps: string[]
+  /** The newest refresh failed, so everything here may be old. */
+  outdated: boolean
+  eventsToday: number | null
+  latestEventAt: string | null
+  now: number
+}
+export type Brief = {
+  title: string
+  detail: string
+  action: { label: string; open: 'finding' | 'findings' | 'uptime' | 'devices' | 'sources' | 'start'; id?: string } | null
+}
+
+const WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine']
+const RANK = { high: 0, medium: 1, low: 2 } as const
+const join = (items: string[]) => items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : items[0]
+
+/** Most serious first, then newest. */
+export function openFindings<T extends Pick<StoredFinding, 'severity' | 'status' | 'timestamp'>>(findings: T[]): T[] {
+  return findings.filter(item => item.status !== 'resolved').sort((a, b) => RANK[a.severity] - RANK[b.severity] || Date.parse(b.timestamp) - Date.parse(a.timestamp))
+}
+
+export function writeBrief(input: BriefInput): Brief {
+  const open = openFindings(input.findings)
+  const urgent = open.filter(item => item.severity === 'high')
+  const things = urgent.length + input.sitesDown.length + input.devicesWaiting.length
+  if (things > 0) {
+    const title = `${WORDS[things] ?? things} ${things === 1 ? 'thing needs' : 'things need'} you today.`
+    const label = things === 1 ? 'Review it' : 'Review the first one'
+    if (urgent[0]) return { title, detail: `Start with “${urgent[0].name}”.`, action: { label, open: 'finding', id: urgent[0].id } }
+    if (input.sitesDown[0]) return { title, detail: `Start with ${input.sitesDown[0]}, which is down.`, action: { label, open: 'uptime' } }
+    return { title, detail: `Start with the device ${input.devicesWaiting[0]}.`, action: { label, open: 'devices' } }
+  }
+  const caveats = [
+    input.outdated ? 'The last update failed, so this may be out of date.' : '',
+    input.failed.length ? `Your ${join(input.failed)} could not be checked.` : '',
+    input.quietApps.length && input.eventsToday !== 0 ? `${input.quietApps.length > 3 ? `${input.quietApps.length} apps` : join(input.quietApps)} sent nothing in the last 24 hours.` : '',
+    input.loading.length ? `Still checking your ${join(input.loading)}.` : '',
+    input.findingTotal > input.findings.length ? `Only the latest ${input.findings.length} findings were looked at.` : '',
+  ].filter(Boolean).join(' ')
+  if (open.length) return {
+    title: 'Nothing urgent right now.',
+    detail: `${open.length === 1 ? 'One finding' : `${WORDS[open.length] ?? open.length} findings`} can wait until you have time.${caveats ? ` ${caveats}` : ''}`,
+    action: { label: 'Open findings', open: 'findings' },
+  }
+  if (!input.latestEventAt) return { title: 'Nothing is connected yet.', detail: 'Connect an app and its events will show up here.', action: { label: 'Connect an app', open: 'start' } }
+  // Silence is not safety: an app that stopped sending looks exactly like a peaceful day.
+  if (input.eventsToday === 0) return { title: 'It has gone quiet.', detail: `No events in the last 24 hours. The last one was ${inSentence(when(input.latestEventAt, input.now))}. Check that your apps are still sending.`, action: { label: 'Check your apps', open: 'sources' } }
+  if (caveats || input.eventsToday === null) return { title: 'Nothing needs you in what could be checked.', detail: caveats || 'Your recent events could not be counted.', action: null }
+  return { title: 'Nothing needs you today.', detail: `Last event: ${inSentence(when(input.latestEventAt, input.now))}.`, action: null }
+}

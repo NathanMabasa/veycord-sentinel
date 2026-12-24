@@ -244,3 +244,13 @@ The active dashboard pass prioritizes unresolved findings and bounded source del
 ## Product-led dark public website (2026-12-20, supersedes earlier public-site rules)
 
 Owner direction: the public site should feel alive and product-led, with Neon and Vercel as register references only. It uses a flat near-black canvas with no gradients, Veycord orange as the only accent, two-tone headings instead of eyebrow labels, and synthetic product panels as the main visuals: a live event rail with a Pause control and a keyboard-accessible product tour. A light enterprise pass was built and rejected the same day as too text-heavy and bland. The light rules are not kept. Public styles are scoped to `.site-public`; the private application keeps its own styles. See `DESIGN.md` (Public website direction) and decision D-050.
+
+## Calm workspace (2026-12-24, supersedes the private workspace layouts above)
+
+Owner direction: keep the tables, and make the workspace less overwhelming. References are the findings queue, timeline and side panel of [Splunk Enterprise Security](https://help.splunk.com/en/splunk-enterprise-security-8/user-guide/8.0/mission-control/overview-of-mission-control-in-splunk-enterprise-security) and the search bar, histogram and message list of [Graylog](https://docs.graylog.org/en/4.0/pages/searching/widgets.html). Only the reading order is borrowed, not their appearance.
+
+- **Menu:** Dashboard, Findings, Events, Cases, What you watch, Reports. Sources, Uptime and Devices are tabs of What you watch. AI, Operations and Bug reports open from Settings, and Review a URL opens from Events. Get started shows until something is connected.
+- **Lists:** one plain table style without boxes. Choosing a row opens its details beside the list, or over the full screen when there is no room beside it. Findings are ordered most serious first, then newest.
+- **Search:** one search box, a time range and a Filter button. The chart and the exact count always answer the same question as the list, through `/event-counts`. Choosing a bar narrows the time range. Choosing a host, person or address in the details searches for it.
+- **Words and times:** the dashboard headline says what needs attention. It says "Nothing needs you today" only when every check behind it has loaded, and always shows when the last event arrived. Lists use short times, and details show the full time.
+- **Colour:** red and yellow only mark something that needs attention, always with words. Orange is for the main button and links.

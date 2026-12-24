@@ -1,247 +1,149 @@
-import { useRef, useState, type PointerEvent } from 'react'
-import { ArrowDownRight, ArrowUpRight, BriefcaseBusiness, CheckCheck, CircleCheck, Database, Eye, Radio } from 'lucide-react'
-import type { SourceHealth, StoredCase, StoredEvent, StoredFinding, StoreSummary, WorkspaceAnalytics } from '../../../../server/data-model'
-import type { AttackOrigins } from '../../../../server/attack-origins'
-import AttackMap from './AttackMap'
-import { AttackMatrix, CommandBar, LiveEvents, TopEntities } from './SiemPanels'
-import type { RuleSummary } from './mitre'
-import { gaugeArc, halfOverHalf, monotonePath, niceMaximum } from './charts'
-import { useEntrance } from './useEntrance'
-import './overview.css'
+import { useEffect, type ReactNode } from 'react'
+import type { SourceHealth, StoredEvent, StoredFinding, StoreSummary, WorkspaceAnalytics } from '../../../../server/data-model'
+import { ago, needsAttention, visible, type DeviceList } from '../devices'
+import { getFindingGuidance } from '../finding-guidance'
+import { usePreferences } from '../preferences'
+import { duration, isStale, shortAddress, type Uptime } from '../uptime'
+import ShortTime from '../ShortTime'
+import { when } from '../when'
+import { openFindings, writeBrief } from './brief'
+import EventChart, { type Marks } from './EventChart'
 
-type View = 'events' | 'findings' | 'cases' | 'sources'
+export type OverviewTarget = 'events' | 'findings' | 'cases' | 'sources' | 'uptime' | 'devices' | 'start' | 'coverage' | 'ai'
 type SourceState = { enabled: boolean; windowHours: number; sources: SourceHealth[] } | null
+type Watched = { key: string; name: string; kind: 'App' | 'Website' | 'Device'; text: string; state: 'bad' | 'warn' | 'ok'; open: 'sources' | 'uptime' | 'devices' }
 
-const SEVERITIES = ['high', 'medium', 'low'] as const
-const severityLabel = (value: string) => value.slice(0, 1).toUpperCase() + value.slice(1)
-const dateTime = (value: string | null) => {
-  if (!value) return 'No events yet'
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? 'Unknown' : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
-}
-const utc = (value: string, options: Intl.DateTimeFormatOptions) => {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? 'Unknown' : new Intl.DateTimeFormat(undefined, { ...options, timeZone: 'UTC' }).format(date)
+const AUTO_REFRESH_MS = 60_000
+const SHOWN = 6
+const RANK = { high: 3, medium: 2, low: 1 } as const
+const ORDER = { bad: 0, warn: 1, ok: 2 } as const
+export const isBad = (outcome: string | undefined) => /fail|denied|block|reject|refus/i.test(outcome ?? '')
+export const severityName = (value: string) => value.slice(0, 1).toUpperCase() + value.slice(1)
+
+function watched(sources: SourceHealth[], uptime: Uptime, devices: DeviceList, now: number): Watched[] {
+  const apps = sources.map((item): Watched => {
+    const ended = item.credentialStatus === 'expired' || item.credentialStatus === 'revoked'
+    return { key: `app-${item.source}`, name: item.source, kind: 'App', open: 'sources', state: item.eventsLast24Hours ? 'ok' : 'warn',
+      text: item.eventsLast24Hours ? `${item.eventsLast24Hours.toLocaleString()} today` : ended ? `Key ${item.credentialStatus}` : 'Nothing in 24 hours' }
+  })
+  const sites = (uptime.data?.enabled ? uptime.data.monitors : []).map((item): Watched => {
+    const outage = item.outages.find(entry => !entry.endedAt)
+    const stale = isStale(item, now)
+    return { key: item.id, name: shortAddress(item), kind: 'Website', open: 'uptime', state: item.state === 'down' ? 'bad' : stale || item.state === 'failing' ? 'warn' : 'ok',
+      text: item.state === 'down' ? `Down${outage ? ` for ${duration(outage.startedAt, now)}` : ''}` : stale ? 'Not checked lately' : item.state === 'failing' ? 'Checking again' : item.state === 'waiting' ? 'First check soon' : `Up${item.lastMs === null ? '' : `, ${item.lastMs} ms`}` }
+  })
+  const machines = devices.devices.filter(item => item.condition !== 'revoked').map((item): Watched => ({
+    key: item.id, name: visible(item.hostName), kind: 'Device', open: 'devices', state: needsAttention(item) ? 'warn' : 'ok',
+    text: item.condition === 'waiting' ? 'Waiting for approval' : item.condition === 'no_records' ? 'No records arriving' : item.lastSeenAt ? `Seen ${ago(item.lastSeenAt, now)}` : 'Not seen yet',
+  }))
+  return [...apps, ...sites, ...machines].sort((a, b) => ORDER[a.state] - ORDER[b.state])
 }
 
-export default function WorkspaceOverview(props: {
+export default function WorkspaceOverview({ summary, findings, sourceHealth, sourceHealthError, analytics, analyticsError, events, uptime, devices, admin, briefing, updatedAt, outdated, refreshing, reminders, onNavigate, onToday, onFinding, onEvent, onPick, onRefresh }: {
   summary: StoreSummary | null
   findings: StoredFinding[]
   sourceHealth: SourceState
   sourceHealthError: boolean
   analytics: WorkspaceAnalytics | null
   analyticsError: boolean
-  origins: AttackOrigins | null
-  originsError: boolean
-  cases: StoredCase[]
   events: StoredEvent[]
-  rules: RuleSummary[]
+  uptime: Uptime
+  devices: DeviceList
+  admin: boolean
+  briefing: boolean
   updatedAt: string | null
+  outdated: boolean
   refreshing: boolean
-  ready: boolean
-  onNavigate?: (view: View) => void
-  canTriage?: boolean
-  triaging?: string | null
-  onTriage?: (finding: StoredFinding, status: StoredFinding['status']) => void
-  onSearch?: (query: string, severity?: string) => void
-  onRefresh?: (quiet: boolean) => void
+  reminders: ReactNode
+  onNavigate: (view: OverviewTarget) => void
+  onToday: () => void
+  onFinding: (id: string) => void
+  onEvent: (event: StoredEvent) => void
+  onPick: (from: string, to: string) => void
+  onRefresh: (quiet: boolean) => void
 }) {
-  const { summary, findings, sourceHealth, sourceHealthError, analytics, analyticsError, origins, originsError, cases, events, rules, updatedAt, refreshing, ready, onNavigate, canTriage, triaging, onTriage, onSearch, onRefresh } = props
-  const root = useRef<HTMLDivElement>(null)
-  useEntrance(root, ready)
+  const [preferences] = usePreferences()
+  useEffect(() => {
+    if (!preferences.autoRefresh) return
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') onRefresh(true) }, AUTO_REFRESH_MS)
+    return () => window.clearInterval(timer)
+  }, [preferences.autoRefresh, onRefresh])
 
-  const rank: Record<string, number> = { high: 0, medium: 1, low: 2 }
-  const attention = findings.filter(item => item.status !== 'resolved')
-    .sort((a, b) => rank[a.severity] - rank[b.severity] || Date.parse(b.timestamp) - Date.parse(a.timestamp))
-  const tally = SEVERITIES.map(severity => ({ severity, count: attention.filter(item => item.severity === severity).length }))
-  const [focus, setFocus] = useState<typeof SEVERITIES[number] | null>(null)
-  const shown = focus ? attention.filter(item => item.severity === focus) : attention
-  const openCases = cases.filter(item => item.status === 'open').sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-
+  const now = Date.now()
+  const open = openFindings(findings)
   const sources = sourceHealth?.sources ?? []
-  const activeSources = sources.filter(item => item.eventsLast24Hours > 0).length
-  const counts = analytics?.buckets.map(bucket => bucket.count) ?? []
-  const dayTotal = counts.reduce((sum, value) => sum + value, 0)
-  const trend = halfOverHalf(counts)
+  const down = uptime.data?.enabled ? uptime.data.monitors.filter(item => item.state === 'down') : []
+  const eventsToday = analytics ? analytics.buckets.reduce((sum, bucket) => sum + bucket.count, 0) : null
+  const brief = writeBrief({
+    findings, findingTotal: summary?.findingCount ?? findings.length, sitesDown: down.map(shortAddress),
+    // Approving and repairing devices is administrator work, so only they are asked to act on one.
+    devicesWaiting: admin ? devices.devices.filter(needsAttention).map(item => visible(item.hostName)) : [],
+    loading: [...(uptime.data || uptime.problem ? [] : ['websites']), ...(devices.state === 'loading' ? ['devices'] : [])],
+    failed: [...(sourceHealthError ? ['apps'] : []), ...(uptime.problem || (uptime.data?.enabled && uptime.data.monitors.some(item => isStale(item, now))) ? ['websites'] : []), ...(devices.problem ? ['devices'] : [])],
+    quietApps: sources.filter(item => !item.eventsLast24Hours && (item.credentialStatus === 'active' || item.credentialStatus === 'expired')).map(item => item.source), outdated,
+    eventsToday, latestEventAt: summary?.latestEventAt ?? null, now,
+  })
+  const things = watched(sources, uptime, devices, now)
+  const latest = [...events].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)).slice(0, SHOWN)
 
-  return <div className="overview" ref={root}>
-    <CommandBar updatedAt={updatedAt} refreshing={refreshing} sources={sourceHealthError || !sourceHealth?.enabled ? null : sources} onSearch={onSearch} onRefresh={onRefresh} />
-    <section className="overview-kpis" aria-label="Workspace counts">
-      <button type="button" className="overview-kpi" data-entrance="panel" disabled={!onNavigate} onClick={() => onNavigate?.('events')} aria-label={`Events in the last 24 hours: ${analytics ? dayTotal : 'unavailable'}. View events.`}>
-        <span>Events (24 h)</span>
-        <strong>{analytics ? dayTotal.toLocaleString() : <em>Unavailable</em>}</strong>
-        {analytics && <Spark counts={counts} />}
-        {analytics && trend.percent !== null
-          ? <small className={`overview-trend ${trend.percent > 0 ? 'is-up' : trend.percent < 0 ? 'is-down' : ''}`}>{trend.percent > 0 ? <ArrowUpRight size={13} aria-hidden="true" /> : trend.percent < 0 ? <ArrowDownRight size={13} aria-hidden="true" /> : null}{trend.percent > 0 ? '+' : ''}{trend.percent}% vs prior 12 h</small>
-          : <small>&nbsp;</small>}
-      </button>
-      <button type="button" className="overview-kpi" data-entrance="panel" disabled={!onNavigate} onClick={() => onNavigate?.('findings')} aria-label={`${attention.length} unresolved findings loaded. View findings.`}>
-        <span>Unresolved findings</span>
-        <strong>{attention.length.toLocaleString()}</strong>
-        <small>{summary ? `${summary.findingCount.toLocaleString()} total` : '\u00a0'}</small>
-      </button>
-      <button type="button" className="overview-kpi" data-entrance="panel" disabled={!onNavigate} onClick={() => onNavigate?.('cases')} aria-label={`${summary?.openCaseCount ?? 'Unknown'} cases in progress. View cases.`}>
-        <span>Open cases</span>
-        <strong>{summary?.openCaseCount?.toLocaleString() ?? <em>Unavailable</em>}</strong>
-        <small>&nbsp;</small>
-      </button>
-      <button type="button" className="overview-kpi" data-entrance="panel" disabled={!onNavigate} onClick={() => onNavigate?.('events')} aria-label={`Most recent event: ${summary ? dateTime(summary.latestEventAt) : 'unavailable'}. View events.`}>
-        <span>Last event</span>
-        <strong className="is-date">{summary ? dateTime(summary.latestEventAt) : <em>Unavailable</em>}</strong>
-        <small>{summary ? `${summary.eventCount.toLocaleString()} stored` : '\u00a0'}</small>
-      </button>
-    </section>
-
-    <div className="overview__priority">
-      <section className="overview-card overview-review" data-entrance="panel" aria-labelledby="overview-review-title">
-        <header className="overview-card__head">
-          <h2 id="overview-review-title">Needs review</h2>
-          {onNavigate && <button type="button" className="overview-more" onClick={() => onNavigate('findings')}>All findings</button>}
-        </header>
-        <div className="overview-tally" role="group" aria-label="Show unresolved findings by severity">
-          {tally.map(item => <button type="button" key={item.severity} className={`is-${item.severity}`} aria-pressed={focus === item.severity} disabled={item.count === 0} onClick={() => setFocus(current => current === item.severity ? null : item.severity)}>
-            <strong>{item.count.toLocaleString()}</strong><span>{severityLabel(item.severity)}</span>
-          </button>)}
-        </div>
-        {attention.length ? <ul className="overview-review__list" aria-label={focus ? `${severityLabel(focus)} findings` : 'Most serious findings'}>
-          {shown.slice(0, 5).map(finding => <li key={finding.id}>
-            <span className={`overview-severity is-${finding.severity}`}>{severityLabel(finding.severity)}</span>
-            <div><strong>{finding.name}</strong><span>{finding.reason}</span></div>
-            <div className="overview-review__side"><time dateTime={finding.timestamp}>{dateTime(finding.timestamp)}</time>
-              {onTriage && canTriage && <span className="overview-triage">
-                {finding.status === 'new' ? <button type="button" title="Start investigating" disabled={refreshing || (triaging !== null && triaging !== undefined)} onClick={() => onTriage(finding, 'investigating')}><Eye size={14} aria-hidden="true" /><span className="sr-only">Start investigating: {finding.name}</span></button>
-                  : <em>Investigating</em>}
-                <button type="button" title="Resolve" disabled={refreshing || (triaging !== null && triaging !== undefined)} onClick={() => onTriage(finding, 'resolved')}><CheckCheck size={14} aria-hidden="true" /><span className="sr-only">Resolve: {finding.name}</span></button>
-              </span>}
-            </div>
-          </li>)}
-        </ul> : <div className="overview-clear"><CircleCheck size={22} aria-hidden="true" /><p><strong>{findings.length ? 'All clear' : 'No findings yet'}</strong><span>{findings.length ? 'Every loaded finding is resolved.' : 'They appear when events match a detection rule.'}</span></p></div>}
-        {(focus || attention.length > 5) && <footer className="overview-card__foot">
-          {focus ? <button type="button" className="overview-link" onClick={() => setFocus(null)}>Show all severities</button>
-            : <p className="overview-footnote">5 of {attention.length.toLocaleString()} shown</p>}
-        </footer>}
-      </section>
-
-      <section className="overview-card overview-sources" data-entrance="panel" aria-labelledby="overview-sources-title">
-        <header className="overview-card__head">
-          <h2 id="overview-sources-title">Sources</h2>
-          <span className="overview-meta">24 h</span>
-          {onNavigate && <button type="button" className="overview-more" onClick={() => onNavigate('sources')}>All</button>}
-        </header>
-        {sourceHealthError ? <p className="overview-empty" role="status">Source activity could not be loaded. Refresh to try again.</p>
-          : !sourceHealth?.enabled ? <div className="overview-quiet"><Database size={19} aria-hidden="true" /><p>Event receiving is switched off on this installation. <a href="/account#connections">Review connection settings</a></p></div>
-          : !sources.length ? <div className="overview-quiet"><Database size={19} aria-hidden="true" /><p>No sources are registered yet. <a href="/account#connections">Set up your first connection</a></p></div>
-          : <>
-            <figure className="overview-gauge" aria-label={`${activeSources} of ${sources.length} ${sources.length === 1 ? 'source' : 'sources'} sent events in the last 24 hours`}>
-              <svg viewBox="0 0 200 116" aria-hidden="true">
-                <path d={gaugeArc(1, 80, 100, 100)} className="overview-gauge__track" />
-                {activeSources > 0 && <path d={gaugeArc(activeSources / sources.length, 80, 100, 100)} className="overview-gauge__value" data-entrance="line" />}
-              </svg>
-              <figcaption><strong>{activeSources}<span> of {sources.length}</span></strong><small>sent events</small></figcaption>
-            </figure>
-            <ul className="overview-sources__list">
-              {sources.slice(0, 4).map(item => {
-                const state = item.eventsLast24Hours > 0 ? 'active' : item.credentialStatus === 'active' || item.credentialStatus === 'unmanaged' ? 'quiet' : item.credentialStatus
-                const label = state === 'active' ? 'Sending' : state === 'quiet' ? 'Quiet' : state === 'expired' ? 'Key expired' : 'Key revoked'
-                return <li key={item.source}>
-                  <Radio size={15} aria-hidden="true" />
-                  <div><strong>{item.source}</strong><span>{item.eventsLast24Hours.toLocaleString()} {item.eventsLast24Hours === 1 ? 'event' : 'events'}{item.lastReceivedAt ? `, last ${dateTime(item.lastReceivedAt)}` : ''}</span></div>
-                  <span className={`overview-status is-${state}`}>{label}</span>
-                </li>
-              })}
-            </ul>
-          </>}
-      </section>
-    </div>
-
-
-    <div className="overview__investigate">
-      <LiveEvents events={events} onSearch={onSearch} onNavigate={onNavigate ? () => onNavigate('events') : undefined} />
-      <TopEntities events={events} findings={findings} onSearch={onSearch} />
-    </div>
-
-    <div className="overview__trends">
-      <ActivityChart analytics={analytics} error={analyticsError} />
-    <section className="overview-card overview-cases" data-entrance="panel" aria-labelledby="overview-cases-title">
-      <header className="overview-card__head">
-        <h2 id="overview-cases-title">Open cases</h2>
-        {onNavigate && <button type="button" className="overview-more" onClick={() => onNavigate('cases')}>All</button>}
-      </header>
-      {openCases.length ? <ul className="overview-cases__list">
-        {openCases.slice(0, 4).map(item => <li key={item.id}><BriefcaseBusiness size={16} aria-hidden="true" /><div><strong>{item.title}</strong><span>Updated {dateTime(item.updatedAt)}{item.assigneeName ? `, ${item.assigneeName}` : ''}</span></div><span className="overview-status is-open">Open</span></li>)}
-      </ul> : <p className="overview-empty">No open cases.</p>}
-    </section>
-    </div>
-
-    <AttackMatrix rules={rules} findings={findings} onNavigate={onNavigate ? () => onNavigate('findings') : undefined} />
-
-    <AttackMap origins={origins} error={originsError} />
-  </div>
-}
-
-function ActivityChart({ analytics, error }: { analytics: WorkspaceAnalytics | null; error: boolean }) {
-  const width = 720, height = 220, left = 40, right = 12, top = 16, bottom = 30
-  const buckets = analytics?.buckets ?? []
-  const peak = Math.max(0, ...buckets.map(bucket => bucket.count))
-  const maximum = niceMaximum(peak)
-  const step = buckets.length > 1 ? (width - left - right) / (buckets.length - 1) : 0
-  const points = buckets.map((bucket, index) => ({ x: left + index * step, y: top + (1 - bucket.count / maximum) * (height - top - bottom) }))
-  const line = monotonePath(points)
-  const area = points.length ? `${line}L${points[points.length - 1].x},${height - bottom}L${points[0].x},${height - bottom}Z` : ''
-  const ticks = [0, 0.5, 1].map(fraction => ({ value: Math.round(maximum * fraction), y: top + (1 - fraction) * (height - top - bottom) }))
-  const [hover, setHover] = useState<number | null>(null)
-  function track(event: PointerEvent<SVGSVGElement>) {
-    if (!points.length) return
-    const box = event.currentTarget.getBoundingClientRect()
-    const x = ((event.clientX - box.left) / box.width) * width
-    setHover(Math.min(points.length - 1, Math.max(0, Math.round((x - left) / (step || 1)))))
+  const marks: Marks = {}
+  if (analytics) for (const finding of open) {
+    const at = Date.parse(finding.timestamp)
+    if (at < Date.parse(analytics.from) || at >= Date.parse(analytics.to)) continue
+    const index = analytics.buckets.filter(bucket => Date.parse(bucket.timestamp) <= at).length - 1
+    const current = marks[index]
+    marks[index] = { count: (current?.count ?? 0) + 1, worst: current && RANK[current.worst] >= RANK[finding.severity] ? current.worst : finding.severity }
   }
-  const hovered = hover === null ? null : { point: points[hover], bucket: buckets[hover] }
 
-  return <section className="overview-card overview-activity" data-entrance="panel" aria-labelledby="private-analytics-title">
-    <header className="overview-card__head">
-      <h2 id="private-analytics-title">Events per hour</h2>
-      <span className="overview-meta">{analytics ? `Peak ${peak.toLocaleString()} an hour, ` : ''}UTC</span>
-    </header>
-    {!analytics ? <p className="overview-empty" role={error ? 'alert' : 'status'}>{error ? 'Event activity could not be loaded. Refresh the workspace to try again.' : 'Loading event activity…'}</p> : <>
-      {peak === 0 && <p className="overview-empty">No stored events in this 24-hour window.</p>}
-      <figure className="overview-activity__figure">
-        <div className="overview-activity__canvas">
-        <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-labelledby="overview-activity-svg-title overview-activity-svg-desc" preserveAspectRatio="xMidYMid meet" onPointerMove={track} onPointerLeave={() => setHover(null)}>
-          <title id="overview-activity-svg-title">Events per hour</title>
-          <desc id="overview-activity-svg-desc">{`A line chart of stored events per hour from ${utc(analytics.from, { dateStyle: 'medium', timeStyle: 'short' })} to ${utc(analytics.to, { dateStyle: 'medium', timeStyle: 'short' })} UTC. The peak is ${peak} events in an hour.`}</desc>
-          {ticks.map(tick => <g key={tick.y}><line x1={left} x2={width - right} y1={tick.y} y2={tick.y} className="overview-activity__grid" /><text x={left - 8} y={tick.y + 4} textAnchor="end" className="overview-activity__tick">{tick.value}</text></g>)}
-          {area && <path d={area} className="overview-activity__area" data-entrance="fill" />}
-          {line && <path d={line} className="overview-activity__line" data-entrance="line" vectorEffect="non-scaling-stroke" />}
-          {hovered && <g aria-hidden="true">
-            <line x1={hovered.point.x} x2={hovered.point.x} y1={top} y2={height - bottom} className="overview-activity__cursor" />
-            <circle cx={hovered.point.x} cy={hovered.point.y} r={6} className="overview-activity__dot" />
-          </g>}
-          <rect x={left} y={top} width={width - left - right} height={height - top - bottom} fill="transparent" />
-        </svg>
-        {hovered && <div className={`overview-activity__tip${hovered.point.x > width * 0.75 ? ' is-left' : ''}`} style={{ left: `${(hovered.point.x / width) * 100}%`, top: `${(hovered.point.y / height) * 100}%` }} aria-hidden="true">
-          <strong>{hovered.bucket.count.toLocaleString()} {hovered.bucket.count === 1 ? 'event' : 'events'}</strong>
-          <span>{utc(hovered.bucket.timestamp, { weekday: 'short', hour: '2-digit', minute: '2-digit' })} UTC</span>
-        </div>}
-        </div>
-        <div className="overview-activity__axis" aria-hidden="true">
-          <span>{utc(analytics.from, { hour: '2-digit', minute: '2-digit' })}</span>
-          <span>{buckets[12] ? utc(buckets[12].timestamp, { hour: '2-digit', minute: '2-digit' }) : ''}</span>
-          <span>{utc(analytics.to, { hour: '2-digit', minute: '2-digit' })} UTC</span>
-        </div>
-      </figure>
-      <details className="overview-details"><summary>Hourly counts (UTC)</summary>
-        <ol className="overview-hourly" aria-label="Hourly event counts, timestamps in UTC" tabIndex={0}>
-          {buckets.map((bucket, index) => <li key={`${bucket.timestamp}-${index}`}><time dateTime={bucket.timestamp}>{utc(bucket.timestamp, { dateStyle: 'medium', timeStyle: 'short' })}</time><span>{bucket.count.toLocaleString()} {bucket.count === 1 ? 'event' : 'events'}</span></li>)}
-        </ol>
-      </details>
-    </>}
-  </section>
-}
+  const action = brief.action && (brief.action.open !== 'start' || admin) ? brief.action : null
+  const facts: [string, string, OverviewTarget][] = [
+    [eventsToday === null ? 'Unknown' : eventsToday.toLocaleString(), 'events in 24 hours', 'events'],
+    [open.length.toLocaleString(), open.length === 1 ? 'finding open' : 'findings open', 'findings'],
+    ...(down.length ? [[String(down.length), down.length === 1 ? 'website down' : 'websites down', 'uptime'] as [string, string, OverviewTarget]] : []),
+    [summary?.openCaseCount.toLocaleString() ?? 'Unknown', summary?.openCaseCount === 1 ? 'case in progress' : 'cases in progress', 'cases'],
+  ]
 
-function Spark({ counts }: { counts: number[] }) {
-  const peak = Math.max(1, ...counts)
-  return <svg className="overview-spark" viewBox={`0 0 ${counts.length * 6} 28`} aria-hidden="true" preserveAspectRatio="none">
-    {counts.map((count, index) => <rect key={index} data-entrance="bar" x={index * 6} y={28 - Math.max(2, (count / peak) * 28)} width={4} height={Math.max(2, (count / peak) * 28)} rx={1} className={index >= counts.length / 2 ? 'is-recent' : ''} />)}
-  </svg>
+  return <div className="wk-dash">
+    <section className="wk-brief" aria-label="Today">
+      <div><h2>{brief.title} <span>{brief.detail}</span></h2>
+        <ul className="wk-facts" aria-label="Workspace counts">{facts.map(([count, label, view]) => <li key={label}><button type="button" onClick={() => { if (view === 'events') onToday(); else onNavigate(view) }}><b>{count}</b> {label}</button></li>)}</ul></div>
+      {action && <button type="button" className="wk-primary" onClick={() => { if (action.open === 'finding') onFinding(action.id!); else onNavigate(action.open) }}>{action.label}</button>}
+    </section>
+    {reminders}
+
+    <section aria-labelledby="wk-day"><header className="wk-head"><h2 id="wk-day">The last 24 hours</h2>
+      <span>{Object.keys(marks).length > 0 && 'Coloured bars had findings. '}{outdated ? 'Update failed. Last updated' : 'Updated'} {when(updatedAt, now)} <button type="button" className="wk-link" disabled={refreshing} onClick={() => onRefresh(false)}>Refresh</button></span></header>
+      {analytics ? eventsToday ? <EventChart buckets={analytics.buckets} to={analytics.to} name="Events in the last 24 hours" marks={marks} onPick={onPick} /> : <p className="wk-empty">No events in the last 24 hours.</p>
+        : <p className="wk-empty" role={analyticsError ? 'alert' : 'status'}>{analyticsError ? 'Event activity could not be loaded. Refresh to try again.' : 'Loading event activity…'}</p>}
+    </section>
+
+    <div className="wk-dash__columns">
+      <div>
+        <section aria-labelledby="wk-review"><header className="wk-head"><h2 id="wk-review">To review</h2><button type="button" className="wk-link" onClick={() => onNavigate('findings')}>All findings</button></header>
+          {open.length ? <table className="wk-table is-findings"><caption className="sr-only">The most serious open findings</caption>
+            <thead className="sr-only"><tr><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col">Where</th><th scope="col">Time</th><th scope="col">Action</th></tr></thead>
+            <tbody>{open.slice(0, 4).map(item => <tr key={item.id} className="is-link" onClick={() => onFinding(item.id)}>
+              <td className={`wk-severity is-${item.severity}`}>{severityName(item.severity)}</td>
+              <td className="wk-main"><strong>{item.name}</strong><p>{getFindingGuidance(item.ruleId)?.meaning ?? item.reason}</p></td>
+              <td className="wk-where">{item.host || item.source}</td><td className="wk-time"><ShortTime value={item.timestamp} /></td>
+              <td className="wk-act"><button type="button" className="wk-link" onClick={event => { event.stopPropagation(); onFinding(item.id) }}>Review <span className="sr-only">{item.name}</span></button></td></tr>)}</tbody></table>
+            : <p className="wk-empty">{findings.length ? 'Every loaded finding is resolved.' : 'No findings yet. They appear when events match a rule.'}</p>}
+        </section>
+        {latest.length > 0 && <section aria-labelledby="wk-latest"><header className="wk-head"><h2 id="wk-latest">Latest events</h2><button type="button" className="wk-link" onClick={() => onNavigate('events')}>Search events</button></header>
+          <table className="wk-table is-latest"><caption className="sr-only">The newest stored events</caption>
+            <thead className="sr-only"><tr><th scope="col">Time</th><th scope="col">Event</th><th scope="col">Where</th><th scope="col">Outcome</th></tr></thead>
+            <tbody>{latest.map(item => <tr key={item.id} className="is-link" onClick={() => onEvent(item)}>
+              <td className="wk-time"><ShortTime value={item.timestamp} /></td>
+              <td className="wk-main"><button type="button" onClick={event => { event.stopPropagation(); onEvent(item) }}>{item.event}</button></td>
+              <td className="wk-where">{item.host || item.source}</td><td className={isBad(item.outcome) ? 'wk-bad' : undefined}>{item.outcome ? severityName(item.outcome) : ''}</td></tr>)}</tbody></table></section>}
+      </div>
+      <aside aria-labelledby="wk-watch"><header className="wk-head"><h2 id="wk-watch">What you watch</h2><span>{things.length > 0 && things.length}</span></header>
+        {sourceHealthError && <p className="wk-empty" role="status">Your apps could not be loaded. Refresh to try again.</p>}
+        {things.length ? <ul className="wk-watch">{things.slice(0, SHOWN).map(item => <li key={item.key}><button type="button" onClick={() => onNavigate(item.open)}><strong>{item.name}</strong><span>{item.kind}</span><em className={`is-${item.state}`}>{item.text}</em></button></li>)}</ul>
+          : !sourceHealthError && <p className="wk-empty">No apps, websites or devices yet.{admin && <> <button type="button" className="wk-link" onClick={() => onNavigate('start')}>Connect an app</button></>}</p>}
+        {things.length > SHOWN && <button type="button" className="wk-link wk-watch__all" onClick={() => onNavigate('sources')}>See all {things.length}</button>}
+        <p className="wk-also">{briefing && <button type="button" className="wk-link" onClick={() => onNavigate('ai')}>Read your AI briefing</button>}<button type="button" className="wk-link" onClick={() => onNavigate('coverage')}>Attack map and coverage</button></p>
+      </aside>
+    </div>
+  </div>
 }

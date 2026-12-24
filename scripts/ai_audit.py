@@ -48,7 +48,7 @@ class Server:
         assert request.headers.get('x-veycord-workspace-id') == synthetic_session()['workspaceId'], 'every request names the chosen workspace'
         page = {'nextCursor': None, 'from': ago(days=1), 'to': ago()}
         fixed = {'/summary': {'eventCount': 1204, 'findingCount': 1, 'openCaseCount': 1, 'latestEventAt': ago(minutes=2)}, '/findings': [FINDING], '/cases': [CASE], '/events': [], '/audit': [], '/rules': [], '/operations': None,
-            '/source-health': [{'source': 'online-shop', 'eventsLast24Hours': 1204, 'lastReceivedAt': ago(minutes=2), 'credentialStatus': 'active', 'credentialExpiresAt': ago(days=-60)}],
+            '/source-health': {'enabled': True, 'windowHours': 24, 'sources': [{'source': 'online-shop', 'eventsLast24Hours': 1204, 'lastReceivedAt': ago(minutes=2), 'credentialStatus': 'active', 'credentialExpiresAt': ago(days=-60)}]},
             '/analytics': {'from': ago(days=1), 'to': ago(), 'buckets': [{'timestamp': ago(hours=hour), 'count': 30 + hour * 3} for hour in range(23, -1, -1)], 'sources': [{'source': 'online-shop', 'count': 1204}], 'severities': [{'severity': 'high', 'count': 1}, {'severity': 'low', 'count': 1203}]},
             '/endpoints': {'enabled': False, 'endpoints': []}, '/uptime': {'enabled': True, 'emailAlerts': True, 'monitors': [], 'alerts': [], 'unread': 0}}
         if path == '/ai':
@@ -81,13 +81,16 @@ def go(page, name):
     menu = page.get_by_role('button', name='Open navigation')
     if menu.is_visible():
         menu.click()
-    page.get_by_role('navigation', name='Main navigation').get_by_role('button', name=name, exact=True).click()
+    if name in ('Veycord AI', 'AI Firewall'):
+        page.get_by_role('button', name='Settings', exact=True).click()
+        page.locator('.settings').get_by_role('button', name=name).click()
+    else:
+        page.get_by_role('navigation', name='Main navigation').get_by_role('button', name=name, exact=True).click()
 
-def inspect(page, name, width, rules=True):
+def inspect(page, name, width):
     page.add_script_tag(path=str(ROOT / 'node_modules/axe-core/axe.min.js'))
     found = page.evaluate("""async () => (await axe.run('.workspace-app', {runOnly: {type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}})).violations.map(v => [v.id, v.nodes.map(n => n.target.join(' ') + ' ' + n.failureSummary)])""")
-    if rules:
-        check(f'{name} at {width}px has no axe violations: {found}', not found)
+    check(f'{name} at {width}px has no axe violations: {found}', not found)
     check(f'{name} at {width}px does not scroll sideways', page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
     if SHOTS:
         SHOTS.mkdir(parents=True, exist_ok=True)
@@ -98,10 +101,11 @@ with sync_playwright() as play:
     for width in [1440, 390, 320]:
         server = Server(enabled=False)
         context, page = visit(browser, server, width=width)
-        # Known: the dashboard's figures and technique tiles have an accessible name that differs from their text.
-        inspect(page, 'dashboard', width, rules=False)
+        inspect(page, 'dashboard', width)
         go(page, 'Findings')
+        page.get_by_role('button', name='Review ' + FINDING['name']).click()
         check('no AI button while AI is off', page.get_by_role('button', name='Explain with AI').count() == 0)
+        page.keyboard.press('Escape')
         go(page, 'Veycord AI')
         expect(page.get_by_role('heading', name='See exactly what the AI gets')).to_be_visible()
         check('opening the page sends nothing to the AI', server.calls == [])
@@ -112,6 +116,7 @@ with sync_playwright() as play:
         check('one switch and one briefing', [path for path, _ in server.calls] == ['/ai/switch', '/ai/briefing'])
         inspect(page, 'briefing', width)
         go(page, 'Findings')
+        page.get_by_role('button', name='Review ' + FINDING['name']).click()
         page.get_by_role('button', name='Explain with AI').click()
         expect(page.get_by_text(EXPLAIN['answer']['lead'])).to_be_visible()
         check('the first question is fixed', server.calls[-1] == (f"/ai/findings/{ID % 1}", {'ask': 'explain', 'style': 'plain'}))
@@ -137,10 +142,12 @@ with sync_playwright() as play:
     server.answer = {**EXPLAIN, 'answer': {'lead': HOSTILE, 'what': [{'text': HOSTILE, 'evidence': [1]}], 'why': [], 'next': [HOSTILE]}}
     context, page = visit(browser, server, 'viewer')
     go(page, 'Findings')
+    page.get_by_role('button', name='Review ' + FINDING['name']).click()
     page.get_by_role('button', name='Explain with AI').click()
     expect(page.locator('.ai-lead')).to_have_text(HOSTILE)
     check('hostile text stays text', page.evaluate('window.hacked === undefined') and page.locator('.ai-answer img, .ai-answer a').count() == 0)
     go(page, 'Cases')
+    page.get_by_role('button', name='Open ' + CASE['title']).click()
     check('viewers cannot ask about cases', page.get_by_role('button', name='Summarise with AI').count() == 0)
     go(page, 'AI Firewall')
     expect(page.get_by_role('heading', name='Recent checks')).to_be_visible()
@@ -148,6 +155,7 @@ with sync_playwright() as play:
     context.close()
     context, page = visit(browser, Server(), 'analyst')
     go(page, 'Cases')
+    page.get_by_role('button', name='Open ' + CASE['title']).click()
     page.get_by_role('button', name='Summarise with AI').click()
     expect(page.get_by_text(EXPLAIN['answer']['lead'])).to_be_visible()
     context.close()

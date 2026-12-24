@@ -163,7 +163,7 @@ export function createPrivateApi({
   app.use("*", async (c, next) => {
     const params = new URL(c.req.url).searchParams;
     const path = new URL(c.req.url).pathname;
-    const eventSearch = c.req.method === "GET" && path === `${PREFIX}/events`;
+    const eventSearch = c.req.method === "GET" && (path === `${PREFIX}/events` || path === `${PREFIX}/event-counts`);
     if (
       params.has("token") ||
       params.has("access_token") ||
@@ -322,6 +322,14 @@ export function createPrivateApi({
     return result instanceof Response
       ? result
       : c.json({ data: result.data, page: { nextCursor: result.nextCursor } });
+  });
+
+  app.get(`${PREFIX}/event-counts`, rateLimit("read"), async (c) => {
+    const params = new URL(c.req.url).searchParams;
+    if (params.has("limit") || params.has("cursor")) throw new ValidationError();
+    const query = parseEventQuery(params);
+    const result = await withStore(c, () => store.countEvents(query));
+    return result instanceof Response ? result : c.json({ data: result });
   });
 
   app.post(
@@ -681,6 +689,7 @@ export function createPrivateApi({
       path === `${PREFIX}/operations` ||
       path === `${PREFIX}/audit` ||
       path === `${PREFIX}/events` ||
+      path === `${PREFIX}/event-counts` ||
       path === `${PREFIX}/findings` ||
       path === `${PREFIX}/source-health` ||
       path === `${PREFIX}/cases` ||

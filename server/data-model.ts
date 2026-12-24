@@ -35,6 +35,8 @@ export type WorkspaceMember = { id: string; name: string; role: 'admin' | 'analy
 export type CollectorSource = { id: string; source: string; createdAt: string; expiresAt: string; revokedAt: string | null }
 export type SourceHealth = { source: string; eventsLast24Hours: number; lastReceivedAt: string | null; credentialStatus: 'active' | 'expired' | 'revoked' | 'unmanaged'; /** The latest end date among keys nobody has revoked. */ credentialExpiresAt: string | null }
 export type EventQuery = { q?: string; source?: string; severity?: SeverityLevel; from: string; to: string; limit: number; cursor?: string }
+/** How many matching events fall in each equal slice of the asked-for time, oldest first. */
+export type EventCounts = { from: string; to: string; total: number; buckets: { timestamp: string; count: number }[] }
 export type PageResult<T> = { data: T[]; nextCursor: string | null }
 export type StoreSummary = { eventCount: number; findingCount: number; openCaseCount: number; latestEventAt: string | null }
 /** `skipped` counts failed sign-ins that were acknowledged but not kept, because the workspace is filling up. */
@@ -45,6 +47,7 @@ export interface DataStore {
   summary(): Promise<StoreSummary>
   ingest(events: EventInput[], matches: DetectionMatch[][]): Promise<IngestResult>
   listEvents(query: EventQuery): Promise<PageResult<StoredEvent>>
+  countEvents(query: EventQuery): Promise<EventCounts>
   listFindings(limit: number): Promise<StoredFinding[]>
   updateFindingStatus(id: string, status: StoredFinding['status']): Promise<StoredFinding | null>
   listCases(limit: number): Promise<StoredCase[]>

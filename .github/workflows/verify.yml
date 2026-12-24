@@ -70,6 +70,7 @@ jobs:
           python scripts/devices_audit.py
           python scripts/uptime_audit.py
           python scripts/ai_audit.py
+          python scripts/workspace_audit.py
           python scripts/dashboard_accessibility.py
           python scripts/navigation_audit.py
           python scripts/account_page_audit.py

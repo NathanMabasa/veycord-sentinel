@@ -49,7 +49,7 @@
 .devices-problem { margin: 0 0 16px; color: #fcd571; }
 .devices-problem.is-inset { margin: 0; padding: 14px 22px; }
 .devices-problem:empty { display: none; }
-.devices-cause { margin-bottom: 16px; padding: 20px 24px; border-left: 3px solid #fbbf24; border-radius: 0 6px 6px 0; background: #1b1910; }
+.devices-cause { margin-bottom: 16px; padding: 16px 0; border-block: 1px solid #2a394b; }
 .devices-cause h2 { font-size: 18px; }
 .devices-cause p { max-width: 76ch; margin: 6px 0 0; color: #d5cfbd; }
 .devices-cause ol { margin: 14px 0 0; padding-left: 20px; color: #f1ead6; }

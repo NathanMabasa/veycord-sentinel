@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { endingKeys } from '../src/features/workspace/key-reminders.js'
-import { readable } from '../src/features/workspace/readable.js'
+import { original, readable } from '../src/features/workspace/readable.js'
 import { parseEventBatch } from '../server/private-validation.js'
 
 const settings = { VEYCORD_URL: 'https://veycord.example.test', VEYCORD_KEY: 'vsc_synthetic', VEYCORD_APP: 'shop' }
@@ -47,4 +47,7 @@ test('keys are mentioned in their last week and shortly after they end', () => {
 
 test('hidden marks are spelled out and ordinary text is untouched', () => {
   assert.deepEqual(readable({ host: 'a\u202egpj.exe', list: ['é 👩‍💻\n\tنص'] }), { host: 'a\\u{202e}gpj.exe', list: ['é 👩‍💻\n\tنص'] })
+  const stored = [{ user: 'eve\u202egpj' }], [shown] = readable(stored)
+  assert.equal(shown.user, 'eve\\u{202e}gpj')
+  assert.equal(original(shown).user, 'eve\u202egpj', 'a search asks for the stored name, not the spelled-out one')
 })

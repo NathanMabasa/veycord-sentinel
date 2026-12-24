@@ -1,6 +1,7 @@
 import { Download, Printer } from 'lucide-react'
 import type { AttackOrigins } from '../../../server/attack-origins'
 import type { SourceHealth, StoreSummary, StoredCase, StoredFinding, WorkspaceAnalytics } from '../../../server/data-model'
+import { openFindings } from './overview/brief'
 import { buildMatrix, type RuleSummary } from './overview/mitre'
 import { toCsv } from './report-csv'
 import './report.css'
@@ -38,7 +39,7 @@ function download(name: string, csv: string) {
 export default function ReportView({ workspaceName, generatedBy, summary, findings, cases, sources, analytics, origins, rules }: Props) {
   const generatedAt = new Date().toISOString()
   const stamp = generatedAt.slice(0, 10)
-  const unresolved = findings.filter(item => item.status !== 'resolved')
+  const unresolved = openFindings(findings)
   const grid = SEVERITIES.map(severity => ({ severity, counts: STATUSES.map(status => findings.filter(item => item.severity === severity && item.status === status).length) }))
   const events24h = analytics?.buckets.reduce((sum, bucket) => sum + bucket.count, 0) ?? null
   const openCases = cases.filter(item => item.status === 'open')
@@ -96,7 +97,7 @@ export default function ReportView({ workspaceName, generatedBy, summary, findin
       <h3 id="report-sources">Source delivery, last 24 hours</h3>
       {sources?.length ? <div className="report__table-wrap"><table className="report__table">
         <thead><tr><th scope="col">Source</th><th scope="col">Events</th><th scope="col">Last received</th><th scope="col">Key</th></tr></thead>
-        <tbody>{sources.map(item => <tr key={item.source}><td>{item.source}</td><td>{item.eventsLast24Hours.toLocaleString()}</td><td>{utc(item.lastReceivedAt)}</td><td>{label(item.credentialStatus)}</td></tr>)}</tbody>
+        <tbody>{sources.map(item => <tr key={item.source}><td>{item.source}</td><td>{item.eventsLast24Hours.toLocaleString()}</td><td>{item.lastReceivedAt ? utc(item.lastReceivedAt) : 'Not in 24 hours'}</td><td>{label(item.credentialStatus)}</td></tr>)}</tbody>
       </table></div> : <p className="report__scope">No source data available.</p>}
     </section>
 

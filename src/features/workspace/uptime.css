@@ -1,4 +1,4 @@
-.uptime .devices-status.is-down { color: #ff8a3d; }
+.uptime .devices-status.is-down { color: #ff8a80; }
 .uptime-list, .uptime-past, .alert-bell ul { margin: 0; padding: 0; list-style: none; }
 .uptime-site { display: grid; align-items: center; grid-template-columns: minmax(0, 1.5fr) 130px minmax(200px, 1.3fr) auto auto; gap: 24px; padding: 18px 22px; border-top: 1px solid var(--line); }
 .uptime-site:first-child { border-top: 0; }
@@ -8,14 +8,14 @@
 .uptime-bars { display: grid; height: 28px; grid-template-columns: repeat(30, minmax(0, 1fr)); gap: 2px; }
 .uptime-bars span { background: #1c2733; }
 .uptime-bars .is-good { background: #4f8a75; }
-.uptime-bars .is-bad { background: #ff6a00; }
+.uptime-bars .is-bad { background: #ff6b5e; }
 .uptime-site dl { display: flex; gap: 22px; margin: 0; font-variant-numeric: tabular-nums; }
 .uptime-site dl div { min-width: 62px; }
 .uptime-site dt { color: #95a3b4; font-size: 12.5px; }
 .uptime-site dd { margin: 1px 0 0; font-weight: 560; }
-.uptime-down { margin-bottom: 16px; padding: 18px 24px; border-left: 3px solid #ff6a00; background: #1d130c; }
-.uptime-down h2 { font-size: 18px; overflow-wrap: anywhere; }
-.uptime-down p { max-width: 82ch; margin: 5px 0 0; color: #dccbbf; }
+.uptime-down { margin-bottom: 16px; padding: 16px 0; border-block: 1px solid #2a394b; }
+.uptime-down h2 { color: #ff8a80; font-size: 18px; overflow-wrap: anywhere; }
+.uptime-down p { max-width: 82ch; margin: 5px 0 0; color: #c6cfdb; }
 .uptime-past li { display: grid; align-items: baseline; grid-template-columns: 150px minmax(0, 1fr) 100px minmax(0, 1.4fr); gap: 22px; padding: 12px 22px; border-top: 1px solid var(--line); }
 .uptime-past li:first-child { border-top: 0; }
 .uptime-past strong { overflow-wrap: anywhere; }
