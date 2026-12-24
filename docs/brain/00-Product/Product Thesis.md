@@ -57,4 +57,4 @@ The primary product path is now a local-first learning and source-review flow fo
 
 ## Related notes
 
-[[Personas and Jobs]] · [[Scope and Non-Goals]] · [[AI Assistant Product Plan]] · [[Phased Roadmap]] · [[Decision Register]]
+[[Personas and Jobs]] · [[Scope and Non-Goals]] · [[Phased Roadmap]] · [[Decision Register]]
