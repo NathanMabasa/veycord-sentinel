@@ -25,7 +25,7 @@ export function useUptime(workspaceId: string | null, open: boolean): Uptime {
     const request = ++latest.current
     const reply = await send<UptimeData>(API, { headers: scope(workspaceId) }, 'Websites could not be loaded.')
     if (request !== latest.current) return
-    setState(current => reply.ok ? { data: reply.data, loadedAt: Date.now(), problem: '' } : { ...current, problem: reply.message })
+    setState(current => reply.ok ? { data: reply.data, loadedAt: Date.now(), problem: '' } : { ...current, data: reply.denied ? null : current.data, problem: reply.message })
   }, [workspaceId])
   useEffect(() => {
     void refresh()

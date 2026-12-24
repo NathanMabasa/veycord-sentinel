@@ -17,7 +17,7 @@ import { BodyLimitError, BodyTimeoutError, readBoundedJson } from '../receiver-g
 
 const AI_FINDING = /^\/ai\/findings\/[0-9a-f-]{36}$/i
 const AI_CASE = /^\/ai\/cases\/[0-9a-f-]{36}$/i
-const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/attack-origins', '/events', '/findings', '/source-health', '/cases', '/members', '/sources', '/endpoints', '/uptime', '/ai'])
+const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/attack-origins', '/events', '/event-counts', '/findings', '/source-health', '/cases', '/members', '/sources', '/endpoints', '/uptime', '/ai'])
 const CASE_ITEM = /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ENDPOINT_PROCESSES = /^\/endpoints\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/processes$/i
 const FINDING_ITEM = /^\/findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

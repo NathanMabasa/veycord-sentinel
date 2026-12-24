@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Activity, AlertTriangle, BookOpen, BriefcaseBusiness, Bug, Compass, FileText, ChevronRight, Database, Globe2, HeartPulse, Laptop, LayoutDashboard, LockKeyhole, Menu, Settings, Settings2, ShieldCheck, Sparkles, X } from "lucide-react";
+import { Activity, AlertTriangle, BookOpen, BriefcaseBusiness, Bug, Compass, Database, FileText, Globe2, HeartPulse, Laptop, LayoutDashboard, MapPinned, Menu, Settings, Settings2, ShieldCheck, Sparkles, X, type LucideIcon } from "lucide-react";
 import { Link, Navigate } from "react-router-dom";
 import { appConfig } from "../../config";
 import { PageFrame } from "../site/SitePages";
@@ -23,10 +23,31 @@ import "./ai.css";
 import SettingsView from "./SettingsView";
 import { searchScopeFor, setSearchScope } from "./preferences";
 import "./workspace-app.css";
+import "./calm.css";
 
 type Session = { name:string; email?:string; role:"admin"|"analyst"|"viewer"|null; workspaceId:string|null; workspaces:{workspaceId:string;workspaceName:string}[]; mfa:boolean; installationOwner?:boolean };
 type Access = { mode:"loading" } | { mode:"setup" } | { mode:"unavailable" } | { mode:"account"; session?:Session };
-type WorkspaceView = "start" | "overview" | "url" | "devices" | "uptime" | "sources" | "events" | "findings" | "cases" | "reporting" | "ai" | "explain" | "firewall" | "operations" | "reports" | "settings";
+type WorkspaceView = "start" | "overview" | "coverage" | "url" | "devices" | "uptime" | "sources" | "events" | "findings" | "cases" | "reporting" | "ai" | "explain" | "firewall" | "operations" | "reports" | "settings";
+
+/** Pages of their own. The rest share the data that PrivateWorkspace keeps loaded. */
+const SEPARATE = ["start", "url", "devices", "uptime", "reports", "settings", "ai", "explain", "firewall"] as const;
+type SeparateView = typeof SEPARATE[number];
+const isSeparate = (view: WorkspaceView): view is SeparateView => (SEPARATE as readonly string[]).includes(view);
+/** These write their own heading. */
+const OWN_HEADING: WorkspaceView[] = ["start", "ai", "explain", "firewall", "devices", "uptime"];
+const TITLES: Record<WorkspaceView, string> = { start: "Get started", overview: "Dashboard", coverage: "Attack map", url: "Review a URL", devices: "Devices", uptime: "Uptime", sources: "Sources", events: "Events", findings: "Findings", cases: "Cases", reporting: "Reports", ai: "Veycord AI", explain: "Explanation", firewall: "AI Firewall", operations: "Operations", reports: "Bug reports", settings: "Settings" };
+const DESCRIPTIONS: Partial<Record<WorkspaceView, string>> = {
+  coverage: "Where attempts come from, and which attack techniques your rules watch for.",
+  url: "Check a web address for warning signs without visiting it.",
+  sources: "The apps and tools that send events to Veycord.",
+  events: "Everything your apps have sent. Search it, then choose a row for the details.",
+  findings: "Things your rules noticed. A finding is a reason to look, not proof of an attack.",
+  cases: "Your notes on the findings you are looking into.",
+  reporting: "A summary to print, save as a PDF or export.",
+  operations: "Storage, limits and the record of who did what.",
+  reports: "Problems reported by the people who use this installation.",
+  settings: "Your account, this workspace and this browser.",
+};
 
 export default function WorkspacePage() {
   const [access,setAccess]=useState<Access>({mode:"loading"});
@@ -39,17 +60,17 @@ export default function WorkspacePage() {
   const menuButton=useRef<HTMLButtonElement>(null);
   const closeButton=useRef<HTMLButtonElement>(null);
   const drawerWasOpen=useRef(false);
-  const otherPage=view==="start"||view==="url"||view==="devices"||view==="uptime"||view==="reports"||view==="settings"||view==="ai"||view==="explain"||view==="firewall";
-  const lastWorkspaceView=useRef<Exclude<WorkspaceView,"start"|"url"|"devices"|"uptime"|"reports"|"settings"|"ai"|"explain"|"firewall">>("overview");
-  if(!otherPage)lastWorkspaceView.current=view;
+  const otherPage=isSeparate(view);
+  const lastWorkspaceView=useRef<Exclude<WorkspaceView,SeparateView>>("overview");
+  if(!isSeparate(view))lastWorkspaceView.current=view;
   useEffect(()=>{
     if(navigationOpen) closeButton.current?.focus();
     else if(drawerWasOpen.current) menuButton.current?.focus();
     drawerWasOpen.current=navigationOpen;
   },[navigationOpen]);
   useEffect(()=>{
-    const title:Record<WorkspaceView,string>={start:"Get started",overview:"Dashboard",url:"Review a URL",devices:"Devices",uptime:"Uptime",sources:"Sources",events:"Events",findings:"Findings",cases:"Cases",reporting:"Reports",ai:"Veycord AI",explain:"Explanation",firewall:"AI Firewall",operations:"Operations",reports:"Bug reports",settings:"Settings"};
-    document.title=`${title[view]} | Veycord Sentinel`;
+    document.title=`${TITLES[view]} | Veycord Sentinel`;
+    window.scrollTo({top:0,behavior:"instant"});
   },[view]);
   useEffect(()=>{
     if(!navigationOpen)return;
@@ -101,45 +122,41 @@ export default function WorkspacePage() {
   if(!access.session.workspaceId)return <PageFrame compact eyebrow="Private workspace" title="Workspace access is not available" lead="Your account needs an assigned workspace role before you can review security data."><p><Link to="/account">Open account settings</Link></p></PageFrame>;
 
   const session=access.session;
-  const pageTitles:Record<WorkspaceView,string>={start:"Get started",overview:"Dashboard",url:"Review a URL",devices:"Devices",uptime:"Uptime",sources:"Sources",events:"Events",findings:"Findings",cases:"Cases",reporting:"Reports",ai:"Veycord AI",explain:"Explanation",firewall:"AI Firewall",operations:"Operations",reports:"Bug reports",settings:"Settings"};
-  const pageDescriptions:Record<WorkspaceView,string>={start:"",explain:"",firewall:"",overview:"Last 24 hours across your sources.",url:"Inspect a web address without visiting it.",devices:"",uptime:"",sources:"Apps and tools sending events.",events:"Search stored events.",findings:"Detection results. A finding is a reason to check, not proof of an attack.",cases:"Notes and evidence for ongoing investigations.",reporting:"A summary of this workspace to print, save as PDF or export.",ai:"",operations:"Storage, limits, backups and audit records.",reports:"Bug reports from people using this installation.",settings:"Your account and preferences for this browser."};
-  const groups:[string,[WorkspaceView,typeof LayoutDashboard,string][]][]=[
-    ["Overview",[...(newWorkspace||view==="start"?[["start",Compass,"Get started"] as [WorkspaceView,typeof LayoutDashboard,string]]:[]),["overview",LayoutDashboard,"Dashboard"]]],
+  const attention=session.role==="admin"?deviceList.devices.filter(needsAttention).length:0;
+  const sitesDown=uptime.data?.enabled?uptime.data.monitors.filter(monitor=>monitor.state==="down").length:0;
+  const owner=session.installationOwner===true;
+  const groups:[string,[WorkspaceView,LucideIcon,string][]][]=[
+    ["Overview",[...(newWorkspace||view==="start"?[["start",Compass,"Get started"] as [WorkspaceView,LucideIcon,string]]:[]),["overview",LayoutDashboard,"Dashboard"],["coverage",MapPinned,"Attack map"]]],
     ["Monitor",[["events",Activity,"Events"],["devices",Laptop,"Devices"],["uptime",HeartPulse,"Uptime"],["sources",Database,"Sources"]]],
     ["Investigate",[["findings",AlertTriangle,"Findings"],["cases",BriefcaseBusiness,"Cases"],["url",Globe2,"Review a URL"],["reporting",FileText,"Reports"]]],
     ["AI",[["ai",Sparkles,"Veycord AI"],["firewall",ShieldCheck,"AI Firewall"]]],
+    ["Manage",[...(session.role==="admin"?[["operations",Settings2,"Operations"] as [WorkspaceView,LucideIcon,string]]:[]),...(owner?[["reports",Bug,"Bug reports"] as [WorkspaceView,LucideIcon,string]]:[])]],
   ];
-  const openView=view==="explain"?(subject?.kind==="case"?"cases":"findings"):view;
-  const canSeeOperations=session.role==="admin";
-  const canSeeReports=session?.installationOwner===true;
-  const attention=session.role==="admin"?deviceList.devices.filter(needsAttention).length:0;
-  const sitesDown=uptime.data?.monitors.filter(monitor=>monitor.state==="down").length??0;
   const counts:Partial<Record<WorkspaceView,[number,string]>>={devices:[attention,attention===1?"needs attention":"need attention"],uptime:[sitesDown,"down"]};
+  const openLink=view==="explain"?(subject?.kind==="case"?"cases":"findings"):view;
   const closeNavigation=()=>setNavigationOpen(false);
   return <main className="workspace-app">
     <aside ref={sidebar} className={`workspace-app__sidebar${navigationOpen?" is-open":""}`} role={navigationOpen?"dialog":undefined} aria-modal={navigationOpen?true:undefined} aria-label="Workspace navigation">
       <div className="workspace-app__brand"><Brand placement="site"/><button ref={closeButton} type="button" className="workspace-app__close" aria-label="Close navigation" onClick={closeNavigation}><X size={19}/></button></div>
       <nav className="workspace-app__nav" aria-label="Main navigation">
-        {groups.map(([heading,links])=><div className="workspace-app__nav-group" role="group" aria-label={heading} key={heading}><span className="workspace-app__nav-label" aria-hidden="true">{heading}</span>
-          {links.map(([key,Icon,label])=>{const [count,meaning]=counts[key]??[0,""];return <button key={key} type="button" aria-label={count>0?`${label}, ${count} ${meaning}`:undefined} aria-current={openView===key?"page":undefined} onClick={()=>{setView(key);closeNavigation();}}><Icon size={17}/><span>{label}</span>{count>0&&<b className="workspace-app__nav-count" aria-hidden="true">{count}</b>}</button>;})}</div>)}
-        {(canSeeOperations||canSeeReports)&&<div className="workspace-app__nav-group" role="group" aria-label="Manage"><span className="workspace-app__nav-label" aria-hidden="true">Manage</span>
-        {canSeeOperations&&<button type="button" aria-current={view==="operations"?"page":undefined} onClick={()=>{setView("operations");closeNavigation();}}><Settings2 size={18}/><span>Operations</span></button>}
-        {canSeeReports&&<button type="button" aria-current={view==="reports"?"page":undefined} onClick={()=>{setView("reports");closeNavigation();}}><Bug size={18}/><span>Bug reports</span></button>}</div>}
+        {groups.filter(([,links])=>links.length>0).map(([heading,links])=><div className="workspace-app__nav-group" role="group" aria-label={heading} key={heading}><span className="workspace-app__nav-label" aria-hidden="true">{heading}</span>
+          {links.map(([key,Icon,label])=>{const [count,meaning]=counts[key]??[0,""];return <button key={key} type="button" aria-current={openLink===key?"page":undefined} onClick={()=>{setView(key);closeNavigation();}}><Icon size={17} aria-hidden="true"/><span>{label}</span>{count>0&&<b className="workspace-app__nav-count">{count}<span className="sr-only"> {meaning}</span></b>}</button>;})}</div>)}
       </nav>
-      <div className="workspace-app__sidebar-footer"><button type="button" className="workspace-app__settings" aria-current={view==="settings"?"page":undefined} onClick={()=>{setView("settings");closeNavigation();}}><Settings size={17}/>Settings</button><a href={`${appConfig.websiteUrl}/docs`}><BookOpen size={17}/>Documentation</a><div><LockKeyhole size={14} aria-hidden="true"/>Private workspace</div></div>
+      <div className="workspace-app__sidebar-footer"><button type="button" className="workspace-app__settings" aria-current={view==="settings"?"page":undefined} onClick={()=>{setView("settings");closeNavigation();}}><Settings size={17} aria-hidden="true"/>Settings</button><a href={`${appConfig.websiteUrl}/docs`}><BookOpen size={17} aria-hidden="true"/>Documentation</a></div>
     </aside>
     {navigationOpen&&<button className="workspace-app__scrim" type="button" aria-label="Close navigation" onClick={closeNavigation}/>}
     <div className="workspace-app__main" inert={navigationOpen}>
-      <header className="workspace-app__topbar"><div className="workspace-app__mobile-brand"><button ref={menuButton} type="button" aria-label="Open navigation" aria-expanded={navigationOpen} onClick={()=>setNavigationOpen(true)}><Menu size={20}/></button><Brand placement="site"/></div><span className="workspace-app__crumb">{session.workspaces.find(item=>item.workspaceId===session.workspaceId)?.workspaceName??"Workspace"} <ChevronRight size={14}/><b>{pageTitles[view]}</b></span><div className="workspace-app__identity"><AlertBell uptime={uptime} workspaceId={session.workspaceId} onOpen={()=>setView("uptime")}/>{session&&<BugReportDialog page={view==="start"||view==="ai"||view==="explain"||view==="firewall"||view==="reports"||view==="settings"||view==="reporting"||view==="devices"||view==="uptime"?"other":view} workspaceId={session.workspaceId} openRequest={bugRequest}/>}{session&&<><span>{session.name}</span><b>{session.role}</b></>}<Link to="/account" aria-label="Account settings">Account</Link></div></header>
-      {view!=="start"&&view!=="ai"&&view!=="explain"&&view!=="firewall"&&view!=="devices"&&view!=="uptime"&&<section className="workspace-app__page-heading"><div><h1>{pageTitles[view]}</h1><p>{pageDescriptions[view]}</p></div>{view!=="url"&&view!=="reports"&&view!=="settings"&&view!=="reporting"&&<button className="workspace-app__action" type="button" onClick={()=>setView("url")}><Globe2 size={16}/>Review a URL</button>}</section>}
+      <header className="workspace-app__topbar"><div className="workspace-app__mobile-brand"><button ref={menuButton} type="button" aria-label="Open navigation" aria-expanded={navigationOpen} onClick={()=>setNavigationOpen(true)}><Menu size={20}/></button><Brand placement="site"/></div><span className="workspace-app__crumb">{session.workspaces.find(item=>item.workspaceId===session.workspaceId)?.workspaceName??"Workspace"}</span><div className="workspace-app__identity"><AlertBell uptime={uptime} workspaceId={session.workspaceId} onOpen={()=>setView("uptime")}/>{session&&<BugReportDialog page={view==="start"||view==="ai"||view==="explain"||view==="firewall"||view==="reports"||view==="settings"||view==="reporting"||view==="devices"||view==="uptime"||view==="coverage"?"other":view} workspaceId={session.workspaceId} openRequest={bugRequest}/>}{session&&<><span>{session.name}</span><b>{session.role}</b></>}<Link to="/account" aria-label="Account settings">Account</Link></div></header>
+      {view==="overview"?<h1 className="sr-only">{TITLES.overview}</h1>:!OWN_HEADING.includes(view)&&<section className="workspace-app__page-heading"><div>
+        <h1>{TITLES[view]}</h1><p>{DESCRIPTIONS[view]}</p></div></section>}
       <div className="workspace-app__content">
-        {view==="start"?<GetStarted workspaceId={session.workspaceId!} onOpen={next=>{setRefreshRequest(value=>value+1);setView(next);}}/>:view==="ai"?<AiView workspaceId={session.workspaceId!} admin={session.role==="admin"} {...ai} onOpen={setView}/>:view==="firewall"?<AiFirewallView workspaceId={session.workspaceId!} admin={session.role==="admin"} {...ai}/>:view==="explain"&&subject?<AiExplainView key={subject.id} workspaceId={session.workspaceId!} subject={subject} onBack={()=>setView(subject.kind==="case"?"cases":"findings")} onTurnOn={()=>setView("ai")} onAnswered={()=>void ai.refresh()}/>:view==="url"?<UrlReview/>:view==="devices"?<DevicesView list={deviceList} refresh={refreshDevices} role={session.role!} workspaceId={session.workspaceId!}/>:view==="uptime"?<UptimeView uptime={uptime} role={session.role!} workspaceId={session.workspaceId!}/>:view==="settings"?<SettingsView workspaceId={session.workspaceId!} role={session?.role??null} onReportBug={session?()=>setBugRequest(value=>value+1):undefined}/>:view==="reports"?(canSeeReports&&<BugReports/>):null}
+        {view==="start"?<GetStarted workspaceId={session.workspaceId!} onOpen={next=>{setRefreshRequest(value=>value+1);setView(next);}}/>:view==="ai"?<AiView workspaceId={session.workspaceId!} admin={session.role==="admin"} {...ai} onOpen={setView}/>:view==="firewall"?<AiFirewallView workspaceId={session.workspaceId!} admin={session.role==="admin"} {...ai}/>:view==="explain"&&subject?<AiExplainView key={subject.id} workspaceId={session.workspaceId!} subject={subject} onBack={()=>setView(subject.kind==="case"?"cases":"findings")} onTurnOn={()=>setView("ai")} onAnswered={()=>void ai.refresh()}/>:view==="url"?<UrlReview/>:view==="devices"?<DevicesView list={deviceList} refresh={refreshDevices} role={session.role!} workspaceId={session.workspaceId!}/>:view==="uptime"?<UptimeView uptime={uptime} role={session.role!} workspaceId={session.workspaceId!}/>:view==="settings"?<SettingsView workspaceId={session.workspaceId!} role={session?.role??null} onReportBug={session?()=>setBugRequest(value=>value+1):undefined}/>:view==="reports"?(owner&&<BugReports/>):null}
         {/* Kept mounted while another page is open, so live refresh and loaded data survive a visit to Settings. */}
         <div hidden={otherPage}>
-          <PrivateWorkspace sessionAccess={{name:session.name,role:session.role!,workspaceId:session.workspaceId??undefined}} view={lastWorkspaceView.current} onNavigate={setView} refreshRequest={refreshRequest} onExplain={ai.status?.connected&&ai.status.enabled?explain:undefined}/>
+          <PrivateWorkspace sessionAccess={{name:session.name,role:session.role!,workspaceId:session.workspaceId??undefined}} view={lastWorkspaceView.current} active={!otherPage} onNavigate={setView} uptime={uptime} devices={deviceList} refreshRequest={refreshRequest} onExplain={ai.status?.connected&&ai.status.enabled?explain:undefined}/>
         </div>
       </div>
-      <footer className="workspace-app__footer"><span>Veycord Sentinel · Private workspace</span><a href={`${appConfig.websiteUrl}/security`}>Security and limitations</a><span>Only selected server-side events are stored here.</span></footer>
+      <footer className="workspace-app__footer"><span>Only the events you choose to send are stored here.</span><a href={`${appConfig.websiteUrl}/security`}>Security and limitations</a></footer>
     </div>
   </main>;
 }

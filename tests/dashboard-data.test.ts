@@ -6,6 +6,8 @@ import { combineAttackOrigins } from '../server/attack-origins.js'
 import { parseBugReport } from '../server/identity/bug-report.js'
 import { starterRules } from '../server/detections.js'
 import { buildMatrix, TECHNIQUES, WEB_RUNTIME_TECHNIQUES } from '../src/features/workspace/overview/mitre.js'
+import { writeBrief, type BriefInput } from '../src/features/workspace/overview/brief.js'
+import { when } from '../src/features/workspace/when.js'
 import { parsePreferences, parseRecentSearches, searchScopeFor } from '../src/features/workspace/preferences.js'
 
 // Synthetic ranges only: documentation and private blocks, never real allocations.
@@ -152,4 +154,37 @@ test('report CSV cells cannot start a spreadsheet formula and keep quoting intac
   assert.equal(csvCell(42), '42')
   assert.equal(csvCell('bell\u0007char'), 'bellchar')
   assert.equal(toCsv(['a', 'b'], [['1', '=x']]), 'a,b\r\n1,"\'=x"\r\n')
+})
+
+test('short times stay clear: today, yesterday, this year, another year', () => {
+  const now = new Date(2026, 0, 1, 9, 30).getTime(), at = (...parts: [number, number, number, number, number, number?]) => new Date(...parts).toISOString()
+  assert.equal(when(at(2026, 0, 1, 7, 41), now), '07:41')
+  assert.equal(when(at(2026, 0, 1, 0, 0, 5), now, true), '00:00:05', 'midnight is 00, never 24')
+  assert.equal(when(at(2025, 11, 31, 19, 5), now), 'Yesterday, 19:05', 'yesterday can be last year')
+  assert.equal(when(at(2025, 11, 30, 19, 5), now), '30 Dec 2025, 19:05')
+  assert.equal(when(at(2026, 2, 4, 19, 5), new Date(2026, 5, 1).getTime()), '4 Mar, 19:05')
+  for (const bad of ['', 'not a date', null]) assert.equal(when(bad, now), 'Unknown')
+})
+
+test('the headline puts the most serious thing first and never claims calm it has not checked', () => {
+  const now = Date.parse('2026-11-18T12:00:00.000Z')
+  const finding = (id: string, severity: 'high' | 'medium' | 'low', status: 'new' | 'investigating' | 'resolved' = 'new', timestamp = '2026-11-18T10:00:00.000Z') => ({ id, name: `Finding ${id}`, severity, status, timestamp })
+  const calm: BriefInput = { findings: [], moreOpen: false, sitesDown: [], devicesWaiting: [], loading: [], failed: [], quietApps: [], outdated: false, eventsToday: 12, latestEventAt: '2026-11-18T11:59:00.000Z', now }
+  assert.match(writeBrief(calm).title, /^Nothing needs you today\.$/)
+  assert.equal(writeBrief(calm).action, null)
+
+  const busy = writeBrief({ ...calm, findings: [finding('old', 'high', 'new', '2026-11-17T10:00:00.000Z'), finding('low', 'low'), finding('done', 'high', 'resolved'), finding('newest', 'high', 'investigating')], sitesDown: ['shop.example.test'] })
+  assert.equal(busy.title, 'Three things need you today.')
+  assert.deepEqual(busy.action, { label: 'Review the first one', open: 'finding', id: 'newest' })
+  assert.equal(writeBrief({ ...calm, sitesDown: ['shop.example.test'] }).title, 'One thing needs you today.')
+  assert.equal(writeBrief({ ...calm, devicesWaiting: ['FIN-MBP-11'] }).action?.open, 'devices')
+  assert.equal(writeBrief({ ...calm, findings: [finding('a', 'medium')] }).title, 'Nothing urgent right now.')
+
+  for (const [name, unsure] of Object.entries<Partial<BriefInput>>({
+    failed: { failed: ['websites'] }, loading: { loading: ['devices'] }, uncounted: { eventsToday: null }, silent: { eventsToday: 0 }, empty: { latestEventAt: null, eventsToday: 0 },
+    'one quiet app': { quietApps: ['online-shop'] }, 'a failed update': { outdated: true },
+    'more findings than were loaded': { findings: [finding('done', 'low', 'resolved')], moreOpen: true },
+  })) assert.doesNotMatch(writeBrief({ ...calm, ...unsure }).title, /Nothing needs you today/, name)
+  assert.match(writeBrief({ ...calm, findings: [finding('a', 'low')], failed: ['websites'] }).detail, /websites could not be checked/)
+  assert.match(writeBrief({ ...calm, quietApps: ['online-shop', 'office-login'] }).detail, /^online-shop and office-login sent nothing in the last 24 hours\.$/)
 })

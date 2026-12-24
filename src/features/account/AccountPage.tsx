@@ -6,6 +6,7 @@ import { PageFrame } from '../site/SitePages'
 import { QRCodeSVG } from 'qrcode.react'
 import { AuthFrame, AuthHeading, AuthSteps, PasswordField, type AuthStep } from './AuthFrame'
 import TeamPanel from './TeamPanel'
+import { clearRecentSearches } from '../workspace/preferences'
 import { appConfig } from '../../config'
 import './account.css'
 
@@ -123,7 +124,7 @@ export default function AccountPage(){
   function enroll(event:FormEvent){event.preventDefault();void perform(()=>startAuthenticator(password))}
   function verify(event:FormEvent){event.preventDefault();void perform(async()=>{await accountRequest(recovery?'/two-factor/verify-backup-code':'/two-factor/verify-totp',{code,trustDevice:false});await reload();setSetup(null);setSaved(false);setRecovery(false);setStage('password');navigate('/workspace')})}
   function copy(value:string,done:string){void navigator.clipboard.writeText(value).then(()=>setNotice(done)).catch(()=>setNotice('Copying is blocked in this browser. Select the text and copy it instead.'))}
-  function signOut(){void perform(async()=>{await accountRequest('/sign-out',{});setSession(null);setSetup(null);setSaved(false);setStage('password');setRecovery(false);setEmail('')})}
+  function signOut(){void perform(async()=>{await accountRequest('/sign-out',{});clearRecentSearches();setSession(null);setSetup(null);setSaved(false);setStage('password');setRecovery(false);setEmail('')})}
   const ready=Boolean(session?.mfa && session.role)
   const step:AuthStep=confirmationToken?'email':session||stage==='challenge'?'authenticator':inviteToken?'signup':accountMode==='signup'?(verificationPending?'email':'signup'):resetMode?'reset':'login'
   function show(mode:'login'|'signup'){setAccountMode(mode);setInviteToken('');setInviteLink('');setVerificationPending(false);setConfirmationToken('');setChoosePassword(false);setResetToken('');setResetMode(false);setRecovery(false);setError('');setNotice('')}

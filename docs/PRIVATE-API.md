@@ -21,7 +21,7 @@ All successful responses use a `{ "data": ... }` envelope. Event-list responses 
 | `GET`   | `/api/private/v1/events`    | Search stored events.                                                     |
 | `POST`  | `/api/private/v1/events`    | Validate a batch, evaluate deterministic starter detections, then ingest. |
 | `GET`   | `/api/private/v1/rules`     | Current seven-rule metadata catalog; no executable predicates or query parameters. |
-| `GET`   | `/api/private/v1/findings`  | List at most 100 findings.                                                |
+| `GET`   | `/api/private/v1/findings`  | List at most 100 findings: open before resolved, then most serious, then newest. |
 | `GET`   | `/api/private/v1/source-health` | Per-source event count and last receipt in 24h, plus managed-key state. |
 | `GET`   | `/api/private/v1/cases`     | List at most 100 cases.                                                   |
 | `POST`  | `/api/private/v1/cases`     | Create a case with a title, analyst note, and optional finding UUID.      |
@@ -67,7 +67,7 @@ This private API is not a claim of production readiness or multi-tenant support.
 
 ## Batch 003 operations contract
 
-- `GET /api/private/v1/analytics`: fixed server-derived preceding24h window, exclusive upper bound, 24 one-hour buckets aligned to `from`, top10 sources and high/medium/low totals. All query parameters are rejected. This reports received stored events by event timestamp, not total network coverage or a health score.
+- `GET /api/private/v1/analytics`: fixed server-derived preceding24h window, exclusive upper bound, 24 one-hour buckets aligned to `from`, top10 sources and high/medium/low totals, plus `findingTimes`: findings of the last eight days per quarter hour. All query parameters are rejected. This reports received stored events by event timestamp, not total network coverage or a health score.
 - `GET /api/private/v1/source-health`: workspace-scoped aggregation for the preceding24h by `received_at`, unioned with source names from at most32 managed collector credentials and capped at100 rows. It exposes event counts, latest receipt time within the window, and a coarse key state (`active`, `expired`, `revoked`, or `unmanaged`), never key material or credential IDs. It does not prove the source system is healthy, show records older than24h, report parsing failures, or measure source-to-server lag.
 - `GET /api/private/v1/operations`: configured event/byte/case/audit capacities, current usage, received-time retention eligibility and case holds. Logical event bytes exclude PostgreSQL overhead and other record types.
 - `GET /api/private/v1/audit`: newest100 scoped operational records; runtime cannot edit/delete them. No per-user attribution is implied.

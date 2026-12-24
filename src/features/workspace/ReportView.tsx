@@ -1,6 +1,7 @@
 import { Download, Printer } from 'lucide-react'
 import type { AttackOrigins } from '../../../server/attack-origins'
 import type { SourceHealth, StoreSummary, StoredCase, StoredFinding, WorkspaceAnalytics } from '../../../server/data-model'
+import { openFindings } from './overview/brief'
 import { buildMatrix, type RuleSummary } from './overview/mitre'
 import { toCsv } from './report-csv'
 import './report.css'
@@ -38,7 +39,7 @@ function download(name: string, csv: string) {
 export default function ReportView({ workspaceName, generatedBy, summary, findings, cases, sources, analytics, origins, rules }: Props) {
   const generatedAt = new Date().toISOString()
   const stamp = generatedAt.slice(0, 10)
-  const unresolved = findings.filter(item => item.status !== 'resolved')
+  const unresolved = openFindings(findings)
   const grid = SEVERITIES.map(severity => ({ severity, counts: STATUSES.map(status => findings.filter(item => item.severity === severity && item.status === status).length) }))
   const events24h = analytics?.buckets.reduce((sum, bucket) => sum + bucket.count, 0) ?? null
   const openCases = cases.filter(item => item.status === 'open')
@@ -77,14 +78,14 @@ export default function ReportView({ workspaceName, generatedBy, summary, findin
 
     <section className="report__section" aria-labelledby="report-findings">
       <h3 id="report-findings">Findings by severity and status</h3>
-      <p className="report__scope">Latest {findings.length.toLocaleString()} findings{summary ? ` of ${summary.findingCount.toLocaleString()} recorded` : ''}.</p>
-      <div className="report__table-wrap"><table className="report__table">
+      <p className="report__scope">Based on {findings.length.toLocaleString()} findings{summary ? ` of ${summary.findingCount.toLocaleString()} recorded, open and most serious first` : ''}.</p>
+      <div className="report__table-wrap" role="region" aria-label="Findings by severity and status" tabIndex={0}><table className="report__table">
         <thead><tr><th scope="col">Severity</th>{STATUSES.map(status => <th scope="col" key={status}>{label(status)}</th>)}<th scope="col">Total</th></tr></thead>
         <tbody>{grid.map(row => <tr key={row.severity}><th scope="row">{label(row.severity)}</th>{row.counts.map((count, index) => <td key={STATUSES[index]}>{count}</td>)}<td>{row.counts.reduce((a, b) => a + b, 0)}</td></tr>)}</tbody>
       </table></div>
       {unresolved.length > 0 && <>
         <h4>Still open</h4>
-        <div className="report__table-wrap"><table className="report__table">
+        <div className="report__table-wrap" role="region" aria-label="Open findings" tabIndex={0}><table className="report__table">
           <thead><tr><th scope="col">Detected</th><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col">Host</th><th scope="col">Status</th></tr></thead>
           <tbody>{unresolved.slice(0, 15).map(item => <tr key={item.id}><td>{utc(item.timestamp)}</td><td>{label(item.severity)}</td><td>{item.name}</td><td>{item.host || 'Unknown'}</td><td>{label(item.status)}</td></tr>)}</tbody>
         </table></div>
@@ -94,16 +95,16 @@ export default function ReportView({ workspaceName, generatedBy, summary, findin
 
     <section className="report__section" aria-labelledby="report-sources">
       <h3 id="report-sources">Source delivery, last 24 hours</h3>
-      {sources?.length ? <div className="report__table-wrap"><table className="report__table">
+      {sources?.length ? <div className="report__table-wrap" role="region" aria-label="Source delivery" tabIndex={0}><table className="report__table">
         <thead><tr><th scope="col">Source</th><th scope="col">Events</th><th scope="col">Last received</th><th scope="col">Key</th></tr></thead>
-        <tbody>{sources.map(item => <tr key={item.source}><td>{item.source}</td><td>{item.eventsLast24Hours.toLocaleString()}</td><td>{utc(item.lastReceivedAt)}</td><td>{label(item.credentialStatus)}</td></tr>)}</tbody>
+        <tbody>{sources.map(item => <tr key={item.source}><td>{item.source}</td><td>{item.eventsLast24Hours.toLocaleString()}</td><td>{item.lastReceivedAt ? utc(item.lastReceivedAt) : 'Not in 24 hours'}</td><td>{label(item.credentialStatus)}</td></tr>)}</tbody>
       </table></div> : <p className="report__scope">No source data available.</p>}
     </section>
 
     <section className="report__section" aria-labelledby="report-cases">
       <h3 id="report-cases">Cases</h3>
       <p className="report__scope">{openCases.length} open, {cases.length - openCases.length} closed, of the latest {cases.length} loaded.</p>
-      {openCases.length > 0 && <div className="report__table-wrap"><table className="report__table">
+      {openCases.length > 0 && <div className="report__table-wrap" role="region" aria-label="Open cases" tabIndex={0}><table className="report__table">
         <thead><tr><th scope="col">Title</th><th scope="col">Disposition</th><th scope="col">Assignee</th><th scope="col">Updated</th></tr></thead>
         <tbody>{openCases.map(item => <tr key={item.id}><td>{item.title}</td><td>{label(item.disposition)}</td><td>{item.assigneeName ?? 'Unassigned'}</td><td>{utc(item.updatedAt)}</td></tr>)}</tbody>
       </table></div>}

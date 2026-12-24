@@ -102,7 +102,7 @@ test('two people who sign up separately can never read or change each other\'s d
     result.workspace = JSON.stringify((await admin.query('SELECT * FROM public.workspaces WHERE id=$1', [workspace])).rows)
     return result
   }
-  const reads = ['health', 'summary', 'rules', 'analytics', 'attack-origins', 'operations', 'audit', 'events', 'findings', 'source-health', 'cases', 'members', 'sources', 'endpoints', 'uptime', 'detection-settings', 'team', 'ai']
+  const reads = ['health', 'summary', 'rules', 'analytics', 'attack-origins', 'operations', 'audit', 'events', 'event-counts', 'findings', 'source-health', 'cases', 'members', 'sources', 'endpoints', 'uptime', 'detection-settings', 'team', 'ai']
 
   try {
     // A failed deployment removes the newest version's row and applies it again later.

@@ -27,17 +27,17 @@ export default function SettingsView({ role, workspaceId, onReportBug }: { works
     <section className="settings-card" aria-labelledby="settings-display-title">
       <header><h2 id="settings-display-title">This browser</h2><p>Saved on this device only.</p></header>
       <div className="settings-row">
-        <div><label htmlFor="settings-range">Default event time range</label><small>Used when Events and Overview first load.</small></div>
+        <div><label htmlFor="settings-range">Default event time range</label><small>Used when Events first loads.</small></div>
         <select id="settings-range" value={preferences.defaultHours} onChange={event => update({ defaultHours: Number(event.target.value) as WorkspacePreferences['defaultHours'] })}>
           {RANGES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </div>
       <div className="settings-row">
-        <div><span id="settings-refresh-label">Refresh the overview every minute</span><small>Starts live refresh when you open Overview. It pauses while the tab is hidden.</small></div>
+        <div><span id="settings-refresh-label">Refresh the dashboard every minute</span><small>It pauses while the tab is hidden.</small></div>
         <button type="button" role="switch" className="settings-switch" aria-checked={preferences.autoRefresh} aria-labelledby="settings-refresh-label" onClick={() => update({ autoRefresh: !preferences.autoRefresh })}><span /></button>
       </div>
       <div className="settings-row">
-        <div><span id="settings-motion-label">Reduce animation</span><small>Turns off the panel entrance. Your device’s reduced motion setting is always respected.</small></div>
+        <div><span id="settings-motion-label">Reduce animation</span><small>Turns off the entrance on the attack map. Your device’s reduced motion setting is always respected.</small></div>
         <button type="button" role="switch" className="settings-switch" aria-checked={preferences.reduceMotion} aria-labelledby="settings-motion-label" onClick={() => update({ reduceMotion: !preferences.reduceMotion })}><span /></button>
       </div>
       <div className="settings-row">

@@ -178,6 +178,8 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
           { severity: 'low', count: 0 },
         ])
 
+        assert.deepEqual(emptyAnalytics.findingTimes, [])
+
         const now = Date.now()
         const analyticsBase = { event: 'Synthetic analytics event', host: 'analytics.example.test' }
         const analyticsEvents = [
@@ -187,7 +189,15 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
           { ...analyticsBase, eventId: 'analytics-outside-old', timestamp: new Date(now - 25 * 60 * 60_000).toISOString(), source: 'outside-old', severity: 'high' as const },
           { ...analyticsBase, eventId: 'analytics-outside-future', timestamp: new Date(now + 60_000).toISOString(), source: 'outside-future', severity: 'high' as const },
         ]
-        await analyticsStore.ingest(analyticsEvents, analyticsEvents.map(() => []))
+        const found = (severity: 'high' | 'medium' | 'low') => ({ ruleId: 'TEST-002', ruleVersion: '1.0.0', name: `A ${severity} finding`, severity, techniqueId: 'T1110', reason: 'Synthetic.', evidence: [] })
+        const days = (count: number) => new Date(now - count * 86_400_000).toISOString()
+        await analyticsStore.ingest(analyticsEvents, [[found('low')], [], [], [found('high')], []])
+        // Delivered last, although they happened first.
+        await analyticsStore.ingest([{ ...analyticsBase, eventId: 'late-delivery', timestamp: days(10), source: 'late', severity: 'low' as const }, { ...analyticsBase, eventId: 'late-medium', timestamp: days(6), source: 'late', severity: 'low' as const }], [[found('low')], [found('medium')]])
+        const listed = await analyticsStore.listFindings(10)
+        assert.deepEqual(listed.map(item => item.severity), ['high', 'medium', 'low', 'low'], 'the limit can never hide a more serious open finding')
+        await analyticsStore.updateFindingStatus(listed[0].id, 'resolved')
+        assert.deepEqual((await analyticsStore.listFindings(10)).map(item => item.status), ['new', 'new', 'new', 'resolved'])
         const analytics = await analyticsStore.analytics()
         assert.equal(Date.parse(analytics.to) - Date.parse(analytics.from), 24 * 60 * 60_000)
         assert.equal(analytics.buckets.length, 24)
@@ -202,6 +212,8 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
           { severity: 'medium', count: 1 },
           { severity: 'low', count: 1 },
         ])
+        const quarter = (at: string) => new Date(Math.floor(Date.parse(at) / 900_000) * 900_000).toISOString()
+        assert.deepEqual(analytics.findingTimes, [{ timestamp: quarter(days(6)), severity: 'medium', count: 1 }, { timestamp: quarter(analyticsEvents[3].timestamp), severity: 'high', count: 1 }, { timestamp: quarter(analyticsEvents[0].timestamp), severity: 'low', count: 1 }], 'counted when the event happened, resolved or not')
         assert.equal(analytics.buckets[22].count, 1)
         assert.equal(analytics.buckets[23].count, 2)
       } finally {
@@ -288,6 +300,22 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
         store.listEvents({ from: '2026-10-24T00:00:00Z', to: '2026-10-25T00:00:00Z', limit: 1, q: 'other', cursor: page.nextCursor! }),
       )
 
+      // Counts agree with the list for the same question, and the last moment of the range is included.
+      const newest: string = page.data[0].timestamp, asked = { from: '2026-10-24T00:00:00.000Z', to: '2026-10-25T00:00:00.000Z', limit: 50 }
+      for (const filter of [{}, { q: 'synthetic' }, { severity: 'high' as const }, { source: page.data[0].source }, { q: 'nothing matches this' }]) {
+        const counts = await store.countEvents({ ...asked, ...filter })
+        const listed: { timestamp: string }[] = (await store.listEvents({ ...asked, ...filter })).data
+        assert.equal(counts.total, listed.length)
+        assert.equal(counts.buckets.length, 24)
+        assert.equal(counts.buckets.reduce((sum, bucket) => sum + bucket.count, 0), listed.length)
+        for (const event of listed) assert.ok(counts.buckets[Math.min(23, Math.floor((Date.parse(event.timestamp) - Date.parse(asked.from)) / 3_600_000))].count > 0, 'each event is in its own hour')
+      }
+      const edge = await store.countEvents({ from: new Date(Date.parse(newest) - 86_400_000).toISOString(), to: newest, limit: 50 })
+      assert.ok(edge.buckets.at(-1)!.count >= 1)
+      assert.ok((await store.countEvents({ from: newest, to: newest, limit: 50 })).total >= 1)
+      assert.equal((await store.countEvents({ from: '2026-10-01T00:00:00.000Z', to: '2026-10-31T00:00:00.000Z', limit: 50 })).buckets.length, 30)
+      await assert.rejects(store.countEvents({ from: '2026-09-01T00:00:00.000Z', to: '2026-10-31T00:00:00.000Z', limit: 50 }), StoreInputError)
+
       const findings = await store.listFindings(10)
       assert.equal(findings.length, 1)
       assert.equal(findings[0].eventId, 'test-event-1')
@@ -333,7 +361,7 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       try {
         await lockClient.query('BEGIN')
         await lockClient.query('LOCK TABLE events IN ACCESS EXCLUSIVE MODE')
-        for (const heavyRead of [() => store!.listEvents({ q: 'synthetic', from: '2026-01-01T00:00:00.000Z', to: '2026-01-31T00:00:00.000Z', limit: 10 }), () => store!.operations()]) {
+        for (const heavyRead of [() => store!.listEvents({ q: 'synthetic', from: '2026-01-01T00:00:00.000Z', to: '2026-01-31T00:00:00.000Z', limit: 10 }), () => store!.countEvents({ from: '2026-01-01T00:00:00.000Z', to: '2026-01-31T00:00:00.000Z', limit: 10 }), () => store!.operations()]) {
           const started = Date.now()
           await assert.rejects(heavyRead(), StorageOperationError)
           const elapsed = Date.now() - started
@@ -383,6 +411,8 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
         await secondTenantStore.ingest([privateEvent, privateEvent], [[], []])
         const privateEvents = await secondTenantStore.listEvents({ from: '2026-10-01T00:00:00Z', to: '2026-11-01T00:00:00Z', limit: 10 })
         assert.equal(privateEvents.data.length, 1)
+        assert.equal((await secondTenantStore.countEvents({ from: '2026-10-01T00:00:00Z', to: '2026-10-31T00:00:00Z', limit: 10 })).total, 1, 'counts never include another workspace')
+        assert.equal((await store.countEvents({ from: '2026-10-01T00:00:00Z', to: '2026-10-31T00:00:00Z', limit: 10 })).total, 2)
         assert.equal(await secondTenantStore.updateFindingStatus(findings[0].id, 'resolved'), null, 'another workspace cannot triage this finding')
         assert.equal((await store.listFindings(10))[0].status, 'investigating')
         assert.equal((await store.listEvents({ from: '2026-10-01T00:00:00Z', to: '2026-11-01T00:00:00Z', limit: 10 })).data.length, 2)

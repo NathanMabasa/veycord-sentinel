@@ -1,26 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import CasesView, { type CaseDrafts } from "./features/workspace/CasesView";
+import type { DeviceList } from "./features/workspace/devices";
+import EventsView, { type EventRange, type Filters } from "./features/workspace/EventsView";
+import FindingsView from "./features/workspace/FindingsView";
+import CoverageView from "./features/workspace/overview/CoverageView";
+import type { Uptime } from "./features/workspace/uptime";
+import ShortTime from "./features/workspace/ShortTime";
 import { Link } from "react-router-dom";
-import {
-  AlertTriangle,
-  Check,
-  CircleAlert,
-  ChevronDown,
-  Database,
-  LockKeyhole,
-  Plus,
-  RefreshCw,
-  Search,
-  ShieldCheck,
-  Sparkles,
-  X,
-  CheckCheck,
-  CircleCheck,
-  Eye,
-  RotateCcw,
-} from "lucide-react";
+import { Check, CircleAlert, Database, Plus, RefreshCw, X } from "lucide-react";
 import type {
   StoredCase,
+  EventCounts,
   StoredEvent,
   StoredFinding,
   StoreSummary,
@@ -31,33 +22,42 @@ import type {
 } from "../server/data-model";
 import { createPrivateSamples } from "./data/private-samples";
 import type { Subject } from "./features/workspace/ai";
-import { getFindingGuidance } from "./features/workspace/finding-guidance";
-import WorkspaceOverview from "./features/workspace/overview/WorkspaceOverview";
+import WorkspaceOverview, { type OverviewTarget } from "./features/workspace/overview/WorkspaceOverview";
 import ReportView from "./features/workspace/ReportView";
 import { clearRecentSearches, readPreferences, rememberSearch } from "./features/workspace/preferences";
 import type { AttackOrigins } from "../server/attack-origins";
-import { readable } from "./features/workspace/readable";
+import { original, readable } from "./features/workspace/readable";
 import KeyReminders from "./features/workspace/KeyReminders";
 import type { RuleSummary } from "./features/workspace/overview/mitre";
 import "./private-workspace.css";
 
 const API_BASE = "/api/workspace/v1";
-const severities = ["high", "medium", "low"] as const;
 type ApiPage<T> = { data: T[]; page?: { nextCursor: string | null } };
 type ApiData<T> = { data: T };
-type Filters = { q: string; source: string; severity: string; hours: number };
 type EventPage = { data: StoredEvent[]; page?: { nextCursor: string | null } };
-type EventRange = { from: string; to: string };
+const rangeOf = (filters: Filters): EventRange => filters.range ?? {
+  from: new Date(Date.now() - filters.hours * 60 * 60 * 1000).toISOString(),
+  to: new Date().toISOString(),
+};
+function eventParams(filters: Filters, range: EventRange) {
+  const params = new URLSearchParams({ from: range.from, to: range.to });
+  if (filters.q.trim()) params.set("q", filters.q.trim());
+  if (filters.source) params.set("source", filters.source);
+  if (filters.severity) params.set("severity", filters.severity);
+  return params;
+}
 
 class PrivateApiError extends Error {
   status: number;
   retryAfterSeconds?: number;
+  code?: string;
 
-  constructor(status: number, message: string, retryAfterSeconds?: number) {
+  constructor(status: number, message: string, retryAfterSeconds?: number, code?: string) {
     super(message);
     this.name = "PrivateApiError";
     this.status = status;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.code = code;
   }
 }
 
@@ -71,6 +71,7 @@ function messageFor(error: unknown) {
     if (error.status === 404) {
       return "The private workspace API is not available at this address. Start the local service or check its configuration.";
     }
+    if (error.code === "CASE_CONFLICT") return "Someone else changed this case first, so nothing was saved. Check their version, then save again.";
     if (error.status === 409) {
       return "The workspace reached a configured storage limit. Review Operations for current usage and retention eligibility, then ask the local operator to adjust limits or retention before retrying.";
     }
@@ -111,9 +112,10 @@ async function fetchWorkspace<T>(
   if (!response.ok) {
     const header = response.headers.get("Retry-After") ?? "";
     const retryAfter = /^\d{1,2}$/.test(header) && Number(header) >= 1 && Number(header) <= 60 ? Number(header) : undefined;
+    const code = response.status === 409 ? ((await response.json().catch(() => null)) as { error?: { code?: string } } | null)?.error?.code : undefined;
     // Release unread error bodies before surfacing the status to the UI.
-    await response.body?.cancel().catch(() => {});
-    throw new PrivateApiError(response.status, "Request failed", retryAfter);
+    if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
+    throw new PrivateApiError(response.status, "Request failed", retryAfter, code);
   }
   try {
     return (await response.json()) as T;
@@ -134,15 +136,10 @@ function isoDate(value: string | null) {
 }
 
 
+type WorkspaceView = "overview" | "coverage" | "sources" | "events" | "findings" | "cases" | "reporting" | "operations";
+type WorkspaceNavigate = (view: WorkspaceView | OverviewTarget) => void;
 
-function severityLabel(value: string) {
-  return value.slice(0, 1).toUpperCase() + value.slice(1);
-}
-
-type WorkspaceView = "overview" | "sources" | "events" | "findings" | "cases" | "reporting" | "operations";
-type WorkspaceNavigate = (view: WorkspaceView | "start") => void;
-
-export default function PrivateWorkspace({ sessionAccess, view = "overview", onNavigate, refreshRequest = 0, onExplain }: { sessionAccess: { name: string; role: 'admin' | 'analyst' | 'viewer'; workspaceId?: string }; view?: WorkspaceView; onNavigate?: WorkspaceNavigate; refreshRequest?: number; onExplain?: (subject: Subject) => void }) {
+export default function PrivateWorkspace({ sessionAccess, view, active, onNavigate, uptime, devices, refreshRequest = 0, onExplain }: { active: boolean; uptime: Uptime; devices: DeviceList; sessionAccess: { name: string; role: 'admin' | 'analyst' | 'viewer'; workspaceId?: string }; view: WorkspaceView; onNavigate: WorkspaceNavigate; refreshRequest?: number; onExplain?: (subject: Subject) => void }) {
   const administrator = sessionAccess.role === 'admin';
   const canWrite = sessionAccess.role !== 'viewer';
   const requestJson = useCallback(<T,>(path:string,signal:AbortSignal,init?:RequestInit) => fetchWorkspace<T>(path,signal,init,sessionAccess.workspaceId),[sessionAccess.workspaceId]);
@@ -153,10 +150,9 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
   const [analytics, setAnalytics] = useState<WorkspaceAnalytics | null>(null);
   const [analyticsError, setAnalyticsError] = useState(false);
   const [events, setEvents] = useState<StoredEvent[]>([]);
-  // The Overview always shows the last 24 hours unfiltered; the Events view keeps its own filters and range.
-  const [overviewEvents, setOverviewEvents] = useState<StoredEvent[]>([]);
   const [eventsCursor, setEventsCursor] = useState<string | null>(null);
   const [findings, setFindings] = useState<StoredFinding[]>([]);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [sourceHealth, setSourceHealth] = useState<{ enabled: boolean; windowHours: number; sources: SourceHealth[] } | null>(null);
   const [sourceHealthError, setSourceHealthError] = useState(false);
   const [origins, setOrigins] = useState<AttackOrigins | null>(null);
@@ -164,14 +160,14 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
   const [rules, setRules] = useState<RuleSummary[]>([]);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
   const [cases, setCases] = useState<StoredCase[]>([]);
-  const [caseNotes, setCaseNotes] = useState<Record<string, string>>({});
+  const [caseDrafts, setCaseDrafts] = useState<CaseDrafts>({});
   const [filters, setFilters] = useState<Filters>(() => ({ q: "", source: "", severity: "", hours: readPreferences().defaultHours }));
-  const [queryDraft, setQueryDraft] = useState("");
-  const [sourceDraft, setSourceDraft] = useState("");
-  const [severityDraft, setSeverityDraft] = useState("");
-  const [hoursDraft, setHoursDraft] = useState(() => String(readPreferences().defaultHours));
+  const [wantedFilters, setWantedFilters] = useState<Filters | null>(null);
+  const [outdated, setOutdated] = useState(false);
+  const [eventRange, setEventRange] = useState<EventRange | null>(null);
   const [pending, setPending] = useState<string | null>(null);
-  const [findingFilter, setFindingFilter] = useState<"open" | "resolved" | "all">("open");
+  const [findingId, setFindingId] = useState<string | null>(null);
+  const [caseId, setCaseId] = useState<string | null>(null);
   const [workspaceState, setWorkspaceState] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -181,27 +177,24 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
   const [caseNote, setCaseNote] = useState("");
   const requestRef = useRef<AbortController | null>(null);
   const sequenceRef = useRef(0);
-  const eventRangeRef = useRef<EventRange | null>(null);
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const caseDialogRef = useRef<HTMLDialogElement>(null);
 
   const cancelRequest = useCallback(() => {
     requestRef.current?.abort();
     requestRef.current = null;
     sequenceRef.current += 1;
+    setWantedFilters(null);
   }, []);
 
   useEffect(() => () => cancelRequest(), [cancelRequest]);
 
-  // A result message belongs to the page where the action happened.
-  useEffect(() => { setNotice(""); }, [view]);
-
+  // A result message and open details belong to the page where they were opened.
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (selectedEvent && !dialog.open) dialog.showModal();
-    else if (!selectedEvent && dialog.open) dialog.close();
-  }, [selectedEvent]);
+    setNotice("");
+    if (view !== "findings") setFindingId(null);
+    if (view !== "cases") setCaseId(null);
+    if (view !== "events") setSelectedEvent(null);
+  }, [view]);
 
   useEffect(() => {
     const dialog = caseDialogRef.current;
@@ -217,14 +210,8 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
       range: EventRange,
       cursor?: string | null,
     ) => {
-      const params = new URLSearchParams({
-        limit: "50",
-        from: range.from,
-        to: range.to,
-      });
-      if (activeFilters.q.trim()) params.set("q", activeFilters.q.trim());
-      if (activeFilters.source) params.set("source", activeFilters.source);
-      if (activeFilters.severity) params.set("severity", activeFilters.severity);
+      const params = eventParams(activeFilters, range);
+      params.set("limit", "50");
       if (cursor) params.set("cursor", cursor);
       const result = await requestJson<EventPage>(
         `/events?${params.toString()}`,
@@ -238,20 +225,22 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     [],
   );
 
+  const loadCounts = useCallback(async (activeFilters: Filters, range: EventRange, signal: AbortSignal) =>
+    requestJson<ApiData<EventCounts>>(`/event-counts?${eventParams(activeFilters, range).toString()}`, signal).then((result) => result.data, (caught) => {
+      if (caught instanceof PrivateApiError && (caught.status === 401 || caught.status === 403)) failure.current(caught);
+      throw caught;
+    }), [requestJson]);
+
   const refreshWorkspace = useCallback(
     async (activeFilters = filters, quiet = false) => {
       cancelRequest();
       const controller = new AbortController();
       requestRef.current = controller;
       const sequence = sequenceRef.current;
-      const range = {
-        from: new Date(Date.now() - activeFilters.hours * 60 * 60 * 1000).toISOString(),
-        to: new Date().toISOString(),
-      };
-      eventRangeRef.current = range;
+      const range = rangeOf(activeFilters);
       if (!quiet) {
         setPending("refresh");
-        setWorkspaceState("loading");
+        setWorkspaceState((current) => current === "ready" ? current : "loading");
         setError("");
       }
       try {
@@ -259,12 +248,6 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         const sourceHealthRequest = requestJson<ApiData<{ enabled: boolean; windowHours: number; sources: SourceHealth[] }>>("/source-health", controller.signal).catch(() => null);
         const originsRequest = requestJson<ApiData<AttackOrigins>>("/attack-origins", controller.signal).catch(() => null);
         const rulesRequest = requestJson<ApiData<RuleSummary[]>>("/rules", controller.signal).catch(() => null);
-        const overviewFilters: Filters = { q: "", source: "", severity: "", hours: 24 };
-        const sameAsOverview = !activeFilters.q && !activeFilters.source && !activeFilters.severity && activeFilters.hours === 24;
-        const overviewRequest = sameAsOverview ? null : loadEvents(overviewFilters, controller.signal, {
-          from: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-          to: new Date().toISOString(),
-        }).catch(() => null);
         const [nextSummary, eventPage, nextFindings, nextCases, nextOperations, nextAudit, nextAnalytics, nextSourceHealth, nextOrigins, nextRules] = await Promise.all([
           requestJson<ApiData<StoreSummary>>("/summary", controller.signal),
           loadEvents(activeFilters, controller.signal, range),
@@ -277,7 +260,6 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
           originsRequest,
           rulesRequest,
         ]);
-        const overviewPage = overviewRequest ? await overviewRequest : null;
         if (sequenceRef.current !== sequence) return;
         setSummary(nextSummary.data);
         setOperations(nextOperations.data);
@@ -290,13 +272,16 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         setOriginsError(nextOrigins === null);
         setRules(Array.isArray(nextRules?.data) ? nextRules.data.slice(0, 200) : []);
         setUpdatedAt(new Date().toISOString());
+        setOutdated(false);
         setEvents(eventPage.events);
-        setOverviewEvents(sameAsOverview ? eventPage.events : overviewPage?.events ?? []);
+        setEventRange(range);
         setEventsCursor(eventPage.nextCursor);
         setFindings(Array.isArray(nextFindings.data) ? readable(nextFindings.data.slice(0, 100)) : []);
+        // Open findings come first, so one resolved item in the list proves that every open one is in it.
+        setMoreOpen(nextSummary.data.findingCount > nextFindings.data.length && nextFindings.data.every((item) => item.status !== "resolved"));
         const nextCaseList = Array.isArray(nextCases.data) ? nextCases.data.slice(0, 100) : [];
         setCases(nextCaseList);
-        setCaseNotes((current) => Object.fromEntries(nextCaseList.map((item) => [item.id, current[item.id] ?? item.note])));
+        setCaseDrafts((current) => Object.fromEntries(nextCaseList.flatMap((item) => current[item.id] && current[item.id].note !== item.note ? [[item.id, current[item.id]]] : [])));
         setWorkspaceState("ready");
       } catch (caught) {
         // A background refresh may fail quietly, except when access has ended: the data must leave the screen.
@@ -304,7 +289,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         if (!controller.signal.aborted && sequenceRef.current === sequence && (!quiet || accessEnded)) {
           setWorkspaceState("error");
           reportFailure(caught);
-        }
+        } else if (!controller.signal.aborted && sequenceRef.current === sequence) setOutdated(true);
       } finally {
         if (sequenceRef.current === sequence && !quiet) setPending(null);
       }
@@ -312,6 +297,8 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     [cancelRequest, filters, loadEvents, requestJson, administrator],
   );
 
+  const failure = useRef(reportFailure);
+  failure.current = reportFailure;
   const sessionRefresh = useRef(refreshWorkspace);
   sessionRefresh.current = refreshWorkspace;
   useEffect(() => {
@@ -332,7 +319,6 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
       setAnalytics(null);
       setAnalyticsError(false);
       setEvents([]);
-      setOverviewEvents([]);
       setOrigins(null);
       setOriginsError(false);
       setRules([]);
@@ -342,7 +328,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
       setSourceHealth(null);
       setSourceHealthError(false);
       setCases([]);
-      setCaseNotes({});
+      setCaseDrafts({});
       setSelectedEvent(null);
       setCaseFinding(null);
       setPending(null);
@@ -350,24 +336,14 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     setError(messageFor(caught));
   }
 
-  async function applyFilters(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    await runEventQuery({
-      q: queryDraft,
-      source: sourceDraft,
-      severity: severityDraft,
-      hours: Number(hoursDraft),
-    });
+  function showEvents(next: Partial<Filters>) {
+    onNavigate("events");
+    void runEventQuery({ q: "", source: "", severity: "", hours: filters.hours, ...next });
   }
 
-  async function searchEvents(query: string, severity = "") {
-    const q = query.trim().slice(0, 120);
-    if (q) rememberSearch(q);
-    setQueryDraft(q);
-    setSourceDraft("");
-    setSeverityDraft(severity);
-    onNavigate?.("events");
-    await runEventQuery({ q, source: "", severity, hours: Number(hoursDraft) });
+  function openFinding(id: string) {
+    setFindingId(id);
+    onNavigate("findings");
   }
 
   async function runEventQuery(next: Filters) {
@@ -377,21 +353,25 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     const controller = new AbortController();
     requestRef.current = controller;
     const sequence = sequenceRef.current;
-    const now = Date.now();
-    const range = { from: new Date(now - next.hours * 60 * 60 * 1000).toISOString(), to: new Date(now).toISOString() };
+    const range = rangeOf(next);
+    if (next.q && next.q !== filters.q) rememberSearch(next.q);
+    setWantedFilters(next);
     setPending("events");
     setError("");
     try {
       const page = await loadEvents(next, controller.signal, range);
       if (sequenceRef.current !== sequence) return;
-      eventRangeRef.current = range;
+      setEventRange(range);
       setFilters(next);
       setEvents(page.events);
       setEventsCursor(page.nextCursor);
     } catch (caught) {
       if (!controller.signal.aborted && sequenceRef.current === sequence) reportFailure(caught);
     } finally {
-      if (sequenceRef.current === sequence) setPending(null);
+      if (sequenceRef.current === sequence) {
+        setPending(null);
+        setWantedFilters(null);
+      }
     }
   }
 
@@ -404,7 +384,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     setPending("events-more");
     setError("");
     try {
-      const range = eventRangeRef.current;
+      const range = eventRange;
       if (!range) return;
       const page = await loadEvents(filters, controller.signal, range, eventsCursor);
       if (sequenceRef.current !== sequence) return;
@@ -516,13 +496,13 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         controller.signal,
         {
           method: "PATCH",
-          body: JSON.stringify({ note: caseNotes[item.id] ?? item.note, status, version: item.version }),
+          body: JSON.stringify({ note: caseDrafts[item.id]?.note ?? item.note, status, version: item.version }),
         },
       );
       if (sequenceRef.current !== sequence) return;
       const updated = result.data;
       setCases((items) => items.map((current) => (current.id === updated.id ? updated : current)));
-      setCaseNotes((notes) => ({ ...notes, [updated.id]: updated.note }));
+      setCaseDrafts(({ [updated.id]: _saved, ...others }) => others);
       if (item.status !== updated.status) {
         setSummary((current) => current ? {
           ...current,
@@ -534,6 +514,10 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
     } catch (caught) {
       if (!controller.signal.aborted && sequenceRef.current === sequence) {
         reportFailure(caught);
+        if (caught instanceof PrivateApiError && caught.code === "CASE_CONFLICT") {
+          setPending(null);
+          void refreshWorkspace(filters, true);
+        }
       }
     } finally {
       if (sequenceRef.current === sequence) setPending(null);
@@ -565,9 +549,21 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
   }
 
   const sources = useMemo(
-    () => [...new Set(events.map((event) => event.source))].sort(),
-    [events],
+    () => [...new Set([...(sourceHealth?.sources.map((item) => item.source) ?? []), ...events.map((event) => original(event).source)])].sort(),
+    [events, sourceHealth],
   );
+  // On a small screen open details are modal, which would freeze any other page shown over this hidden one.
+  const selectedFinding = (active && findings.find((item) => item.id === findingId)) || null;
+  const selectedCase = (active && cases.find((item) => item.id === caseId)) || null;
+  const openEvent = active ? selectedEvent : null;
+  // Searching may replace a running search or refresh, but never a change that is being saved.
+  const saving = pending !== null && !["refresh", "events", "events-more"].includes(pending);
+  const quietRefresh = useCallback((quiet: boolean) => { if (!sessionRefreshBlocked.current) void sessionRefresh.current(undefined, quiet); }, []);
+  const sessionRefreshBlocked = useRef(false);
+  sessionRefreshBlocked.current = sessionEnded || pending !== null;
+  const message = error ? <p className="private-workspace__message is-error" role="alert"><CircleAlert size={17} aria-hidden="true" />{error}</p>
+    : notice ? <p className="private-workspace__message is-success" role="status"><Check size={17} aria-hidden="true" />{notice}</p> : null;
+  const panelOpen = Boolean((view === "findings" && selectedFinding) || (view === "cases" && selectedCase) || (view === "events" && openEvent));
   const connectionLabel = workspaceState === "ready" ? "Workspace data available"
     : workspaceState === "loading" ? "Loading workspace data…"
     : "Workspace data unavailable";
@@ -582,10 +578,8 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         </div>
       </header>}
 
-      <div className="private-workspace__status" aria-live="polite" aria-atomic="true">
-        {error && <p className="private-workspace__message is-error"><CircleAlert size={17} />{error}</p>}
-        {notice && !error && <p className="private-workspace__message is-success"><Check size={17} />{notice}</p>}
-      </div>
+      {/* While details are open they may cover the page, so the message is shown inside them instead. */}
+      <div className="private-workspace__status">{!(panelOpen && workspaceState === "ready") && message}</div>
 
       {workspaceState !== "ready" ? (
         <section className="private-workspace__empty" aria-labelledby="private-data-state-title">
@@ -596,181 +590,36 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
         </section>
       ) : (
         <div className="private-workspace__content">
-          {view === "overview" && <WorkspaceOverview summary={summary} findings={findings} sourceHealth={sourceHealth} sourceHealthError={sourceHealthError} analytics={analytics} analyticsError={analyticsError} origins={origins} originsError={originsError} cases={cases} events={overviewEvents} rules={rules} updatedAt={updatedAt} refreshing={pending === "refresh"} ready={workspaceState === "ready"} onNavigate={onNavigate} canTriage={canWrite} triaging={pending?.startsWith("finding:") ? pending.slice(8) : null} onTriage={(finding, status) => { if (pending === null) void triageFinding(finding, status); }} onSearch={(query, severity) => { if (pending === null) void searchEvents(query, severity); }} onRefresh={(quiet) => { if (!sessionEnded && pending === null) void refreshWorkspace(filters, quiet); }} />}
+          {view === "overview" && <WorkspaceOverview summary={summary} findings={findings} moreOpen={moreOpen} sourceHealth={sourceHealth} sourceHealthError={sourceHealthError} analytics={analytics} analyticsError={analyticsError} origins={origins} originsError={originsError} uptime={uptime} devices={devices} admin={administrator} briefing={Boolean(onExplain)} updatedAt={updatedAt} outdated={outdated} refreshing={pending === "refresh"}
+            reminders={administrator && <KeyReminders sources={sourceHealth?.sources ?? []} />} onNavigate={onNavigate} onToday={() => { if (saving) onNavigate("events"); else showEvents({ hours: 24 }); }} onFinding={openFinding} onApp={(source) => { if (!saving) showEvents({ hours: 24, source }); }} onPick={(from, to) => { if (!saving) showEvents({ hours: 24, range: { from, to } }); }} onRefresh={quietRefresh} />}
+
+          {view === "coverage" && <CoverageView rules={rules} findings={findings} origins={origins} originsError={originsError} onFindings={() => onNavigate("findings")} />}
 
           {view === "reporting" && workspaceState === "ready" && <section className="private-workspace__section" aria-label="Report"><ReportView workspaceName="This workspace" generatedBy={sessionAccess.name} summary={summary} findings={findings} cases={cases} sources={sourceHealth?.enabled ? sourceHealth.sources : null} analytics={analytics} origins={origins} rules={rules} /></section>}
 
-          {(view === "overview" || view === "sources") && administrator && <KeyReminders sources={sourceHealth?.sources ?? []} />}
+          {view === "sources" && administrator && <KeyReminders sources={sourceHealth?.sources ?? []} />}
 
-          {view === "sources" && <section className="private-workspace__section private-workspace__source-view" aria-labelledby="private-sources-title">
-            <div className="private-workspace__section-heading"><div><h2 id="private-sources-title" className="sr-only">Sources</h2><p>Last 24 hours</p></div><div className="private-workspace__heading-tools">{administrator && onNavigate && <button className="private-workspace__button is-primary" type="button" onClick={() => onNavigate("start")}>Connect an app</button>}<a className="private-workspace__button is-secondary" href="/account#connections">Manage keys</a></div></div>
-            {sourceHealthError ? <div className="private-workspace__empty-inline" role="status"><CircleAlert size={19}/><p>Source activity could not be loaded. Refresh the workspace to try again.</p></div> : !sourceHealth?.enabled ? <div className="private-workspace__empty-inline"><Database size={19}/><p>Event receiving is switched off on this installation. An installation administrator must enable it.</p></div> : sourceHealth.sources.length ? <div className="private-workspace__source-list">{sourceHealth.sources.map(item=><article key={item.source}><div><strong>{item.source}</strong><span>{item.eventsLast24Hours.toLocaleString()} {item.eventsLast24Hours===1?'event':'events'} received in the last 24 hours</span><span>{item.lastReceivedAt?`Most recent received ${isoDate(item.lastReceivedAt)}`:'No events received in the last 24 hours'}</span></div><dl><div><dt>Delivery</dt><dd className={`private-workspace__source-status is-${item.eventsLast24Hours>0?'active':'quiet'}`}>{item.eventsLast24Hours>0?'Seen in 24h':'Quiet in 24h'}</dd></div><div><dt>Source key</dt><dd>{sourceKeyLabel(item.credentialStatus)}</dd></div></dl></article>)}</div> : <div className="private-workspace__empty-inline"><Database size={19}/><p>No sources or recent events are registered yet. <a href="/account#connections">Set up your first connection</a>.</p></div>}
+          {view === "sources" && <section className="wk-list" aria-label="Sources">
+            {administrator && <div className="wk-tools"><button className="wk-primary" type="button" onClick={() => onNavigate("start")}>Connect an app</button><a className="wk-button" href="/account#connections">Manage keys</a></div>}
+            {sourceHealthError ? <p className="wk-empty" role="status">Your apps could not be loaded. Refresh the page to try again.</p>
+              : !sourceHealth?.enabled ? <p className="wk-empty">Event receiving is switched off on this installation. The person who runs it can switch it on.</p>
+              : sourceHealth.sources.length ? <table className="wk-table is-sources"><caption className="sr-only">Apps and tools that send events</caption>
+                <thead><tr><th scope="col">Name</th><th scope="col">Last 24 hours</th><th scope="col">Last event received</th><th scope="col">Key</th></tr></thead>
+                <tbody>{sourceHealth.sources.map((item) => <tr key={item.source}><td className="wk-main"><strong>{item.source}</strong></td>
+                  <td>{item.eventsLast24Hours ? `${item.eventsLast24Hours.toLocaleString()} ${item.eventsLast24Hours === 1 ? "event" : "events"}` : <span className="wk-warn">Quiet</span>}</td>
+                  <td className="wk-time">{item.lastReceivedAt ? <ShortTime value={item.lastReceivedAt} /> : "Not in 24 hours"}</td>
+                  <td className={item.credentialStatus === "expired" || item.credentialStatus === "revoked" ? "wk-warn" : undefined}>{sourceKeyLabel(item.credentialStatus)}</td></tr>)}</tbody></table>
+              : <p className="wk-empty">Nothing is sending events yet.</p>}
           </section>}
 
-          {view === "events" && <section id="workspace-events" className="private-workspace__section" aria-labelledby="private-events-title">
-            <div className="private-workspace__section-heading">
-              <div>
-                <h2 id="private-events-title" className="sr-only">Events</h2>
-                <p>Last {filters.hours < 24 ? `${filters.hours} hour` : `${filters.hours / 24} ${filters.hours === 24 ? "day" : "days"}`}, newest first.</p>
-              </div>
-              {administrator && <button
-                className="private-workspace__button is-quiet"
-                type="button"
-                onClick={() => void addSyntheticSamples()}
-                disabled={pending !== null}
-                title="Adds eight bundled synthetic events. No real telemetry is included."
-              >
-                <Plus size={16} /> Add sample events
-              </button>}
-            </div>
-            <form className="private-workspace__filters" onSubmit={applyFilters}>
-              <label className="private-workspace__search" htmlFor="private-event-search">
-                <Search size={17} aria-hidden="true" />
-                <input
-                  id="private-event-search"
-                  aria-label="Search event, host, or source"
-                  value={queryDraft}
-                  onChange={(event) => setQueryDraft(event.target.value)}
-                  maxLength={120}
-                  placeholder="Search event, host, or source"
-                />
-              </label>
-              <label>
-                <span id="private-source-label">Source</span>
-                <select aria-labelledby="private-source-label" value={sourceDraft} onChange={(event) => setSourceDraft(event.target.value)}>
-                  <option value="">All sources</option>
-                  {sources.map((source) => <option key={source} value={source}>{source}</option>)}
-                </select>
-              </label>
-              <label>
-                <span id="private-severity-label">Severity</span>
-                <select aria-labelledby="private-severity-label" value={severityDraft} onChange={(event) => setSeverityDraft(event.target.value)}>
-                  <option value="">All severities</option>
-                  {severities.map((severity) => <option key={severity} value={severity}>{severityLabel(severity)}</option>)}
-                </select>
-              </label>
-              <label><span id="private-range-label">Time range</span><select aria-labelledby="private-range-label" value={hoursDraft} onChange={(event) => setHoursDraft(event.target.value)}>
-                <option value="1">Last hour</option><option value="24">Last 24 hours</option><option value="168">Last 7 days</option><option value="720">Last 30 days</option>
-              </select></label>
-              <button className="private-workspace__button is-primary" type="submit" disabled={pending !== null}>
-                <Search size={16} /> Apply filters
-              </button>
-            </form>
-            <p className="private-workspace__scroll-hint sr-only" id="private-table-help">Scroll across the table to review every field. Use the Details action for the full record.</p>
-            <div className="private-workspace__table-wrap" role="region" aria-label="Stored event table" aria-describedby="private-table-help" tabIndex={0}>
-              <table className="private-workspace__table">
-                <caption className="sr-only">Events stored in the local data store during the selected time range</caption>
-                <thead><tr><th scope="col">Time</th><th scope="col">Event</th><th scope="col">Source</th><th scope="col">Host</th><th scope="col">Severity</th><th scope="col"><span className="sr-only">Details</span></th></tr></thead>
-                <tbody>
-                  {events.map((event) => (
-                    <tr key={event.id}>
-                      <td className="is-mono">{isoDate(event.timestamp)}</td>
-                      <td className="private-workspace__event-name">{event.event}</td>
-                      <td>{event.source}</td>
-                      <td className="is-mono">{event.host}</td>
-                      <td><span className={`private-workspace__severity is-${event.severity}`}>{severityLabel(event.severity)}</span></td>
-                      <td><button className="private-workspace__text-button" type="button" onClick={() => setSelectedEvent(event)}>Details</button></td>
-                    </tr>
-                  ))}
-                  {!events.length && <tr><td colSpan={6} className="private-workspace__table-empty">{pending === "refresh" ? "Loading stored events…" : "No stored events match these filters in the selected time range."}</td></tr>}
-                </tbody>
-              </table>
-            </div>
-            <ul className="private-workspace__mobile-events" aria-label="Stored events">
-              {events.map((event) => (
-                <li key={event.id}>
-                  <h3>{event.event}</h3>
-                  <time dateTime={event.timestamp}>{isoDate(event.timestamp)}</time>
-                  <dl>
-                    <div><dt>Source</dt><dd>{event.source}</dd></div>
-                    <div><dt>Host</dt><dd className="is-mono">{event.host}</dd></div>
-                    <div><dt>Severity</dt><dd><span className={`private-workspace__severity is-${event.severity}`}>{severityLabel(event.severity)}</span></dd></div>
-                  </dl>
-                  <button className="private-workspace__button is-secondary" type="button" onClick={() => setSelectedEvent(event)}>Details<span className="sr-only">: {event.event}</span></button>
-                </li>
-              ))}
-              {!events.length && <li className="private-workspace__table-empty">{pending === "refresh" ? "Loading stored events…" : "No stored events match these filters in the selected time range."}</li>}
-            </ul>
-            {eventsCursor && <div className="private-workspace__load-more"><button className="private-workspace__button is-secondary" type="button" onClick={() => void loadMoreEvents()} disabled={pending !== null}>{pending === "events-more" ? <RefreshCw className="is-spinning" size={16} /> : <ChevronDown size={16} />} Load next 50 events</button></div>}
-          </section>}
+          {view === "events" && <EventsView events={events} filters={filters} wanted={wantedFilters ?? filters} range={eventRange} sources={sources} loading={pending === "events" || pending === "refresh"} locked={saving} more={Boolean(eventsCursor)} admin={administrator} status={message} selected={openEvent}
+            onSelect={setSelectedEvent} onQuery={(next) => void runEventQuery(next)} onMore={() => void loadMoreEvents()} onSamples={() => void addSyntheticSamples()} loadCounts={loadCounts} />}
 
-          {view === "findings" && <section className="private-workspace__section" aria-labelledby="private-findings-title">
-            <div className="private-workspace__section-heading">
-              <div><h2 id="private-findings-title" className="sr-only">Findings</h2></div>
-              <div className="private-workspace__segmented" role="group" aria-label="Show findings">
-                {([["open", "Open"], ["resolved", "Resolved"], ["all", "All"]] as const).map(([value, label]) => {
-                  const count = value === "all" ? findings.length : findings.filter((item) => (value === "resolved") === (item.status === "resolved")).length;
-                  return <button key={value} type="button" aria-pressed={findingFilter === value} onClick={() => setFindingFilter(value)}>{label} <span>{count}</span></button>;
-                })}
-              </div>
-            </div>
-            {!findings.some((item) => findingFilter === "all" || (findingFilter === "resolved") === (item.status === "resolved")) && <div className="private-workspace__empty-inline"><CircleCheck size={19} /><p>{findingFilter === "open" ? (findings.length ? "Nothing is waiting for review. Every loaded finding is resolved." : "No findings yet. They appear when stored events match an enabled detection rule.") : findingFilter === "resolved" ? "No resolved findings yet." : "No findings yet. They appear when stored events match an enabled detection rule."}</p></div>}
-            <div className="private-workspace__finding-list">
-              {findings.filter((item) => findingFilter === "all" || (findingFilter === "resolved") === (item.status === "resolved")).map((finding) => {
-                const guide = getFindingGuidance(finding.ruleId);
-                return (
-                <article className="private-workspace__finding" key={finding.id}>
-                  <div className="private-workspace__finding-top">
-                    <span className={`private-workspace__severity is-${finding.severity}`}>{severityLabel(finding.severity)}</span>
-                    <span className="private-workspace__finding-status">{severityLabel(finding.status)}</span>
-                    <span className="private-workspace__finding-time">{isoDate(finding.timestamp)}</span>
-                  </div>
-                  <h3>{finding.name}</h3>
-                  {guide && <section className="private-workspace__finding-guide" aria-label="Plain-language explanation">
-                    <h4>In plain English</h4>
-                    <p>{guide.meaning}</p>
-                    <p>{guide.whyItMatters}</p>
-                    <h4>What to check next</h4>
-                    <ul>{guide.nextSteps.map(step => <li key={step}>{step}</li>)}</ul>
-                    <p><strong>Could also be:</strong> {guide.benignReasons.join("; ")}.</p>
-                  </section>}
-                  <p>{finding.reason}</p>
-                  <dl><div><dt>Host</dt><dd>{finding.host || "Unknown"}</dd></div><div><dt>Rule</dt><dd className="is-mono">{finding.ruleId} · {finding.ruleVersion ? `v${finding.ruleVersion}` : "Version unknown"}</dd></div><div><dt>{finding.ruleId === "VC-007" ? "CVE" : "Technique or policy"}</dt><dd className="is-mono">{finding.techniqueId || "Not set"}</dd></div></dl>
-                  {finding.ruleId === "VC-007" && <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noreferrer">CISA KEV catalog</a>}
-                  {finding.evidence?.length > 0 && <details className="private-workspace__evidence"><summary>Evidence ({finding.evidence.length})</summary><ul>{finding.evidence.slice(0, 20).map((item, index) => <li key={`${finding.id}-${index}`}>{item}</li>)}</ul></details>}
-                  <div className="private-workspace__finding-actions">
-                    {finding.status === "new" && <button className="private-workspace__button is-secondary" type="button" onClick={() => void triageFinding(finding, "investigating")} disabled={pending !== null || !canWrite}><Eye size={16} /> Start investigating</button>}
-                    {finding.status !== "resolved" ? <button className="private-workspace__button is-secondary" type="button" onClick={() => void triageFinding(finding, "resolved")} disabled={pending !== null || !canWrite}><CheckCheck size={16} /> Resolve</button>
-                      : <button className="private-workspace__button is-quiet" type="button" onClick={() => void triageFinding(finding, "new")} disabled={pending !== null || !canWrite}><RotateCcw size={16} /> Reopen</button>}
-                    <button className="private-workspace__button is-secondary" type="button" onClick={() => { setCaseFinding(finding); setCaseTitle(`Review: ${finding.name}`); setCaseNote(""); }} disabled={pending !== null || !canWrite}>
-                      <Plus size={16} /> Create case
-                    </button>
-                    {onExplain && <button className="private-workspace__button is-secondary" type="button" onClick={() => onExplain({ kind: "finding", id: finding.id, name: finding.name, severity: severityLabel(finding.severity), reason: finding.reason, techniqueId: finding.techniqueId })}><Sparkles size={16} /> Explain with AI</button>}
-                    <span>Event <code>{finding.eventId}</code></span>
-                  </div>
-                </article>
-              );})}
-              {!findings.length && <div className="private-workspace__empty-inline"><ShieldCheck size={21} /><p>No findings are recorded yet. Findings appear when stored events match enabled detections.</p></div>}
-            </div>
-          </section>}
+          {view === "findings" && <FindingsView findings={findings} selected={selectedFinding} onSelect={setFindingId} busy={pending !== null} canWrite={canWrite} status={message}
+            onTriage={(finding, status) => void triageFinding(finding, status)} onCreateCase={(finding) => { setCaseFinding(finding); setCaseTitle(`Review: ${finding.name}`); setCaseNote(""); }} onExplain={onExplain} onSearch={(host) => { if (!saving) showEvents({ q: host.slice(0, 120) }); }} />}
 
-          {view === "cases" && <section className="private-workspace__section" aria-labelledby="private-cases-title">
-            <div className="private-workspace__section-heading"><div><h2 id="private-cases-title" className="sr-only">Cases</h2></div></div>
-            <div className="private-workspace__case-list">
-              {cases.map((item) => (
-                <article className="private-workspace__case" key={item.id}>
-                  <div className="private-workspace__case-heading">
-                    <div><h3>{item.title}</h3><span className="is-mono">{item.id}</span></div>
-                    <span className={`private-workspace__case-status is-${item.status}`}>{item.status === "open" ? "Open" : "Closed"}</span>
-                  </div>
-                  <p className="private-workspace__case-meta">Updated {isoDate(item.updatedAt)}{item.findingId ? <> · Finding <code>{item.findingId}</code></> : null}</p>
-                  <label htmlFor={`case-note-${item.id}`}>Investigation notes</label>
-                  <textarea id={`case-note-${item.id}`} value={caseNotes[item.id] ?? ""} maxLength={4000} disabled={pending === `case:${item.id}` || !canWrite} onChange={(event) => setCaseNotes((notes) => ({ ...notes, [item.id]: event.target.value }))} />
-                  <div className="private-workspace__case-actions">
-                    <button className="private-workspace__button is-primary" type="button" onClick={() => void updateCase(item)} disabled={pending !== null || !canWrite}>
-                      <Check size={16} /> {pending === `case:${item.id}` ? "Saving…" : "Save notes"}
-                    </button>
-                    <button className="private-workspace__button is-secondary" type="button" onClick={() => void updateCase(item, item.status === "open" ? "closed" : "open")} disabled={pending !== null || !canWrite}>
-                      {item.status === "open" ? <X size={16} /> : <RefreshCw size={16} />}
-                      {item.status === "open" ? "Close case" : "Reopen case"}
-                    </button>
-                    {onExplain && canWrite && <button className="private-workspace__button is-secondary" type="button" onClick={() => onExplain({ kind: "case", id: item.id, name: item.title })}><Sparkles size={16} /> Summarise with AI</button>}
-                  </div>
-                </article>
-              ))}
-              {!cases.length && <div className="private-workspace__empty-inline"><AlertTriangle size={21} /><p>No cases yet. Create one from a finding when investigation work needs a durable record.</p></div>}
-            </div>
-          </section>}
+          {view === "cases" && <CasesView cases={cases} findings={findings} drafts={caseDrafts} onNote={(id, note) => setCaseDrafts((drafts) => ({ ...drafts, [id]: { note, from: drafts[id]?.from ?? cases.find((item) => item.id === id)?.note ?? "" } }))} selected={selectedCase} onSelect={setCaseId} saving={pending === `case:${caseId}`} busy={pending !== null} canWrite={canWrite} status={message}
+            onSave={(item, status) => void updateCase(item, status)} onExplain={onExplain} onFinding={openFinding} />}
 
           {view === "operations" && administrator && <section className="private-workspace__section private-workspace__operations" aria-labelledby="private-operations-title">
             <div className="private-workspace__section-heading">
@@ -801,7 +650,6 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
             </ol> : <p className="private-workspace__operation-caveat">No audit entries have been recorded.</p>}
           </section>}
 
-          {view === "overview" && <p className="private-workspace__footer-note"><LockKeyhole size={15} /> Your access is checked on the server for every request.</p>}
         </div>
       )}
 
@@ -820,14 +668,6 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
           </>}
       </dialog>
 
-      <dialog ref={dialogRef} className="private-workspace__event-dialog" onCancel={() => setSelectedEvent(null)} onClose={() => setSelectedEvent(null)} aria-labelledby="private-event-detail-title">
-        {selectedEvent && <>
-          <div className="private-workspace__dialog-heading"><div><h2 id="private-event-detail-title">{selectedEvent.event}</h2></div><button className="private-workspace__icon-button" type="button" aria-label="Close event details" onClick={() => setSelectedEvent(null)}><X size={19} /></button></div>
-          <dl className="private-workspace__detail-grid"><div><dt>Timestamp</dt><dd>{isoDate(selectedEvent.timestamp)}</dd></div><div><dt>Source</dt><dd>{selectedEvent.source}</dd></div><div><dt>Host</dt><dd>{selectedEvent.host}</dd></div><div><dt>Severity</dt><dd>{severityLabel(selectedEvent.severity)}</dd></div><div><dt>Event ID</dt><dd className="is-mono">{selectedEvent.eventId}</dd></div><div><dt>Record ID</dt><dd className="is-mono">{selectedEvent.id}</dd></div></dl>
-          {selectedEvent.attributes && <section><h3>Normalized attributes</h3><pre>{JSON.stringify(selectedEvent.attributes, null, 2)}</pre></section>}
-          {selectedEvent.raw && <section><h3>Raw record</h3><pre>{selectedEvent.raw}</pre></section>}
-        </>}
-      </dialog>
     </section>
   );
 }

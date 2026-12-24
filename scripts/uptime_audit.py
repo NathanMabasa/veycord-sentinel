@@ -112,7 +112,7 @@ with sync_playwright() as playwright:
             page.context.close()
 
     server = Server(); page = visit(browser, server)
-    check('the menu names how many websites are down', page.get_by_role('button', name='Uptime, 1 down', exact=True).count() == 1)
+    check('the menu names how many websites are down', page.get_by_role('button', name='Uptime 1 down', exact=True).count() == 1)
     row = lambda name: page.locator('.uptime-site').filter(has_text=name)
     expect(row('booking.example.test')).to_contain_text('Certificate ends in 9 days')
     expect(row('old.example.test')).to_contain_text('Not checked')

@@ -131,7 +131,7 @@ with sync_playwright() as playwright:
 
     # Activity: device text is shown, never run, and characters that disguise a file name are spelled out.
     server = Server(); page = visit(browser, server)
-    check('the menu names how many devices need someone', page.get_by_role('button', name='Devices, 3 need attention', exact=True).count() == 1)
+    check('the menu names how many devices need someone', page.get_by_role('button', name=re.compile(r'^Devices\s+3 need attention$')).count() == 1)
     page.get_by_role('button', name='FIN-MBP-11', exact=True).click()
     expect(page.get_by_text('<img src=x onerror=window.injected=1>', exact=True)).to_be_visible()
     check('markup from a device does not run', page.evaluate('window.injected') is None)

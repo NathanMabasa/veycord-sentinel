@@ -7,7 +7,7 @@ export type Device = {
   condition: 'waiting' | 'starting' | 'reporting' | 'no_records' | 'quiet' | 'revoked'; cause: 'full_disk_access' | 'daily_limit' | null
 }
 export type ProgramStart = { id: string; startedAt: string; path: string; commandLine: string; userName: string | null }
-export type Reply<T> = { ok: true; data: T; page?: { nextCursor: string | null; from: string; to: string } } | { ok: false; code: string; message: string }
+export type Reply<T> = { ok: true; data: T; page?: { nextCursor: string | null; from: string; to: string } } | { ok: false; code: string; message: string; denied?: boolean }
 
 const UNREACHABLE = 'The server could not be reached. Check your connection and try again.'
 
@@ -19,7 +19,7 @@ export async function send<T>(url: string, init: RequestInit, fallback: string, 
     const response = await fetch(url, { ...init, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(timeout) })
     const body = await response.json().catch(() => null) as { data?: T; page?: { nextCursor: string | null; from: string; to: string }; error?: { code?: string; message?: string } } | null
     if (response.ok && body && 'data' in body) return { ok: true, data: body.data as T, page: body.page }
-    return { ok: false, code: body?.error?.code ?? '', message: response.status === 429 && !body?.error?.code?.startsWith('AI_') ? 'Too many requests. Wait a minute, then try again.' : body?.error?.message ?? fallback }
+    return { ok: false, denied: response.status === 401 || response.status === 403, code: body?.error?.code ?? '', message: response.status === 429 && !body?.error?.code?.startsWith('AI_') ? 'Too many requests. Wait a minute, then try again.' : body?.error?.message ?? fallback }
   } catch { return { ok: false, code: '', message: UNREACHABLE } }
 }
 export const scope = (workspaceId: string) => ({ Accept: 'application/json', 'x-veycord-workspace-id': workspaceId })
@@ -62,9 +62,10 @@ export function useDevices(workspaceId: string | null, open: boolean) {
     const reply = await readDevices<{ enabled: boolean; endpoints: Device[] }>(workspaceId)
     if (request !== latest.current) return
     // A failed refresh keeps the last list and says so. It must never look like an empty, healthy list.
+    // When access has ended, the names must leave the screen.
     setList(current => reply.ok
       ? { state: 'ready', enabled: reply.data.enabled, devices: reply.data.endpoints, loadedAt: Date.now(), problem: '' }
-      : { ...current, state: current.state === 'ready' ? 'ready' : 'failed', problem: reply.message })
+      : { ...current, devices: reply.denied ? [] : current.devices, state: current.state === 'ready' && !reply.denied ? 'ready' : 'failed', problem: reply.message })
   }, [workspaceId])
   useEffect(() => {
     void refresh()

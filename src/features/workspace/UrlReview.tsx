@@ -42,8 +42,8 @@ export default function UrlReview() {
     try { setSignals(inspectUrl(value)); } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not review this URL."); }
   }
   return <section className="url-review" id="url-review" aria-labelledby="url-review-title">
-    <div className="url-review__heading"><div><span className="private-workspace__eyebrow">BROWSER-LOCAL REVIEW</span><h2 id="url-review-title">Analyze a URL</h2></div></div>
-    <p>Check the address for common structural warning signs. The URL is analyzed in this browser only; Sentinel does not visit the site or send the address anywhere.</p>
+    <div className="url-review__heading"><div><h2 id="url-review-title">Paste the address</h2></div></div>
+    <p>It is checked inside this browser only. Veycord does not visit the site or send the address anywhere.</p>
     <form onSubmit={submit}><label htmlFor="url-review-input">Website URL</label><div><input id="url-review-input" type="url" inputMode="url" autoComplete="off" maxLength={MAX_URL_LENGTH} placeholder="https://example.com/account" value={value} onChange={event=>setValue(event.target.value)} required/><button type="submit" className="private-workspace__button is-primary">Review URL</button></div></form>
     {error&&<p className="url-review__error" role="alert">{error}</p>}
     {signals&&<div className="url-review__results" aria-live="polite"><h3>Review signals</h3><ul>{signals.map((signal,index)=><li key={`${signal.title}-${index}`} data-level={signal.level}><strong>{signal.title}</strong><p>{signal.detail}</p></li>)}</ul><p>Structure review only. It does not check DNS, TLS, page content, reputation, redirects, or prove that a site is safe.</p></div>}

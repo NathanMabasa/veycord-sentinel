@@ -10,6 +10,7 @@ import type {
   DataStore,
   DetectionMatch,
   EventInput,
+  EventCounts,
   EventQuery,
   PageResult,
   OperationsStatus,
@@ -73,6 +74,7 @@ class FakeStore implements DataStore {
       { severity: "medium", count: 2 },
       { severity: "low", count: 0 },
     ],
+    findingTimes: [],
   };
   async ping() {
     this.calls += 1;
@@ -125,6 +127,12 @@ class FakeStore implements DataStore {
     this.query = query;
     if (this.fail) throw new Error("database secret");
     return { data: [], nextCursor: null };
+  }
+  async countEvents(query: EventQuery): Promise<EventCounts> {
+    this.calls += 1;
+    this.query = query;
+    if (this.fail) throw new Error("database secret");
+    return { from: query.from, to: query.to, total: 0, buckets: [] };
   }
   async listFindings(_limit: number): Promise<StoredFinding[]> {
     this.calls += 1;
@@ -266,6 +274,29 @@ test("maps storage quota failures to a safe conflict response", async () => {
     },
   });
   assert.equal(JSON.stringify(body).includes("Workspace quota exceeded"), false);
+});
+
+test("counts events with the same filters as the list and refuses what the list alone understands", async () => {
+  const { api, store } = apiFor();
+  const range = "from=2026-10-24T00:00:00.000Z&to=2026-10-25T00:00:00.000Z";
+  assert.equal((await api.fetch(request(`/api/private/v1/event-counts?${range}`))).status, 401);
+  assert.equal(store.calls, 0);
+  const response = await api.fetch(request(`/api/private/v1/event-counts?${range}&q=shop&source=app&severity=high`, { headers: auth }));
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).data, { from: "2026-10-24T00:00:00.000Z", to: "2026-10-25T00:00:00.000Z", total: 0, buckets: [] });
+  assert.equal(store.query?.q, "shop");
+  assert.equal(store.query?.source, "app");
+  assert.equal(store.query?.severity, "high");
+  const calls = store.calls;
+  for (const bad of [`${range}&limit=5`, `${range}&cursor=abc`, `${range}&severity=urgent`, `${range}&workspace=other`, "from=2026-01-01T00:00:00.000Z&to=2026-10-25T00:00:00.000Z"]) {
+    assert.equal((await api.fetch(request(`/api/private/v1/event-counts?${bad}`, { headers: auth }))).status, 400, bad);
+  }
+  assert.equal(store.calls, calls);
+  assert.equal((await api.fetch(request("/api/private/v1/event-counts", { method: "POST", headers: auth }))).status, 405);
+  store.fail = true;
+  const failed = await api.fetch(request(`/api/private/v1/event-counts?${range}`, { headers: auth }));
+  assert.equal(failed.status, 503);
+  assert.equal((await failed.text()).includes("secret"), false);
 });
 
 test("serves protected health, summary, analytics, operations, audit, events, findings, source health, and cases in data envelopes", async () => {
