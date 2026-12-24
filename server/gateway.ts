@@ -8,6 +8,8 @@ import { PostgresStore } from './storage/postgres-store.js'
 import { createCollectorApi } from './collector-api.js'
 import { COLLECTOR_PREFIX } from './collector-contract.js'
 import { KevCatalog } from './kev-catalog.js'
+import { aiSettings, createAiClient } from './ai/client.js'
+import { createAiDesk } from './ai/desk.js'
 import { checkerUrl, createCheckerClient, createUptimeSchedule, operatorAlerts } from './uptime/schedule.js'
 import { geoLookupFromEnvironment } from './geo/country-lookup.js'
 
@@ -32,6 +34,8 @@ export function createGateway(env: ServerEnvironment = process.env) {
   let collectorApp: ReturnType<typeof createCollectorApi> | undefined
   let stopKevRefresh: (() => void) | undefined
   let stopUptime: (() => Promise<void>) | undefined
+  const aiConnection = aiSettings(env)
+  if (aiConnection && (!identity || env.SENTINEL_PRIVATE_ENABLED !== 'true')) throw new Error('Veycord AI requires accounts and the private workspace')
   const uptimeChecker = checkerUrl(env.SENTINEL_UPTIME_CHECKER_URL)
   if (uptimeChecker && (!identity || env.SENTINEL_PRIVATE_ENABLED !== 'true')) throw new Error('Uptime monitoring requires accounts and the private workspace')
   if (env.SENTINEL_COLLECTOR_ENABLED !== undefined && !['true','false'].includes(env.SENTINEL_COLLECTOR_ENABLED)) throw new Error('Collector configuration is invalid')
@@ -62,7 +66,7 @@ export function createGateway(env: ServerEnvironment = process.env) {
         c.set('workspaceId', authorization.workspaceId)
         await dataStore.runInWorkspace(authorization.workspaceId, async()=>dataStore.runAsActor(authorization.userId, async()=>{await next()}))
       } catch { return identityError(503,'WORKSPACE_UNAVAILABLE','The private workspace is temporarily unavailable') }
-    },team:{list:async request=>(await getIdentity()).listTeam(request),cancelInvitation:async(request,email)=>(await getIdentity()).cancelInvitation(request,email),changeMember:async(request,id,role)=>(await getIdentity()).changeMember(request,id,role)},issueInvitation:async(request,input)=> (await getIdentity()).issueInvitation(request,input),manageCollector:async request=>(await getIdentity()).authorizeFreshWorkspaceAdmin(request),collectorEnabled:env.SENTINEL_COLLECTOR_ENABLED==='true',endpoints:{store:dataStore,enabled:env.SENTINEL_ENDPOINTS_ENABLED==='true'},uptime:{store:dataStore,check:checkWebsite,emailAlerts:Boolean(identity.email)},geoConfigured:geo.configured,signInOrigins:async request=>(await getIdentity()).authFailureOrigins(request),consumeBudget:async(kind,c)=>{
+    },team:{list:async request=>(await getIdentity()).listTeam(request),cancelInvitation:async(request,email)=>(await getIdentity()).cancelInvitation(request,email),changeMember:async(request,id,role)=>(await getIdentity()).changeMember(request,id,role)},issueInvitation:async(request,input)=> (await getIdentity()).issueInvitation(request,input),manageCollector:async request=>(await getIdentity()).authorizeFreshWorkspaceAdmin(request),collectorEnabled:env.SENTINEL_COLLECTOR_ENABLED==='true',endpoints:{store:dataStore,enabled:env.SENTINEL_ENDPOINTS_ENABLED==='true'},uptime:{store:dataStore,check:checkWebsite,emailAlerts:Boolean(identity.email)},ai:{store:dataStore,desk:aiConnection?createAiDesk(dataStore,createAiClient(aiConnection)):null},geoConfigured:geo.configured,signInOrigins:async request=>(await getIdentity()).authFailureOrigins(request),consumeBudget:async(kind,c)=>{
       const consume=c.get('workspaceBudget') as BudgetConsumer | undefined
       if(!consume)throw new Error('Verified workspace budget missing')
       return consume(kind)

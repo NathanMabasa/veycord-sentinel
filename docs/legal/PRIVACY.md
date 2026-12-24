@@ -38,9 +38,19 @@ The lawful basis is performing the agreement with you, and the legitimate intere
 | Provider | Purpose | Location |
 | --- | --- | --- |
 | Rackzar | Server and database hosting | South Africa |
-| Cloudflare | Network protection (Tunnel), bot check (Turnstile), email delivery, encrypted backups | Global network, including outside South Africa; backups in Western Europe |
+| Cloudflare | Network protection (Tunnel), bot check (Turnstile), email delivery, encrypted backups, and the AI model behind Veycord AI if your workspace turns it on | Global network, including outside South Africa; backups in Western Europe |
 
 Some information therefore leaves South Africa. This is needed to provide the service you signed up for, and Cloudflare is bound by its [data processing addendum](https://www.cloudflare.com/cloudflare-customer-dpa/) to protect it.
+
+### Veycord AI
+
+Veycord AI is off until an administrator of your workspace turns it on. While it is on, asking for an explanation sends a small set of facts about that finding, case or briefing to an AI model run by Cloudflare. That may happen outside South Africa.
+
+- Account names, email addresses, IP addresses, device names, app names and web addresses are replaced with labels such as "Person 1" before anything is sent. Passwords and keys that the service recognises are removed.
+- This is not perfect. A name typed into a note can be sent if it does not belong to a member of your workspace, so do not put personal details in notes that you want summarised.
+- Cloudflare states that it [does not use customer content to train the models](https://developers.cloudflare.com/workers-ai/platform/data-usage/).
+- Answers are kept for 30 days with the labels in place of the real names. A nightly job then removes them.
+- AI only explains. It does not decide the severity of a finding, and it makes no decision about you or your account.
 
 ## 5. How long it is kept
 

@@ -108,8 +108,8 @@ try:
         expect(page.get_by_role('heading',level=1,name='test-shop is connected',exact=True)).to_be_visible(timeout=12000)
         new_screen(page,'first-finding','.start')
         for name in ['source-health','findings','practice-attack','sources']: context.unroute('**/api/workspace/v1/'+name)
-        page.get_by_role('navigation',name='Main navigation').get_by_role('button',name='AI tools').click()
-        expect(page.get_by_role('heading',level=1,name='AI tools',exact=True)).to_be_visible()
+        page.get_by_role('navigation',name='Main navigation').get_by_role('button',name='Veycord AI').click()
+        expect(page.get_by_role('heading',level=1,name='Veycord AI',exact=True)).to_be_visible()
         new_screen(page,'ai-tools','.devices')
         invent(context,'detection-settings',lambda:{'failedSignInThreshold':5})
         page.get_by_role('button',name='Settings',exact=True).click()
@@ -117,7 +117,7 @@ try:
         page.get_by_label('Failed sign-ins before a finding').select_option('10')
         expect(page.get_by_text('Saved.',exact=True)).to_be_visible()
         new_screen(page,'settings','.settings')
-        go(page,'Overview')
+        go(page,'Dashboard')
         check('a signed-in person reaches the workspace without entering a key',page.locator('input[type=password]').count()==0)
         check('operator token never reaches browser storage or the page',token_not_stored(page) and TOKEN not in page.content())
         counts=page.get_by_role('region',name='Workspace counts')
@@ -151,7 +151,7 @@ try:
         page.get_by_role('button',name='Apply filters',exact=True).click()
         expect(page.locator('.private-workspace__table tbody tr')).to_have_count(8)
 
-        go(page,'Overview')
+        go(page,'Dashboard')
         expect(counts.get_by_role('button',name='Events in the last 24 hours: 8. View events.')).to_be_visible()
         activity=page.get_by_role('region',name='Events per hour',exact=True)
         activity.get_by_text('Hourly counts (UTC)',exact=True).click()
@@ -166,7 +166,7 @@ try:
         expect(page.get_by_role('heading',level=1,name='Events',exact=True)).to_be_visible()
         expect(page.locator('.private-workspace__table tbody tr')).to_have_count(1)
         check('recent searches stay in this tab, scoped, and never in localStorage',page.evaluate("(key)=>(sessionStorage.getItem(key)||'').includes('PowerShell') && !JSON.stringify(localStorage).includes('PowerShell')",RECENT_KEY))
-        go(page,'Overview')
+        go(page,'Dashboard')
         latest=page.locator('section[aria-labelledby="siem-stream-title"]')
         expect(latest.locator('tbody tr')).to_have_count(8)
         check('overview latest events ignore the Events view search',True)
@@ -248,7 +248,7 @@ try:
         session['signed_in']=True
         read_budget(page)
         page.goto(BASE+'/workspace',wait_until='networkidle')
-        expect(page.get_by_role('heading',level=1,name='Overview',exact=True)).to_be_visible()
+        expect(page.get_by_role('heading',level=1,name='Dashboard',exact=True)).to_be_visible()
         go(page,'Cases')
         expect(page.get_by_label('Investigation notes',exact=True)).to_have_value('Synthetic evidence reviewed.')
         expect(page.get_by_role('button',name='Reopen case',exact=True)).to_be_visible()
@@ -256,7 +256,7 @@ try:
 
         for width in [1440,1024,768,390,360,320]:
             page.set_viewport_size({'width':width,'height':900 if width>680 else 844})
-            for view in ['Overview','Events','Findings','Reports']:
+            for view in ['Dashboard','Events','Findings','Reports']:
                 go(page,view)
                 check(f'{width}px {view} has no document overflow',page.evaluate('document.documentElement.scrollWidth<=innerWidth && document.body.scrollWidth<=innerWidth'))
             go(page,'Findings')

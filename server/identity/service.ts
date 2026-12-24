@@ -15,7 +15,9 @@ import { uptimeMessage } from '../uptime/message.js'
 import { ValidationError } from '../private-validation.js'
 import { BodyLimitError, BodyTimeoutError, readBoundedJson } from '../receiver-guard.js'
 
-const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/attack-origins', '/events', '/findings', '/source-health', '/cases', '/members', '/sources', '/endpoints', '/uptime'])
+const AI_FINDING = /^\/ai\/findings\/[0-9a-f-]{36}$/i
+const AI_CASE = /^\/ai\/cases\/[0-9a-f-]{36}$/i
+const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '/attack-origins', '/events', '/findings', '/source-health', '/cases', '/members', '/sources', '/endpoints', '/uptime', '/ai'])
 const CASE_ITEM = /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ENDPOINT_PROCESSES = /^\/endpoints\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/processes$/i
 const FINDING_ITEM = /^\/findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -390,8 +392,10 @@ export async function createIdentityService(config: IdentityConfig, options: { c
     const caseReport = request.method === 'GET' && /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/report$/i.test(path)
     // Command lines can hold personal data, so viewers see the device list but not process activity.
     const endpointProcesses = read && ENDPOINT_PROCESSES.test(path)
+    // Everyone may ask about what they can already read. Case activity is for analysts, so a case summary is too.
+    const askAi = request.method === 'POST' && (path === '/ai/briefing' || AI_FINDING.test(path) || (member.role === 'analyst' && AI_CASE.test(path)))
     const readAlerts = request.method === 'POST' && path === '/uptime/alerts/read'
-    const permitted = member.role === 'admin' || readAlerts || (read && WORKSPACE_READ.has(path)) || (member.role === 'analyst' && (caseWrite || caseReport || endpointProcesses))
+    const permitted = member.role === 'admin' || askAi || readAlerts || (read && WORKSPACE_READ.has(path)) || (member.role === 'analyst' && (caseWrite || caseReport || endpointProcesses))
     if (!permitted) {
       // security_audit has an installation-wide cap, so unthrottled denials from one viewer could fill it and block every sign-in audit.
       if (!(await overBudget([{ key: createHash('sha256').update(`workspace-denied-audit\n${member.userId}`).digest('hex'), limit: 1, phase: 'account' }]))) await audit('workspace.denied', member.userId, false)

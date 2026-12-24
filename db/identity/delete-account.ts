@@ -9,7 +9,7 @@ import { createAdminPool, localInsecureFromEnv, requiredEnv } from '../admin-con
 const DELETE_BATCH = 5000
 const MAX_INPUT = 4096
 /** Children first. Rows that belong to these rows go with them. */
-const WORKSPACE_TABLES = ['case_activity', 'cases', 'findings', 'events', 'audit_entries', 'collector_credentials', 'endpoint_enrolments', 'endpoint_credentials', 'endpoint_processes', 'endpoints', 'uptime_monitors', 'uptime_reads', 'uptime_email_days'] as const
+const WORKSPACE_TABLES = ['case_activity', 'cases', 'findings', 'events', 'audit_entries', 'collector_credentials', 'endpoint_enrolments', 'endpoint_credentials', 'endpoint_processes', 'endpoints', 'uptime_monitors', 'uptime_reads', 'uptime_email_days', 'ai_requests', 'ai_days', 'ai_settings'] as const
 /** Tables that can be too large for one statement. */
 const BATCHED: readonly string[] = ['case_activity', 'findings', 'events', 'audit_entries', 'endpoint_processes']
 
@@ -92,9 +92,12 @@ async function deleteWorkspace(client: PoolClient, id: string) {
 }
 
 async function deleteAccount(client: PoolClient, userId: string, email: string, staying: string[]): Promise<boolean> {
+  await client.query('SELECT pg_advisory_xact_lock(74203034)')
   for (const { workspace_id: id } of (await client.query<{ workspace_id: string }>('SELECT workspace_id FROM sentinel_identity.memberships WHERE user_id = $1', [userId])).rows) {
     await client.query("SELECT set_config('app.workspace_id', $1, true)", [id])
     await client.query('DELETE FROM public.uptime_reads WHERE workspace_id = $1 AND user_id = $2', [id, userId])
+    await client.query('DELETE FROM public.ai_requests WHERE workspace_id = $1 AND user_id = $2', [id, userId])
+    await client.query('DELETE FROM public.ai_days WHERE workspace_id = $1 AND user_id = $2', [id, userId])
     await client.query('UPDATE public.cases SET assignee_id = NULL WHERE workspace_id = $1 AND assignee_id = $2', [id, userId])
   }
   // Any workspace that once invited this address logged it. The entry stays, without the address. Forced row-level

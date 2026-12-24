@@ -36,7 +36,7 @@
 .start-stage [role="tabpanel"] .devices-tools { margin-top: 14px; }
 .start-stage p.start-sent { max-width: none; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13.5px; }
 .start-key label { display: block; margin-top: 16px; font-weight: 600; }
-.start-key input { width: min(360px, 100%); min-height: 44px; margin-top: 6px; padding: 8px 12px; border: 1px solid #43546a; border-radius: 4px; background: #0b1118; color: #f1f4f8; font: inherit; font-size: 16px; }
+.start-key input { width: min(360px, 100%); min-height: 44px; margin-top: 6px; padding: 8px 12px; border: 1px solid #43546a; border-radius: 4px; background: #080d14; color: #f1f4f8; font: inherit; font-size: 16px; }
 .start-key input::placeholder { color: #8391a3; }
 .start-key .start-code-input { width: 170px; font-family: "JetBrains Mono", ui-monospace, monospace; letter-spacing: .2em; }
 .start-stage p.devices-problem { margin: 12px 0 0; color: #fcd571; }
@@ -46,11 +46,11 @@
 .start-files button:focus-visible { outline-offset: -3px; }
 .start-stage [role="tabpanel"] > p { margin-top: 12px; }
 .start-stage [role="tabpanel"] > .start-secret { color: #fcd571; }
-.start-code { max-height: 420px; margin: 14px 0 0; padding: 16px; border: 1px solid #263342; background: #0a1017; overflow: auto; color: #d3dbe4; }
+.start-code { max-height: 420px; margin: 14px 0 0; padding: 16px; border: 1px solid #263342; background: #080d14; overflow: auto; color: #d3dbe4; }
 .start-code code { font: 12.5px/1.65 "JetBrains Mono", ui-monospace, Menlo, monospace; }
 .start-code:focus-visible { outline: 3px solid #ff9a5e; outline-offset: 2px; }
 .start-stage .start-copied:empty, .start-finding .start-copied:empty { display: none; }
-.start-wait { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 16px; border: 1px solid #43546a; border-radius: 4px; background: #0a1017; }
+.start-wait { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 16px; border: 1px solid #43546a; border-radius: 4px; background: #080d14; }
 .start-dots { display: flex; gap: 5px; }
 .start-dots b { width: 7px; height: 7px; border-radius: 50%; background: #ff6a00; animation: start-wait 1.5s ease-in-out infinite; }
 .start-dots b:nth-child(2) { opacity: .6; animation-delay: .2s; }

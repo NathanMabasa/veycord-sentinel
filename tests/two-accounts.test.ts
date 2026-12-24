@@ -30,15 +30,17 @@ test('two people who sign up separately can never read or change each other\'s d
   const fixture = await identityFixture()
   const { admin, env } = fixture
   const origin = env.SENTINEL_AUTH_ORIGIN!
-  const gateway = createGateway({ ...env, SENTINEL_COLLECTOR_ENABLED: 'true', SENTINEL_ENDPOINTS_ENABLED: 'true', SENTINEL_OPEN_SIGNUP: 'true', SENTINEL_OPEN_SIGNUP_DAILY_LIMIT: '5',
+  const gateway = createGateway({ ...env, SENTINEL_COLLECTOR_ENABLED: 'true', SENTINEL_ENDPOINTS_ENABLED: 'true', SENTINEL_OPEN_SIGNUP: 'true', SENTINEL_OPEN_SIGNUP_DAILY_LIMIT: '5', SENTINEL_AI_URL: 'https://ai.example.test', SENTINEL_AI_KEY: 'k'.repeat(43),
     SENTINEL_TURNSTILE_SITE_KEY: 'synthetic_site_key_000000', SENTINEL_TURNSTILE_SECRET: 'synthetic_turnstile_secret_000',
     SENTINEL_CLOUDFLARE_ACCOUNT_ID: '0123456789abcdef0123456789abcdef', SENTINEL_CLOUDFLARE_EMAIL_TOKEN: 'synthetic-email-token-0000000', SENTINEL_EMAIL_FROM: 'accounts@veycordsentinel.com' })
   const mail: { to: string; text: string }[] = []
+  const sentToAi: string[] = []
   const realFetch = globalThis.fetch
   globalThis.fetch = async (input, init) => {
     const target = input instanceof Request ? input.url : String(input)
     if (target.startsWith('https://challenges.cloudflare.com/')) return Response.json({ success: true, hostname: new URL(origin).hostname, action: 'signup' })
     if (target.startsWith('https://api.cloudflare.com/')) { const message = JSON.parse(String(init?.body)); mail.push(message); return Response.json({ success: true, result: { delivered: [message.to] } }) }
+    if (target === 'https://ai.example.test/v1/answer') { sentToAi.push(String(init?.body)); return Response.json({ answer: JSON.stringify({ lead: 'Several sign-ins failed.', what: [{ text: 'App 1 recorded them.', evidence: [1] }], why: [], next: ['Check the account.'] }) }) }
     throw new Error('No outbound request is expected here')
   }
   const resetBudgets = () => admin.query('TRUNCATE sentinel_identity."rateLimit",sentinel_identity.request_budget,sentinel_identity.workspace_budget,sentinel_identity.totp_codes_used')
@@ -100,7 +102,7 @@ test('two people who sign up separately can never read or change each other\'s d
     result.workspace = JSON.stringify((await admin.query('SELECT * FROM public.workspaces WHERE id=$1', [workspace])).rows)
     return result
   }
-  const reads = ['health', 'summary', 'rules', 'analytics', 'attack-origins', 'operations', 'audit', 'events', 'findings', 'source-health', 'cases', 'members', 'sources', 'endpoints', 'uptime', 'detection-settings', 'team']
+  const reads = ['health', 'summary', 'rules', 'analytics', 'attack-origins', 'operations', 'audit', 'events', 'findings', 'source-health', 'cases', 'members', 'sources', 'endpoints', 'uptime', 'detection-settings', 'team', 'ai']
 
   try {
     // A failed deployment removes the newest version's row and applies it again later.
@@ -126,6 +128,26 @@ test('two people who sign up separately can never read or change each other\'s d
         for (const secret of [other.marker, other.workspace, other.key, ...Object.values(other.ids)]) assert.ok(!seen.includes(secret))
       }
     })
+    await t.test('AI answers only about your own records, and hides names before sending', async () => {
+      const explain = (person: Person, id: string) => person.request(`/api/workspace/v1/ai/findings/${id}`, { ask: 'explain', style: 'plain' })
+      await resetBudgets()
+      assert.equal((await explain(alice, alice.ids.finding)).status, 409, 'off until an administrator turns it on')
+      assert.equal(sentToAi.length, 0)
+      for (const person of [alice, bob]) assert.equal((await person.request('/api/workspace/v1/ai/switch', { enabled: true })).status, 200)
+      for (const [me, other] of everyRole) {
+        await resetBudgets()
+        const response = await explain(me, me.ids.finding)
+        assert.equal(response.status, 200)
+        assert.match(await response.text(), /shop recorded them/, 'the real name is put back here')
+        const sent = sentToAi.at(-1)!
+        for (const secret of [other.marker, me.workspace, other.workspace, me.key, me.ids.finding, '"shop"']) assert.ok(!sent.includes(secret))
+        assert.match(sent, /App 1/)
+        assert.equal((await explain(me, other.ids.finding)).status, 404)
+      }
+      assert.equal(sentToAi.length, 2)
+      const foreign = await gateway.fetch(new Request(`${origin}/api/workspace/v1/ai/switch`, { method: 'POST', headers: { origin: 'https://evil.example', cookie: [...alice.cookies].map(pair => pair.join('=')).join('; '), 'content-type': 'application/json', 'x-veycord-workspace-id': alice.workspace }, body: '{"enabled":false}' }))
+      assert.equal(foreign.status, 403)
+    })
     await t.test('naming the other workspace is refused on every route, for reading and writing', async () => {
       const before = await rows(alice.workspace)
       for (const route of reads) {
@@ -146,6 +168,7 @@ test('two people who sign up separately can never read or change each other\'s d
         ['POST', 'cases', { title: 'Borrowed finding', note: '', findingId: ids.finding }], ['DELETE', `sources/${ids.source}`],
         ['GET', `endpoints/${ids.endpoint}/processes`], ['POST', `endpoints/${ids.endpoint}/approve`], ['POST', `endpoints/${ids.endpoint}/revoke`],
         ['DELETE', `uptime/monitors/${ids.monitor}`], ['POST', 'uptime/alerts/read', { newest: ids.alert }],
+        ['POST', `ai/findings/${ids.finding}`, { ask: 'explain', style: 'plain' }], ['POST', `ai/cases/${ids.case}`, { style: 'plain' }],
         ['POST', 'team/members', { memberId: ids.person, role: 'removed' }], ['POST', 'team/members', { memberId: ids.person, role: 'viewer' }], ['POST', 'team/invitations/cancel', { email: ids.guest }],
       ]
       const unknown = attempts({ finding: randomUUID(), case: randomUUID(), source: randomUUID(), endpoint: randomUUID(), monitor: randomUUID(), alert: randomUUID(), person: 'nobody', guest: 'nobody@guests.example.test' })

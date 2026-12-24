@@ -117,6 +117,14 @@ BEGIN
     END IF;
     EXECUTE 'GRANT SELECT ON uptime_monitors, uptime_days, uptime_outages, uptime_alerts, uptime_reads TO sentinel_app';
   END IF;
+  IF to_regclass('public.ai_settings') IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM pg_class WHERE oid IN ('public.ai_settings'::regclass,'public.ai_requests'::regclass,'public.ai_days'::regclass) AND NOT (relrowsecurity AND relforcerowsecurity)) THEN
+      RAISE EXCEPTION 'AI tables require forced row security';
+    END IF;
+    EXECUTE 'GRANT SELECT ON ai_settings, ai_requests, ai_days TO sentinel_app';
+    -- A workspace may have turned AI off after the snapshot. Its administrator can turn it on again.
+    EXECUTE 'UPDATE ai_settings SET enabled=false, changed_at=now()';
+  END IF;
   -- --no-acl drops every REVOKE ... FROM PUBLIC, so restored functions fall back to PUBLIC EXECUTE.
   FOR fn IN
     SELECT p.oid::regprocedure AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -124,7 +132,7 @@ BEGIN
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', fn.signature);
   END LOOP;
-  FOREACH fn_name IN ARRAY ARRAY['public.resolve_collector_workspace(text)', 'public.issue_collector_credential(uuid,text,text,integer,text)', 'public.revoke_collector_credential(uuid,text)', 'public.set_failed_sign_in_threshold(integer,text)', 'public.issue_endpoint_enrolment(uuid,text,text)', 'public.approve_endpoint(uuid,text)', 'public.revoke_endpoint(uuid,text)', 'public.add_uptime_monitor(uuid,text,text,text)', 'public.remove_uptime_monitor(uuid,text)', 'public.read_uptime_alerts(text,uuid)', 'public.claim_uptime_checks(integer)', 'public.record_uptime_check(uuid,uuid,uuid,text,integer,integer,text,timestamptz)', 'public.claim_uptime_emails(integer)', 'public.finish_uptime_email(uuid,uuid,integer)'] LOOP
+  FOREACH fn_name IN ARRAY ARRAY['public.resolve_collector_workspace(text)', 'public.issue_collector_credential(uuid,text,text,integer,text)', 'public.revoke_collector_credential(uuid,text)', 'public.set_failed_sign_in_threshold(integer,text)', 'public.issue_endpoint_enrolment(uuid,text,text)', 'public.approve_endpoint(uuid,text)', 'public.revoke_endpoint(uuid,text)', 'public.add_uptime_monitor(uuid,text,text,text)', 'public.remove_uptime_monitor(uuid,text)', 'public.read_uptime_alerts(text,uuid)', 'public.claim_uptime_checks(integer)', 'public.record_uptime_check(uuid,uuid,uuid,text,integer,integer,text,timestamptz)', 'public.claim_uptime_emails(integer)', 'public.finish_uptime_email(uuid,uuid,integer)', 'public.set_ai_enabled(boolean,text)', 'public.claim_ai_request(uuid,text,text,uuid,text,text)', 'public.finish_ai_request(uuid,text,text,text,integer,integer,jsonb)'] LOOP
     IF to_regprocedure(fn_name) IS NOT NULL THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO sentinel_app', to_regprocedure(fn_name));
     END IF;

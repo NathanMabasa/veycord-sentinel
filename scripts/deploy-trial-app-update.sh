@@ -9,7 +9,7 @@ COMPOSE=(sudo docker compose -f infra/compose.production.yml)
   echo "Required runtime/operations environment files are missing; no deployment was run." >&2
   exit 1
 }
-[[ -f db/migrations/009_workspace_collector_management.sql && -f db/identity/011_attack_origins_and_bug_reports.sql && -f db/migrations/010_event_country.sql && -f db/migrations/011_finding_triage.sql && -f db/migrations/014_uptime.sql && -f db/migrations/015_failed_sign_ins.sql && -f db/migrations/016_fair_limits.sql && -f db/identity/013_team_management.sql ]] || {
+[[ -f db/migrations/009_workspace_collector_management.sql && -f db/identity/011_attack_origins_and_bug_reports.sql && -f db/migrations/010_event_country.sql && -f db/migrations/011_finding_triage.sql && -f db/migrations/014_uptime.sql && -f db/migrations/015_failed_sign_ins.sql && -f db/migrations/016_fair_limits.sql && -f db/migrations/017_ai.sql && -f db/identity/013_team_management.sql ]] || {
   echo "Required application migrations are missing; no deployment was run." >&2
   exit 1
 }

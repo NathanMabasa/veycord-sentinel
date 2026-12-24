@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Bug, X } from 'lucide-react'
 
 export type BugReportPage = 'overview' | 'url' | 'sources' | 'events' | 'findings' | 'cases' | 'operations' | 'account' | 'other'
-const PAGES: [BugReportPage, string][] = [['overview', 'Overview'], ['url', 'Review a URL'], ['sources', 'Sources'], ['events', 'Events'], ['findings', 'Findings'], ['cases', 'Cases'], ['operations', 'Operations'], ['account', 'Account'], ['other', 'Something else']]
+const PAGES: [BugReportPage, string][] = [['overview', 'Dashboard'], ['url', 'Review a URL'], ['sources', 'Sources'], ['events', 'Events'], ['findings', 'Findings'], ['cases', 'Cases'], ['operations', 'Operations'], ['account', 'Account'], ['other', 'Something else']]
 
 /**
  * Sends only the three fields the person typed or chose. No address, query string, token, storage or console
