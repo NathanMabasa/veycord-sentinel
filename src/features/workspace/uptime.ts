@@ -9,7 +9,7 @@ export type Monitor = {
 }
 export type Alert = { id: string; monitorId: string; host: string; kind: 'down' | 'up' | 'certificate'; createdAt: string; unread: boolean; outage: Outage | null; certificateExpiresAt: string | null; emailedAt: string | null; emailCount: number }
 type UptimeData = { enabled: boolean; emailAlerts: boolean; monitors: Monitor[]; alerts: Alert[]; unread: number }
-export type Uptime = { data: UptimeData | null; loadedAt: number; problem: string; refresh: () => Promise<void> }
+export type Uptime = { data: UptimeData | null; loadedAt: number; problem: string; refused: number; refresh: () => Promise<void> }
 
 const API = '/api/workspace/v1/uptime'
 export const addMonitor = (workspaceId: string, url: string) => send<{ id: string }>(`${API}/monitors`, { method: 'POST', headers: { ...scope(workspaceId), 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) }, 'The website could not be added.')
@@ -18,14 +18,14 @@ export const markRead = (workspaceId: string, newest: string) => send<{ read: bo
 
 /** Runs on every page, because the bell has to notice an outage wherever someone is working. */
 export function useUptime(workspaceId: string | null, open: boolean): Uptime {
-  const [state, setState] = useState<{ data: UptimeData | null; loadedAt: number; problem: string }>({ data: null, loadedAt: Date.now(), problem: '' })
+  const [state, setState] = useState<{ data: UptimeData | null; loadedAt: number; problem: string; refused: number }>({ data: null, loadedAt: Date.now(), problem: '', refused: 0 })
   const latest = useRef(0)
   const refresh = useCallback(async () => {
     if (!workspaceId) return
     const request = ++latest.current
     const reply = await send<UptimeData>(API, { headers: scope(workspaceId) }, 'Websites could not be loaded.')
     if (request !== latest.current) return
-    setState(current => reply.ok ? { data: reply.data, loadedAt: Date.now(), problem: '' } : { ...current, data: reply.denied ? null : current.data, problem: reply.message })
+    setState(current => reply.ok ? { ...current, data: reply.data, loadedAt: Date.now(), problem: '' } : { ...current, data: reply.denied ? null : current.data, problem: reply.message, refused: current.refused + (reply.denied ? 1 : 0) })
   }, [workspaceId])
   useEffect(() => {
     void refresh()

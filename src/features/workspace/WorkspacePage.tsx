@@ -56,6 +56,9 @@ export default function WorkspacePage() {
   const [newWorkspace,setNewWorkspace]=useState(false);
   const [bugRequest,setBugRequest]=useState(0);
   const [refreshRequest,setRefreshRequest]=useState(0);
+  const previousView=useRef(view);
+  // An app may have been connected on Get started, whichever way someone leaves it.
+  useEffect(()=>{if(previousView.current==="start"&&view!=="start")setRefreshRequest(value=>value+1);previousView.current=view;},[view]);
   const sidebar=useRef<HTMLElement>(null);
   const menuButton=useRef<HTMLButtonElement>(null);
   const closeButton=useRef<HTMLButtonElement>(null);
@@ -150,7 +153,7 @@ export default function WorkspacePage() {
       {view==="overview"?<h1 className="sr-only">{TITLES.overview}</h1>:!OWN_HEADING.includes(view)&&<section className="workspace-app__page-heading"><div>
         <h1>{TITLES[view]}</h1><p>{DESCRIPTIONS[view]}</p></div></section>}
       <div className="workspace-app__content">
-        {view==="start"?<GetStarted workspaceId={session.workspaceId!} onOpen={next=>{setRefreshRequest(value=>value+1);setView(next);}}/>:view==="ai"?<AiView workspaceId={session.workspaceId!} admin={session.role==="admin"} {...ai} onOpen={setView}/>:view==="firewall"?<AiFirewallView workspaceId={session.workspaceId!} admin={session.role==="admin"} {...ai}/>:view==="explain"&&subject?<AiExplainView key={subject.id} workspaceId={session.workspaceId!} subject={subject} onBack={()=>setView(subject.kind==="case"?"cases":"findings")} onTurnOn={()=>setView("ai")} onAnswered={()=>void ai.refresh()}/>:view==="url"?<UrlReview/>:view==="devices"?<DevicesView list={deviceList} refresh={refreshDevices} role={session.role!} workspaceId={session.workspaceId!}/>:view==="uptime"?<UptimeView uptime={uptime} role={session.role!} workspaceId={session.workspaceId!}/>:view==="settings"?<SettingsView workspaceId={session.workspaceId!} role={session?.role??null} onReportBug={session?()=>setBugRequest(value=>value+1):undefined}/>:view==="reports"?(owner&&<BugReports/>):null}
+        {view==="start"?<GetStarted workspaceId={session.workspaceId!} onOpen={setView}/>:view==="ai"?<AiView workspaceId={session.workspaceId!} admin={session.role==="admin"} {...ai} onOpen={setView}/>:view==="firewall"?<AiFirewallView workspaceId={session.workspaceId!} admin={session.role==="admin"} {...ai}/>:view==="explain"&&subject?<AiExplainView key={subject.id} workspaceId={session.workspaceId!} subject={subject} onBack={()=>setView(subject.kind==="case"?"cases":"findings")} onTurnOn={()=>setView("ai")} onAnswered={()=>void ai.refresh()}/>:view==="url"?<UrlReview/>:view==="devices"?<DevicesView list={deviceList} refresh={refreshDevices} role={session.role!} workspaceId={session.workspaceId!}/>:view==="uptime"?<UptimeView uptime={uptime} role={session.role!} workspaceId={session.workspaceId!}/>:view==="settings"?<SettingsView workspaceId={session.workspaceId!} role={session?.role??null} onReportBug={session?()=>setBugRequest(value=>value+1):undefined}/>:view==="reports"?(owner&&<BugReports/>):null}
         {/* Kept mounted while another page is open, so live refresh and loaded data survive a visit to Settings. */}
         <div hidden={otherPage}>
           <PrivateWorkspace sessionAccess={{name:session.name,role:session.role!,workspaceId:session.workspaceId??undefined}} view={lastWorkspaceView.current} active={!otherPage} onNavigate={setView} uptime={uptime} devices={deviceList} refreshRequest={refreshRequest} onExplain={ai.status?.connected&&ai.status.enabled?explain:undefined}/>

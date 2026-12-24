@@ -42,7 +42,7 @@ for (const file of ['nextjs/veycord.ts', 'express/veycord.js']) test(`${file} st
   assert.equal(calls.length, 2, 'nothing runs when nothing waits')
 
   for (const failure of [async () => new Response(null, { status: 429 }), async () => new Response(null, { status: 503 }), async () => { throw new Error('offline') }]) {
-    const before = calls.length
+    const before: number = calls.length
     answer = failure; await reportFailedSignIn()
     assert.equal(calls.length, before + 1)
     await reportFailedSignIn(); await pass(59)

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { backgroundMark } from './activity'
 
 export type Device = {
   id: string; hostName: string; platform: 'macos' | 'windows' | 'linux'; osVersion: string; agentVersion: string
@@ -22,7 +23,7 @@ export async function send<T>(url: string, init: RequestInit, fallback: string, 
     return { ok: false, denied: response.status === 401 || response.status === 403, code: body?.error?.code ?? '', message: response.status === 429 && !body?.error?.code?.startsWith('AI_') ? 'Too many requests. Wait a minute, then try again.' : body?.error?.message ?? fallback }
   } catch { return { ok: false, code: '', message: UNREACHABLE } }
 }
-export const scope = (workspaceId: string) => ({ Accept: 'application/json', 'x-veycord-workspace-id': workspaceId })
+export const scope = (workspaceId: string) => ({ Accept: 'application/json', 'x-veycord-workspace-id': workspaceId, ...backgroundMark() })
 
 export const readDevices = <T,>(workspaceId: string, path = '') => send<T>(`/api/workspace/v1/endpoints${path}`, { headers: scope(workspaceId) }, 'Devices could not be loaded.')
 export const changeDevices = <T,>(workspaceId: string, path: string) => send<T>(`/api/workspace/v1/endpoints${path}`, { method: 'POST', headers: scope(workspaceId) }, 'The change could not be made.')
@@ -50,11 +51,11 @@ export function ago(value: string | null, now: number) {
   return seconds < 5 ? 'just now' : new Intl.RelativeTimeFormat('en').format(-Math.floor(seconds / size), unit)
 }
 
-export type DeviceList = { state: 'loading' | 'ready' | 'failed'; enabled: boolean; devices: Device[]; loadedAt: number; problem: string }
+export type DeviceList = { state: 'loading' | 'ready' | 'failed'; enabled: boolean; devices: Device[]; loadedAt: number; problem: string; /** How often the server said this person may not read it. */ refused: number }
 
 /** Kept fresh while the page is open, and slowly otherwise so the menu can show how many devices need someone. */
 export function useDevices(workspaceId: string | null, open: boolean) {
-  const [list, setList] = useState<DeviceList>({ state: 'loading', enabled: false, devices: [], loadedAt: Date.now(), problem: '' })
+  const [list, setList] = useState<DeviceList>({ state: 'loading', enabled: false, devices: [], loadedAt: Date.now(), problem: '', refused: 0 })
   const latest = useRef(0)
   const refresh = useCallback(async () => {
     if (!workspaceId) return
@@ -64,8 +65,8 @@ export function useDevices(workspaceId: string | null, open: boolean) {
     // A failed refresh keeps the last list and says so. It must never look like an empty, healthy list.
     // When access has ended, the names must leave the screen.
     setList(current => reply.ok
-      ? { state: 'ready', enabled: reply.data.enabled, devices: reply.data.endpoints, loadedAt: Date.now(), problem: '' }
-      : { ...current, devices: reply.denied ? [] : current.devices, state: current.state === 'ready' && !reply.denied ? 'ready' : 'failed', problem: reply.message })
+      ? { ...current, state: 'ready', enabled: reply.data.enabled, devices: reply.data.endpoints, loadedAt: Date.now(), problem: '' }
+      : { ...current, devices: reply.denied ? [] : current.devices, state: current.state === 'ready' && !reply.denied ? 'ready' : 'failed', problem: reply.message, refused: current.refused + (reply.denied ? 1 : 0) })
   }, [workspaceId])
   useEffect(() => {
     void refresh()
