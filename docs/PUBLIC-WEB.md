@@ -4,7 +4,7 @@ For hosting the synthetic demo in your own Cloudflare account, see [Cloudflare h
 
 The public distribution runs the website, synthetic analyst demo and bounded read-only `/api/v1` API. GitHub remains the source of truth: <https://github.com/NathanMabasa/veycord-sentinel>.
 
-This is the same frontend with an explicit public build mode, not a separate product or a hosted customer database. `/workspace` explains self-hosting instead of requesting an operator key. Demo preferences, alerts and cases stay in each browser. No account, collector, private ingest route or shared database is enabled. Do not enter real security data into demo notes.
+This is the same frontend with an explicit public build mode, not a separate product or a hosted customer database. It has no `/workspace` page and never asks for an operator key. Demo preferences, alerts and cases stay in each browser. No account, collector, private ingest route or shared database is enabled. Do not enter real security data into demo notes.
 
 ## Deployment architecture
 

@@ -4,7 +4,7 @@ An Obsidian-compatible knowledge base for planning an open-source security analy
 
 ## Map
 
-- Product: [[00-Product/Product Thesis]], [[00-Product/Personas and Jobs]], [[00-Product/Scope and Non-Goals]], [[00-Product/Web App Security Product Plan]], [[00-Product/Pre-Server Readiness Checklist]], [[00-Product/AI Assistant Product Plan]]
+- Product: [[00-Product/Product Thesis]], [[00-Product/Personas and Jobs]], [[00-Product/Scope and Non-Goals]], [[00-Product/Web App Security Product Plan]], [[00-Product/Pre-Server Readiness Checklist]]
 - Research: [[01-Research/Market and Product Landscape]], [[01-Research/Competitor Workflow Notes]], [[01-Research/What Makes a Strong Splunk Alternative]], [[01-Research/Free and Open Source Model]], [[01-Research/Detection Content and Data Rights]]
 - Architecture: [[02-Architecture/Proposed Architecture]], [[02-Architecture/Component Guide]], [[02-Architecture/Data and Detection Standards]], [[02-Architecture/Data Plane Decision and Benchmark]], [[02-Architecture/Deployment and Cost Model]], [[02-Architecture/Web Hosting Strategy]]
 - Security: [[03-Security/Security Requirements]], [[03-Security/POPIA and Government Readiness]], [[03-Security/Threat Model Starter]], [[03-Security/Cisco SDL Alignment and Assessment Path]]
@@ -31,7 +31,7 @@ Treat market findings as dated snapshots, standards as versioned inputs, and pro
 
 ## Current recommendation
 
-Owner direction (2026-11-09): focus Veycord on helping web app builders understand and improve their security in plain English. The intended experience combines code/configuration checks with runtime application activity, starting from a clearly labeled sample site. The current application is still an early security-event workspace; it does not scan repositories or live websites, and its demo feed is synthetic computer/network activity. Treat app-specific scanning, app-log connections, and any hosted real-data service as future work behind the existing security, privacy, residency, and cost gates. An in-app AI explainer is a separate proposal; model, provider, inference location and data flow are undecided. OpenCode is a maintainer coding tool, not an in-app runtime. See [[00-Product/Product Thesis]], [[00-Product/Personas and Jobs]], [[00-Product/AI Assistant Product Plan]], [[02-Architecture/Web Hosting Strategy]], [[09-Engineering/Build Map and Traceability]], and [[07-Decisions/Decision Register]].
+Owner direction (2026-11-09): focus Veycord on helping web app builders understand and improve their security in plain English. The intended experience combines code/configuration checks with runtime application activity, starting from a clearly labeled sample site. The current application is still an early security-event workspace; it does not scan repositories or live websites, and its demo feed is synthetic computer/network activity. Treat app-specific scanning, app-log connections, and any hosted real-data service as future work behind the existing security, privacy, residency, and cost gates. An in-app AI explainer is a separate proposal; model, provider, inference location and data flow are undecided. OpenCode is a maintainer coding tool, not an in-app runtime. See [[00-Product/Product Thesis]], [[00-Product/Personas and Jobs]], [[02-Architecture/Web Hosting Strategy]], [[09-Engineering/Build Map and Traceability]], and [[07-Decisions/Decision Register]].
 
 ## Current implementation snapshot (2026-10-24)
 

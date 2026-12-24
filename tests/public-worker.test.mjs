@@ -37,6 +37,42 @@ test('SPA deep links and hashed assets have correct types and caching', async ()
   assert.equal((await request('/assets/missing.js')).status, 404)
 })
 
+test('every listed page is complete without scripts and describes itself', async () => {
+  const sitemap = await request('/sitemap.xml')
+  assert.match(sitemap.headers.get('content-type'), /xml/)
+  assert.match(await (await request('/robots.txt')).text(), /^Sitemap: https:\/\/veycordsentinel\.com\/sitemap\.xml$/m)
+  const routes = [...(await sitemap.text()).matchAll(/<loc>https:\/\/veycordsentinel\.com([^<]*)<\/loc>/g)].map(match => match[1])
+  assert.ok(routes.length > 15)
+  assert.ok(!routes.some(route => /demo|account|workspace/.test(route)), 'nothing private or invented is offered to search engines')
+  const titles = new Set(), descriptions = new Set()
+  for (const route of routes) {
+    const response = await request(route)
+    assert.equal(response.status, 200, route)
+    const html = await response.text()
+    const title = html.match(/<title>([^<]+)<\/title>/)[1], description = html.match(/<meta name="description" content="([^"]+)"/)[1]
+    titles.add(title); descriptions.add(description)
+    assert.ok(description.length >= 50 && description.length <= 175, `${route} description is ${description.length} characters`)
+    assert.equal(html.match(/<title>/g).length, 1, route)
+    assert.equal(html.match(/<h1[ >]/g).length, 1, `${route} has one main heading`)
+    assert.ok(html.includes(`<link rel="canonical" href="https://veycordsentinel.com${route}" />`), route)
+    assert.doesNotMatch(html, /noindex|startup-screen/, route)
+    for (const [, data] of html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/g)) assert.equal(JSON.parse(data)['@context'], 'https://schema.org')
+    for (const [, link] of html.matchAll(/ href="(\/[^"#?]*)/g)) assert.equal((await request(link)).status, 200, `${route} links to ${link}`)
+  }
+  assert.equal(titles.size, routes.length, 'titles are unique')
+  assert.equal(descriptions.size, routes.length, 'descriptions are unique')
+})
+
+test('an address that does not exist says so', async () => {
+  for (const path of ['/workspace', '/no-such-page', '/blog/no-such-note', '/wp-login.php', '/.env', '/index.html', '/product.html']) {
+    const response = await request(path)
+    assert.equal(response.status, 404, path)
+    const html = await response.text()
+    assert.match(html, /That page isn’t here\./)
+    assert.match(html, /<meta name="robots" content="noindex" \/>/)
+  }
+})
+
 test('security policy covers pages, assets and API errors; no inline script allowance', async () => {
   for (const path of ['/', '/integrations', '/docs/api', '/workspace', '/api/private/v1/events', '/assets/missing.js']) {
     const response = await request(path)
@@ -79,4 +115,12 @@ test('crawler policy, RFC 9116 security contact and isolation headers are publis
   assert.ok(expires > Date.now() && expires - Date.now() < 366 * 24 * 60 * 60 * 1000, 'expiry is in the future and under a year away')
   assert.equal(security.headers.get('cross-origin-opener-policy'), 'same-origin')
   assert.equal(security.headers.get('cross-origin-resource-policy'), 'same-origin')
+})
+
+test('a trailing slash and a retired article lead to the page, never to another website', async () => {
+  const slash = await request('/product/')
+  assert.equal(slash.status, 301)
+  assert.equal(slash.headers.get('location'), '/product')
+  assert.equal((await request('/blog/what-an-experimental-detection-means')).headers.get('location'), '/blog/security-events-without-the-jargon')
+  assert.equal((await request('//example.org/')).status, 404)
 })

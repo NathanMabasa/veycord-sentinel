@@ -8,6 +8,8 @@ export const appConfig = {
   publicDemo: import.meta.env.VITE_PUBLIC_DEMO === 'true',
   // Override for forks; the default public repository was verified at publication.
   githubUrl: validRepository ? `https://github.com/${validRepository}` : '',
+  // The private app has no documentation pages of its own, so its links open the public website.
+  websiteUrl: 'https://veycordsentinel.com',
   // The demo exists only in the public site; the private workspace is served by the separate application host.
   privateWorkspaceUrl: 'https://app.veycordsentinel.com/workspace',
   sourceZipUrl: validRepository ? `https://github.com/${validRepository}/archive/refs/heads/main.zip` : '',

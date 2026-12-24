@@ -1,6 +1,6 @@
 # Batch011 — private accounts, MFA and workspace permissions
 
-Owner authorized implementation,2026-10-29. Repository moved from Downloads to `/Users/nathanmabasa/Code/thannlab/veycord`; preserved private files/database were located there intact. Hosting remains deferred as requested.
+Owner authorized implementation,2026-10-29. Repository moved from Downloads to `a new local folder`; preserved private files/database were located there intact. Hosting remains deferred as requested.
 
 ## Implemented candidate
 

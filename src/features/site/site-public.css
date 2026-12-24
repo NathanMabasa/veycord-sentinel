@@ -330,6 +330,7 @@ html:has(.site-public) { scroll-padding-top: 88px; }
 .site-public .vs-footer__links { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
 .site-public .vs-footer__links > span { margin-bottom: 8px; color: var(--vs-text); font-size: 14px; font-weight: 500; }
 .site-public .vs-footer__links a { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; color: var(--vs-copy); font-size: 14px; }
+.site-public .vs-footer__bottom a { color: var(--vs-copy); text-decoration: underline; text-underline-offset: 3px; }
 .site-public .vs-footer__links a:hover { color: var(--vs-text); }
 .site-public .vs-footer__bottom { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 24px; padding-top: 22px; border-top: 1px solid var(--vs-line); color: var(--vs-muted); font-size: 13px; }
 
@@ -455,6 +456,12 @@ html:has(.site-public) { scroll-padding-top: 88px; }
 .site-public .field-notes-caption { margin-top: 16px; color: var(--vs-muted); font-size: 14px; }
 .site-public .blog-article { max-width: 720px; }
 .site-public .blog-article p { font-size: 18px; line-height: 1.8; }
+.site-public .blog-article p.blog-article__by { color: var(--vs-muted); font-size: 15px; }
+.site-public .blog-article h2 { margin: 44px 0 12px; font-size: 26px; line-height: 1.25; letter-spacing: -.01em; }
+.site-public .blog-article :is(ul, ol) { margin: 0 0 22px; padding-left: 24px; color: var(--vs-copy); font-size: 18px; line-height: 1.65; }
+.site-public .blog-article li { margin-bottom: 10px; padding-left: 6px; }
+.site-public .blog-article li::marker { color: var(--vs-orange); }
+.site-public .blog-article p a { color: var(--vs-text); text-underline-offset: 4px; }
 
 .site-public .latest-report-section { margin-bottom: 40px; }
 .site-public .latest-report-heading .eyebrow, .site-public .briefing-method .eyebrow { display: none; }

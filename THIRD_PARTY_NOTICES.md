@@ -157,7 +157,7 @@ GSAP uses its separate [Standard no-charge license](https://gsap.com/standard-li
 | fsevents | 2.3.3 | MIT | Development |
 | gensync | 1.0.0-beta.2 | MIT | Development |
 | gsap | 3.15.0 | Standard 'no charge' license: https://gsap.com/standard-license. | Runtime |
-| hono | 4.13.24 | MIT | Runtime |
+| hono | 4.13.28 | MIT | Runtime |
 | jose | 6.2.14 | MIT | Runtime |
 | js-tokens | 4.0.0 | MIT | Development |
 | jsesc | 3.1.0 | MIT | Development |

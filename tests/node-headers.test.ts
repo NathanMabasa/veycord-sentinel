@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises';
 import { test } from 'node:test';
 import { Hono } from 'hono';
 import { EMAIL_LOGO_PATH } from '../server/identity/email-layout.js';
-import { securityHeaders } from '../server/node-headers.js';
+import { isApplicationPage, securityHeaders } from '../server/node-headers.js';
 
 function app(hsts: boolean) {
   const hono = new Hono();
@@ -40,4 +40,9 @@ test('only the email logo can be embedded by webmail, and it exists', async () =
   assert.equal((await app(false).request('/brand/veycord-wordmark-v2.png')).headers.get('cross-origin-resource-policy'), 'same-origin');
   const logo = await stat(new URL(`../public${EMAIL_LOGO_PATH}`, import.meta.url));
   assert.ok(logo.size < 60_000);
+});
+
+test('only addresses with a page are answered as found', () => {
+  for (const path of ['/', '/account', '/account/', '/workspace', '/login']) assert.equal(isApplicationPage(path), true, path);
+  for (const path of ['/nope', '/account/extra', '/workspace.html', '/.env', '//evil.example', '/wp-admin']) assert.equal(isApplicationPage(path), false, path);
 });

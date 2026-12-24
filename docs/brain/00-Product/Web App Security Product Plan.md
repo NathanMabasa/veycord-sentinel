@@ -108,7 +108,7 @@ Connect reviewed app security events through the existing private collector and 
 
 ### 5. Optional AI explainer
 
-Follow [[AI Assistant Product Plan]]: provider/model and data flow remain undecided. AI may explain a minimized deterministic finding after a clear opt-in; it cannot determine severity, invent evidence, execute tools, edit files, or transmit source implicitly.
+Built as described in D-057 of the [[../07-Decisions/Decision Register|Decision Register]]. AI may explain a minimized deterministic finding after a clear opt-in; it cannot determine severity, invent evidence, execute tools, edit files, or transmit source implicitly.
 
 ## Security and release gates
 
@@ -123,7 +123,7 @@ Follow [[AI Assistant Product Plan]]: provider/model and data flow remain undeci
 
 - Product intent and identity: [[Product Thesis]], [[Personas and Jobs]], [[Scope and Non-Goals]].
 - Existing runtime activity path and gates: [[../09-Engineering/Build Map and Traceability]], [[../02-Architecture/Web Hosting Strategy]], [[../03-Security/Security Requirements]].
-- AI boundary: [[AI Assistant Product Plan]].
+- AI boundary: D-057 in the [[../07-Decisions/Decision Register|Decision Register]].
 - Vite documents that VITE_ variables are exposed in client bundles: https://vite.dev/guide/env-and-mode.
 - OWASP DOM-based XSS and frontend guidance: https://cheatsheetseries.owasp.org/cheatsheets/DOM_based_XSS_Prevention_Cheat_Sheet.html and https://cheatsheetseries.owasp.org/cheatsheets/Web_Frontend_Security_Cheat_Sheet.html.
 - OWASP Top 10:2025 highlights broken access control as A01: https://top10.owasp.org/2025/0x00_2025-Introduction/.

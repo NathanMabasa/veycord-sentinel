@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import { appConfig } from '../../config'
 import { ArrowRight, BookOpen, Bug, KeyRound, PlugZap, UserRound, Users } from 'lucide-react'
 import FailedSignInSetting from './FailedSignInSetting'
 import { usePreferences, type WorkspacePreferences } from './preferences'
@@ -48,7 +49,7 @@ export default function SettingsView({ role, workspaceId, onReportBug }: { works
     <section className="settings-card" aria-labelledby="settings-help-title">
       <header><h2 id="settings-help-title">Help</h2></header>
       <ul className="settings-links">
-        <li><Link to="/docs"><BookOpen size={18} aria-hidden="true" /><span><strong>Documentation</strong><small>Connect sources, read findings and manage cases.</small></span><ArrowRight size={16} aria-hidden="true" /></Link></li>
+        <li><a href={`${appConfig.websiteUrl}/docs`}><BookOpen size={18} aria-hidden="true" /><span><strong>Documentation</strong><small>Connect sources, read findings and manage cases.</small></span><ArrowRight size={16} aria-hidden="true" /></a></li>
         {onReportBug && <li><button type="button" onClick={onReportBug}><Bug size={18} aria-hidden="true" /><span><strong>Report a bug</strong><small>Goes to the installation owner. Do not include passwords or keys.</small></span><ArrowRight size={16} aria-hidden="true" /></button></li>}
       </ul>
     </section>

@@ -75,7 +75,7 @@ async def main():
         nojs=await browser.new_context(java_script_enabled=False)
         nojspage=await nojs.new_page()
         await nojspage.goto(BASE,wait_until='load')
-        check('no JavaScript has useful guidance',await nojspage.locator('noscript main').is_visible() and 'Enable JavaScript' in await nojspage.locator('noscript main').inner_text())
+        check('no JavaScript has useful guidance',await nojspage.locator('noscript main').is_visible() and 'Turn on JavaScript' in await nojspage.locator('noscript main').inner_text())
         check('no JavaScript is not stuck on a loader',not await nojspage.locator('.startup-screen').is_visible())
         await nojs.close()
         await browser.close()

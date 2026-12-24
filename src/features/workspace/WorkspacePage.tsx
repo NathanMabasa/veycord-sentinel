@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Activity, AlertTriangle, BookOpen, BriefcaseBusiness, Bug, Compass, FileText, ChevronRight, Database, Globe2, HeartPulse, Laptop, LayoutDashboard, LockKeyhole, Menu, Settings, Settings2, ShieldCheck, Sparkles, X } from "lucide-react";
 import { Link, Navigate } from "react-router-dom";
+import { appConfig } from "../../config";
 import { PageFrame } from "../site/SitePages";
 import Brand from "../../components/Brand";
 import PrivateWorkspace from "../../PrivateWorkspace";
@@ -125,7 +126,7 @@ export default function WorkspacePage() {
         {canSeeOperations&&<button type="button" aria-current={view==="operations"?"page":undefined} onClick={()=>{setView("operations");closeNavigation();}}><Settings2 size={18}/><span>Operations</span></button>}
         {canSeeReports&&<button type="button" aria-current={view==="reports"?"page":undefined} onClick={()=>{setView("reports");closeNavigation();}}><Bug size={18}/><span>Bug reports</span></button>}</div>}
       </nav>
-      <div className="workspace-app__sidebar-footer"><button type="button" className="workspace-app__settings" aria-current={view==="settings"?"page":undefined} onClick={()=>{setView("settings");closeNavigation();}}><Settings size={17}/>Settings</button><Link to="/docs"><BookOpen size={17}/>Documentation</Link><div><LockKeyhole size={14} aria-hidden="true"/>Private workspace</div></div>
+      <div className="workspace-app__sidebar-footer"><button type="button" className="workspace-app__settings" aria-current={view==="settings"?"page":undefined} onClick={()=>{setView("settings");closeNavigation();}}><Settings size={17}/>Settings</button><a href={`${appConfig.websiteUrl}/docs`}><BookOpen size={17}/>Documentation</a><div><LockKeyhole size={14} aria-hidden="true"/>Private workspace</div></div>
     </aside>
     {navigationOpen&&<button className="workspace-app__scrim" type="button" aria-label="Close navigation" onClick={closeNavigation}/>}
     <div className="workspace-app__main" inert={navigationOpen}>
@@ -138,7 +139,7 @@ export default function WorkspacePage() {
           <PrivateWorkspace sessionAccess={{name:session.name,role:session.role!,workspaceId:session.workspaceId??undefined}} view={lastWorkspaceView.current} onNavigate={setView} refreshRequest={refreshRequest} onExplain={ai.status?.connected&&ai.status.enabled?explain:undefined}/>
         </div>
       </div>
-      <footer className="workspace-app__footer"><span>Veycord Sentinel · Private workspace</span><Link to="/security">Security and limitations</Link><span>Only selected server-side events are stored here.</span></footer>
+      <footer className="workspace-app__footer"><span>Veycord Sentinel · Private workspace</span><a href={`${appConfig.websiteUrl}/security`}>Security and limitations</a><span>Only selected server-side events are stored here.</span></footer>
     </div>
   </main>;
 }

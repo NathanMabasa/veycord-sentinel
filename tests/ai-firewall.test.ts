@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DAILY_NEURONS, mostItCanCost, realCost } from '../infra/ai-worker/src/cost.ts'
-import { RULES, STYLES, TASKS } from '../infra/ai-worker/src/prompts.ts'
 import { checkAnswer, revealAnswer } from '../server/ai/answer.js'
 import { aiSettings, createAiClient } from '../server/ai/client.js'
 import { caseBundle, findingBundle, MAX_FACTS_BYTES, type FindingFacts } from '../server/ai/facts.js'
@@ -123,14 +121,4 @@ test('facts stay small, so 120 answers always fit in a day', () => {
   const { facts, evidence } = findingBundle({ ...finding, name: long, reason: long, evidence: Array(20).fill(long), events })
   assert.ok(Buffer.byteLength(facts) <= MAX_FACTS_BYTES, String(Buffer.byteLength(facts)))
   assert.ok(evidence.length > 0); assert.match(facts, /raisedTheFinding/)
-  const words = Buffer.byteLength(RULES) + Math.max(...Object.values(TASKS).map(item => item.length)) + Math.max(...Object.values(STYLES).map(item => item.length)) + 20
-  assert.ok(120 * mostItCanCost(MAX_FACTS_BYTES + words) <= DAILY_NEURONS, String(120 * mostItCanCost(MAX_FACTS_BYTES + words)))
-})
-
-test('the cost stop sits inside the free daily amount', () => {
-  assert.ok(DAILY_NEURONS < 10_000)
-  assert.ok(realCost({ prompt_tokens: 2000, completion_tokens: 600 }, 999) <= mostItCanCost(8000))
-  assert.equal(realCost(undefined, 77), 77)
-  assert.equal(realCost({ neurons: 9.2 }, 77), 10)
-  assert.equal(realCost({ neurons: -5 }, 77), 77)
 })

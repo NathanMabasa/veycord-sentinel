@@ -21,13 +21,13 @@ with sync_playwright() as p:
     try:
         for width in [320, 768, 1440]:
             page.set_viewport_size({'width': width, 'height': 900})
-            for route in ['/', '/product', '/docs', '/docs/api', '/security', '/roadmap', '/community', '/demo', '/get-started', '/connections', '/connections/http', '/workspace']:
+            for route in ['/', '/product', '/docs', '/docs/api', '/security', '/roadmap', '/community', '/demo', '/get-started', '/connections', '/connections/http', '/blog', '/blog/stopping-attackers-from-tricking-our-ai', '/company', '/workspace']:
                 response = page.goto(BASE + route, wait_until='networkidle')
                 page.locator('.startup-screen').wait_for(state='hidden')
                 expect(page.locator('h1').first).to_be_visible()
                 dimensions = page.evaluate("({width:innerWidth,scroll:document.documentElement.scrollWidth,offenders:[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1 || e.scrollWidth>e.clientWidth+1).slice(0,8).map(e=>({tag:e.tagName,cls:typeof e.className==='string'?e.className:'svg',right:e.getBoundingClientRect().right,client:e.clientWidth,scroll:e.scrollWidth,text:e.textContent?.slice(0,70)}))})")
-                check(f'{route} renders at {width}px without horizontal overflow', response.status == 200 and dimensions['scroll'] <= width + 1, {'status':response.status, **dimensions})
-                if route in ['/', '/get-started', '/connections', '/connections/http']:
+                check(f'{route} renders at {width}px without horizontal overflow', response.status == (404 if route == '/workspace' else 200) and dimensions['scroll'] <= width + 1, {'status':response.status, **dimensions})
+                if route in ['/', '/get-started', '/connections', '/connections/http', '/product', '/security', '/roadmap', '/blog', '/blog/stopping-attackers-from-tricking-our-ai', '/workspace']:
                     page.evaluate('() => {\n' + axe_source + '\n}')
                     result = page.evaluate("""async () => {const r=await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}});return {violations:r.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>({target:n.target,summary:n.failureSummary}))})),incomplete:r.incomplete.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)}))}}""")
                     accessibility.append({'route':route,'width':width,**result})

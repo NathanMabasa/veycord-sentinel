@@ -31,6 +31,11 @@ export class ValidationError extends Error {
   }
 }
 
+/** Refuses invisible and control characters too: PostgreSQL refuses NUL, which would otherwise look like an outage. */
+export function isEmail(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) && !/\p{C}/u.test(value);
+}
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -126,8 +131,8 @@ export function parseEventQuery(
   const toMs = toRaw === undefined ? now : parseRfc3339(toRaw);
   const limit = limitRaw === undefined ? DEFAULT_PAGE_LIMIT : Number(limitRaw);
   if (
-    (q !== undefined && (q.length === 0 || q.length > 120)) ||
-    (source !== undefined && (source.length === 0 || source.length > 80)) ||
+    (q !== undefined && (q.length === 0 || !boundedString(q, 120))) ||
+    (source !== undefined && (source.length === 0 || !boundedString(source, 80))) ||
     (severity !== undefined && !["high", "medium", "low"].includes(severity)) ||
     (limitRaw !== undefined &&
       (!/^\d+$/.test(limitRaw) ||
@@ -138,7 +143,7 @@ export function parseEventQuery(
     toMs === null ||
     fromMs > toMs ||
     toMs - fromMs > MAX_TIME_RANGE_MS ||
-    (cursor !== undefined && (cursor.length === 0 || cursor.length > 256))
+    (cursor !== undefined && (cursor.length === 0 || !boundedString(cursor, 256)))
   )
     throw new ValidationError();
 
@@ -301,7 +306,7 @@ export function parseCasePatch(value: unknown): CasePatchInput {
     throw new ValidationError();
   if (!Number.isSafeInteger(value.version) || (value.version as number) < 1) throw new ValidationError();
   if (value.disposition !== undefined && !['undetermined','benign','confirmed','escalated'].includes(String(value.disposition))) throw new ValidationError();
-  if (value.assigneeId !== undefined && value.assigneeId !== null && (typeof value.assigneeId !== 'string' || value.assigneeId.length < 1 || value.assigneeId.length > 128)) throw new ValidationError();
+  if (value.assigneeId !== undefined && value.assigneeId !== null && (typeof value.assigneeId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value.assigneeId))) throw new ValidationError();
   return {
     ...(typeof value.note === "string" ? { note: value.note } : {}),
     ...(value.status === "open" || value.status === "closed"
