@@ -47,7 +47,7 @@ export async function exerciseCollectorIntegration(admin:Pool,runtimeUrl:string,
     const first=await send();assert.equal(first.status,202);assert.deepEqual((await first.json()).data,{accepted:1,duplicates:0,findings:1})
     const duplicate=await send();assert.equal(duplicate.status,202);assert.equal((await duplicate.json()).data.duplicates,1)
     const audit=(await admin.query("SELECT actor,resource_id,details FROM audit_entries WHERE workspace_id=$1 AND action='events.ingested'",[workspace])).rows[0]
-    assert.equal(audit.actor,'collector');assert.equal(audit.resource_id,credential.id);assert.equal(audit.details.collectorId,credential.id)
+    assert.equal(audit.details.requests,2);assert.equal(audit.details.accepted,2);assert.equal(audit.actor,'collector');assert.equal(audit.resource_id,credential.id);assert.equal(audit.details.collectorId,credential.id)
     assert.ok(!JSON.stringify(audit).includes(credential.token))
     for(const path of ['/api/private/v1/summary','/api/private/v1/cases']) assert.equal((await gateway.fetch(new Request('http://localhost'+path,{headers:{authorization:`Bearer ${credential.token}`}}))).status,401)
     assert.equal((await send({events:[{...event,eventId:'spoofed',source:'other-source'}]})).status,403)
@@ -90,11 +90,18 @@ export async function exerciseCollectorIntegration(admin:Pool,runtimeUrl:string,
     const raceStore=new PostgresStore({connectionString:runtimeUrl,workspaceId:workspace,allowLocalInsecure:true})
     assert.equal((await raceStore.authorizeCollector(collectorTokenHash(credential.token)))?.allowed,true)
     await writeFile(env.SENTINEL_COLLECTOR_FILE,JSON.stringify({id:credential.id}),{mode:0o600})
+    // A full log must not stop events: anyone holding one key could otherwise silence the whole workspace.
+    await admin.query('UPDATE workspaces SET max_audit_entries=(SELECT count(*) FROM audit_entries WHERE workspace_id=$1) WHERE id=$1',[workspace])
+    const rows=async()=>(await admin.query("SELECT count(*)::int AS rows,sum((details->>'requests')::int)::int AS requests FROM audit_entries WHERE workspace_id=$1 AND action='events.ingested' AND resource_id=$2",[workspace,credential.id])).rows[0]
+    const earlier=await rows()
+    for(const number of [1,2])await raceStore.ingestFromCollector(collectorTokenHash(credential.token),[{...event,eventId:`full-log-${number}`}],[[]])
+    const later=await rows()
+    assert.equal(later.requests,earlier.requests+2);assert.ok(later.rows<=earlier.rows+1,'one row an hour, not one for each request')
+    await admin.query("DELETE FROM events WHERE workspace_id=$1 AND event_id LIKE 'full-log-%'",[workspace])
     await admin.query('UPDATE workspaces SET max_audit_entries=(SELECT count(*) FROM audit_entries WHERE workspace_id=$1) WHERE id=$1',[workspace])
     await execFile(process.execPath,['--import','tsx','db/collector-operator.ts','revoke'],{env})
     await execFile(process.execPath,['--import','tsx','db/collector-operator.ts','revoke'],{env})
     assert.equal((await admin.query("SELECT count(*) FROM audit_entries WHERE workspace_id=$1 AND action='collector.revoked'",[workspace])).rows[0].count,'1')
-    // Retention now visits every workspace, so a deliberately full audit log here would fail later retention runs.
     await admin.query('UPDATE workspaces SET max_audit_entries=200000 WHERE id=$1',[workspace])
     try {await assert.rejects(raceStore.ingestFromCollector(collectorTokenHash(credential.token),[event],[evaluateEvent(event)]),/Collector credential/)} finally {await raceStore.close()}
     assert.equal((await send()).status,401)

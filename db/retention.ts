@@ -71,8 +71,6 @@ async function retainWorkspace(adminPool: Pool, workspaceId: string): Promise<Wo
     let deleted = 0
     let remaining = Number(row.eligible)
     if (apply) {
-      const auditCapacity = await client.query<{ used: string; maximum: number }>('SELECT (SELECT count(*) FROM audit_entries WHERE workspace_id=$1) AS used, max_audit_entries AS maximum FROM workspaces WHERE id=$1',[workspaceId])
-      if (Number(auditCapacity.rows[0].used)>=auditCapacity.rows[0].maximum) throw new Error('Audit capacity reached; review workspace capacity before applying retention')
       const result = await client.query<{ id: string }>(
         `WITH candidates AS (
            SELECT e.id FROM events e
@@ -91,6 +89,7 @@ async function retainWorkspace(adminPool: Pool, workspaceId: string): Promise<Wo
       )
       deleted = result.rowCount ?? 0
       remaining = Math.max(0, Number(row.eligible) - deleted)
+      // Written even when the log is full: deleting old data on time is a promise, and this adds one row per batch.
       await client.query(
         `INSERT INTO audit_entries (id, workspace_id, action, actor, details)
          VALUES ($1, $2, 'retention.applied', 'maintenance', $3::jsonb)`,
@@ -109,7 +108,7 @@ async function retainWorkspace(adminPool: Pool, workspaceId: string): Promise<Wo
     }
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {})
-    const known = error instanceof Error && /^(Workspace was not found|Audit capacity)/.test(error.message)
+    const known = error instanceof Error && /^Workspace was not found/.test(error.message)
     return { workspaceId, error: known ? error.message : 'Retention operation failed; database details were suppressed' }
   } finally {
     client.release()
@@ -157,6 +156,23 @@ async function expireProcessActivity(adminPool: Pool, workspaceId: string): Prom
   } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error } finally { client.release() }
 }
 
+/** Rows that only count events are removed with those events. Everything people did stays in the log. */
+async function expireDeliveryCounts(adminPool: Pool, workspaceId: string): Promise<void> {
+  if (!apply) return
+  const client = await adminPool.connect()
+  try {
+    for (let removed = DELETE_BATCH; removed === DELETE_BATCH;) {
+      await client.query('BEGIN')
+      await client.query("SELECT set_config('app.workspace_id', $1, true)", [workspaceId])
+      removed = (await client.query(`DELETE FROM audit_entries WHERE workspace_id = $1 AND id IN (
+        SELECT a.id FROM audit_entries a JOIN workspaces w ON w.id = a.workspace_id
+         WHERE a.workspace_id = $1 AND a.action = 'events.ingested' AND a.actor <> 'user' AND a.occurred_at < now() - make_interval(days => w.retention_days)
+         ORDER BY a.occurred_at LIMIT $2)`, [workspaceId, DELETE_BATCH])).rowCount ?? 0
+      await client.query('COMMIT')
+    }
+  } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error } finally { client.release() }
+}
+
 /** AI answers live 30 days, also when nobody uses AI any more. Daily counts are needed for one day only. */
 async function expireAiAnswers(adminPool: Pool, workspaceId: string): Promise<void> {
   const client = await adminPool.connect()
@@ -181,12 +197,20 @@ try {
   for (const workspaceId of workspaceIds) {
     try { processRecords += await expireProcessActivity(pool, workspaceId) } catch { failedProcessPurges += 1 }
   }
+  let failedCountPurges = 0
+  for (const workspaceId of workspaceIds) {
+    try { await expireDeliveryCounts(pool, workspaceId) } catch { failedCountPurges += 1 }
+  }
   let failedAiPurges = 0
   for (const workspaceId of workspaceIds) {
     try { await expireAiAnswers(pool, workspaceId) } catch { failedAiPurges += 1 }
   }
   const failedWorkspaces = workspaces.filter((workspace) => 'error' in workspace).length
   process.stdout.write(`${JSON.stringify({ mode: apply ? 'applied' : 'dry-run', maxDeletesPerRun: DELETE_BATCH * MAX_BATCHES_PER_RUN, failedWorkspaces, eligibleProcessRecords: apply ? undefined : processRecords, deletedProcessRecords: apply ? processRecords : 0, failedProcessPurges, workspaces })}\n`)
+  if (failedCountPurges > 0) {
+    process.stderr.write(`Delivery count clean-up failed for ${failedCountPurges} workspace(s)\n`)
+    process.exitCode = 1
+  }
   if (failedAiPurges > 0) {
     process.stderr.write(`AI answer clean-up failed for ${failedAiPurges} workspace(s)\n`)
     process.exitCode = 1

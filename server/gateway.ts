@@ -3,6 +3,7 @@ import publicApp from './app.js'
 import { createPrivateApi } from './private-api.js'
 import { identityConfig } from './identity/config.js'
 import { clientNetworks } from './identity/request-budget.js'
+import { createSessionGuard } from './identity/session-guard.js'
 import { identityError, createIdentityService } from './identity/service.js'
 import { PostgresStore } from './storage/postgres-store.js'
 import { createCollectorApi } from './collector-api.js'
@@ -16,6 +17,7 @@ import { geoLookupFromEnvironment } from './geo/country-lookup.js'
 export type ServerEnvironment = Record<string,string | undefined>
 export function createGateway(env: ServerEnvironment = process.env) {
   const identity = identityConfig(env)
+  const tooManySessionChecks = createSessionGuard()
   if (identity && env.SENTINEL_PRIVATE_ENABLED !== 'true') throw new Error('Identity requires the private workspace')
   if (env.SENTINEL_OPERATOR_API_ENABLED !== undefined && !['true','false'].includes(env.SENTINEL_OPERATOR_API_ENABLED)) throw new Error('Operator API configuration is invalid')
   // Off unless explicitly enabled: this service key bypasses accounts, MFA and roles, so a missing setting must
@@ -75,6 +77,8 @@ export function createGateway(env: ServerEnvironment = process.env) {
   return {
     async fetch(request: Request): Promise<Response> {
       const path = new URL(request.url).pathname
+      // Here, so no route that looks up a session can be added without it.
+      if (identity && tooManySessionChecks(request.headers.get('cookie'), identity.trustedIpHeader ? clientNetworks(request.headers.get(identity.trustedIpHeader))?.[0] ?? null : null)) return identityError(429,'RATE_LIMITED','Too many requests. Wait a minute, then try again.')
       if (path === COLLECTOR_PREFIX || path.startsWith(`${COLLECTOR_PREFIX}/`)) {
         if (!collectorApp) return identityError(503,'COLLECTOR_DISABLED','Collector ingestion is not configured on this installation')
         return collectorApp.fetch(request)
