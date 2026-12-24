@@ -1,38 +1,69 @@
 /**
  * Tells Veycord that a sign-in failed. It sends the time and your app's name, never who tried to sign in.
- * Call it on your server only. It never throws, and it gives up after three seconds, so it cannot break a sign-in.
+ * Call it on your server only, and do not wait for it: it never throws and never holds up a sign-in.
+ * The first one is sent at once. More that follow within seconds go together in one request, so an attack
+ * on your app does not make it send a flood. At most 100 wait in memory, and the oldest make room.
  */
+const SECONDS_BETWEEN = 7
+const SECONDS_AFTER_A_PROBLEM = 60
+const MOST_WAITING = 100
+const state = { waiting: new Array(), resting: false }
+
 export async function reportFailedSignIn() {
   const { VEYCORD_URL, VEYCORD_KEY, VEYCORD_APP } = process.env
   if (!VEYCORD_URL || !VEYCORD_KEY || !VEYCORD_APP) return
+  state.waiting.push({
+    eventId: crypto.randomUUID(),
+    timestamp: new Date().toISOString(),
+    event: 'A sign-in attempt failed',
+    source: VEYCORD_APP,
+    host: VEYCORD_APP,
+    severity: 'medium',
+    outcome: 'failure',
+    attributes: { category: 'authentication', action: 'login_failed' },
+  })
+  if (state.waiting.length > MOST_WAITING) state.waiting.shift()
+  if (!state.resting) await send()
+}
+
+async function send() {
+  state.resting = true
+  const events = state.waiting.splice(0)
+  let seconds = SECONDS_AFTER_A_PROBLEM
+  let tryAgain = false
   try {
-    const url = new URL('/api/collector/v1/events', VEYCORD_URL)
+    const url = new URL('/api/collector/v1/events', process.env.VEYCORD_URL)
     // The key travels with the request, so it must be encrypted. Only your own computer may use plain HTTP.
     if (url.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname)) {
       console.warn('Nothing was sent to Veycord: VEYCORD_URL must start with https://')
-      return
+    } else {
+      const response = await fetch(url, {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(3000),
+        headers: { authorization: `Bearer ${process.env.VEYCORD_KEY}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ events }),
+      })
+      // An unread answer can keep its connection open.
+      response.body?.cancel().catch(() => {})
+      if (response.ok) {
+        seconds = SECONDS_BETWEEN
+      } else {
+        tryAgain = response.status === 408 || response.status === 429 || response.status >= 500
+        console.warn(`Veycord did not accept the events (${response.status})`)
+      }
     }
-    const response = await fetch(url, {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(3000),
-      headers: { authorization: `Bearer ${VEYCORD_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        events: [{
-          eventId: crypto.randomUUID(),
-          timestamp: new Date().toISOString(),
-          event: 'A sign-in attempt failed',
-          source: VEYCORD_APP,
-          host: VEYCORD_APP,
-          severity: 'medium',
-          outcome: 'failure',
-          attributes: { category: 'authentication', action: 'login_failed' },
-        }],
-      }),
-    })
-    if (!response.ok) console.warn(`Veycord did not accept the event (${response.status})`)
   } catch (error) {
+    tryAgain = true
     // Only the kind of error: its text could repeat a mistyped key.
     console.warn('Veycord could not be reached:', error instanceof Error ? error.name : 'unknown error')
   }
+  // The same events keep their eventId, so Veycord never counts one twice.
+  if (tryAgain) state.waiting = [...events, ...state.waiting].slice(-MOST_WAITING)
+  const timer = setTimeout(() => {
+    state.resting = false
+    if (state.waiting.length > 0) void send()
+  }, seconds * 1000)
+  // Your app may still stop whenever it wants to.
+  timer.unref?.()
 }

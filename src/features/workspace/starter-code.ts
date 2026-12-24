@@ -20,12 +20,12 @@ export function starterFiles(kind: AppKind, connection: { origin: string; key: s
     case 'nextjs': return [
       settings('.env.local', 'Add these lines. On your hosting service, add them as private environment variables. Never start their names with NEXT_PUBLIC_, which would show the key to visitors.'),
       { name: 'lib/veycord.ts', hint: 'Create this file.', code: nextFile },
-      { name: 'Your sign-in code', hint: 'Call it where a sign-in fails, on the server.', code: `import { reportFailedSignIn } from '@/lib/veycord'\n\nif (!passwordIsCorrect) {\n  await reportFailedSignIn()\n  return { error: 'Wrong email or password' }\n}\n` },
+      { name: 'Your sign-in code', hint: 'Call it where a sign-in fails, on the server. It runs after your visitor has their answer. Before Next.js 15.1 there is no after(): use await reportFailedSignIn() instead.', code: `import { after } from 'next/server'\nimport { reportFailedSignIn } from '@/lib/veycord'\n\nif (!passwordIsCorrect) {\n  after(reportFailedSignIn)\n  return { error: 'Wrong email or password' }\n}\n` },
     ]
     case 'express': return [
       settings('.env', 'Add these lines, and check that your app loads this file when it starts.'),
       { name: 'veycord.js', hint: 'Create this file. It needs Node.js 20 or newer, and "type": "module" in package.json. Without that, name it veycord.mjs and load it with await import(\'./veycord.mjs\').', code: expressFile },
-      { name: 'Your sign-in route', hint: 'Call it where a sign-in fails.', code: `import { reportFailedSignIn } from './veycord.js'\n\napp.post('/login', async (req, res) => {\n  // your own password check goes here\n  if (!passwordIsCorrect) {\n    await reportFailedSignIn()\n    return res.status(401).json({ error: 'Wrong email or password' })\n  }\n})\n` },
+      { name: 'Your sign-in route', hint: 'Call it where a sign-in fails. Leave out await, so your visitor never waits for it.', code: `import { reportFailedSignIn } from './veycord.js'\n\napp.post('/login', async (req, res) => {\n  // your own password check goes here\n  if (!passwordIsCorrect) {\n    reportFailedSignIn()\n    return res.status(401).json({ error: 'Wrong email or password' })\n  }\n})\n` },
     ]
     case 'laravel': return [
       settings('.env', 'Add these lines.'),
