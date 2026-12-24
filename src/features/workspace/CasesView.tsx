@@ -46,7 +46,7 @@ export default function CasesView({ cases, findings, drafts, onNote, selected, o
       <label className="wk-panel__label" htmlFor="case-notes">Investigation notes</label>
       <textarea id="case-notes" value={draft?.note ?? selected.note} maxLength={4000} disabled={saving || !canWrite} onChange={event => onNote(selected.id, event.target.value)} />
       {unsaved && draft && (draft.from === selected.note ? <p className="wk-panel__hint">Not saved yet.</p>
-        : <div role="status"><p className="wk-warn">Someone else changed these notes while you were writing. Saving replaces theirs, which now say:</p><pre>{selected.note || 'Nothing'}</pre>
+        : <div role="status"><p className="wk-warn">Someone else changed these notes while you were writing. Saving replaces theirs, which now say:</p><pre tabIndex={0} aria-label="Their notes">{selected.note || 'Nothing'}</pre>
           <button type="button" className="wk-link" onClick={() => onNote(selected.id, selected.note)}>Use theirs instead</button></div>)}
       <div className="wk-actions">
         <button type="button" className="wk-primary" disabled={busy || !canWrite} onClick={() => onSave(selected)}>{saving ? 'Saving…' : 'Save notes'}</button>

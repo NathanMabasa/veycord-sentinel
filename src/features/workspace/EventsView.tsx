@@ -99,7 +99,7 @@ export default function EventsView({ events, filters, wanted, range, sources, lo
         {selected.outcome && <div><dt>Outcome</dt><dd className={isBad(selected.outcome) ? 'wk-bad' : undefined}>{severityName(selected.outcome)}</dd></div>}
       </dl>
       {selected.attributes && Object.keys(selected.attributes).length > 0 && <><h3>More fields</h3><dl className="wk-fields">{Object.entries(selected.attributes).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{String(value)}</dd></div>)}</dl></>}
-      {selected.raw && <><h3>Original record</h3><pre>{selected.raw}</pre></>}
+      {selected.raw && <><h3>Original record</h3><pre tabIndex={0} aria-label="Original record">{selected.raw}</pre></>}
       <h3>Reference</h3>
       <dl className="wk-fields"><div><dt>Event ID</dt><dd>{selected.eventId}</dd></div><div><dt>Record ID</dt><dd>{selected.id}</dd></div><div><dt>Received</dt><dd>{fullTime(selected.receivedAt)}</dd></div></dl>
     </SidePanel>}
