@@ -3,7 +3,9 @@ import type { BudgetDecision, WorkspaceBudgetKind } from "./workspace-budget.js"
 import { HTTPException } from "hono/http-exception";
 import { bearerAuth } from "hono/bearer-auth";
 import { bodyLimit } from "hono/body-limit";
-import type { DataStore, EndpointStore, UptimeStore } from "./data-model.js";
+import type { DataStore, EndpointStore, FindingAlertStore, FindingEmailLevel, UptimeStore } from "./data-model.js";
+import { isLower } from './finding-alerts.js'
+import { LIVE_VERSION, type LiveSignals } from './live.js'
 import type { AiDesk, AiReply, AiStore } from './ai/desk.js'
 import type { CheckResult } from './uptime/checker.js'
 import { monitorUrl } from './uptime/address.js'
@@ -85,7 +87,7 @@ async function parseJson(c: Context): Promise<unknown> {
 }
 
 /** Set by the gateway once it has checked the membership, never read from the request. */
-type WorkspaceEnv = { Variables: { workspaceId?: string } };
+type WorkspaceEnv = { Variables: { workspaceId?: string; userId?: string } };
 
 /**
  * Single configured-operator service key for a trusted, single workspace.
@@ -103,6 +105,8 @@ export function createPrivateApi({
   endpoints,
   uptime,
   ai,
+  findingAlerts,
+  live,
   team,
   signInOrigins,
   geoConfigured = () => false,
@@ -125,6 +129,8 @@ export function createPrivateApi({
   /** Without a desk, AI is not connected on this installation and nothing can be sent anywhere. */
   ai?: { store: Pick<AiStore, 'aiOverview' | 'setAiEnabled'>; desk: AiDesk | null }
   uptime?: { store: UptimeStore; check: ((url: string, trial: boolean, workspaceId?: string) => Promise<CheckResult | null>) | null; emailAlerts: boolean }
+  findingAlerts?: { store: FindingAlertStore; emailAlerts: boolean; reductions?: { allowed: (workspaceId: string) => boolean; tell: (workspaceId: string, level: FindingEmailLevel) => void } }
+  live?: LiveSignals
   /** Refused sign-in attempts by country for the request's verified workspace (or installation, for the owner). */
   signInOrigins?: (request: Request) => Promise<{ scope: 'workspace'; countries: { country: string; failures: number }[] }>
   geoConfigured?: () => boolean
@@ -168,7 +174,7 @@ export function createPrivateApi({
       params.has("token") ||
       params.has("access_token") ||
       params.has("authorization") ||
-      (params.size > 0 && !eventSearch && !(c.req.method === "GET" && ENDPOINT_PROCESSES.test(path)))
+      (params.size > 0 && !eventSearch && !(live && c.req.method === "GET" && path === `${PREFIX}/live`) && !(c.req.method === "GET" && ENDPOINT_PROCESSES.test(path)))
     ) {
       return errorResponse(
         c,
@@ -318,10 +324,12 @@ export function createPrivateApi({
 
   app.get(`${PREFIX}/events`, rateLimit("read"), async (c) => {
     const query = parseEventQuery(new URL(c.req.url).searchParams);
+    // Read first, so an event stored in between is announced as new instead of being missed.
+    const seen = live?.now(c.get('workspaceId') ?? '');
     const result = await withStore(c, () => store.listEvents(query));
     return result instanceof Response
       ? result
-      : c.json({ data: result.data, page: { nextCursor: result.nextCursor } });
+      : c.json({ data: result.data, page: { nextCursor: result.nextCursor, ...(seen && { live: seen }) } });
   });
 
   app.get(`${PREFIX}/event-counts`, rateLimit("read"), async (c) => {
@@ -521,6 +529,49 @@ export function createPrivateApi({
     })
   }
 
+  if (live) {
+    // Not counted against the reading limit, which is for data. It has limits of its own, and the session guard applies.
+    app.get(`${PREFIX}/live`, async c => {
+      const params = new URL(c.req.url).searchParams, seen = params.get('since'), workspace = c.get('workspaceId'), person = c.get('userId')
+      if ([...params.keys()].some(name => name !== 'since') || params.getAll('since').length > 1 || (seen !== null && !LIVE_VERSION.test(seen))) throw new ValidationError()
+      if (!workspace || !person) return errorResponse(c, 403, 'ACCESS_DENIED', 'Workspace membership is required')
+      const state = await live.wait(workspace, person, seen, c.req.raw.signal)
+      if (state) return c.json({ data: state })
+      c.header('Retry-After', '30')
+      return errorResponse(c, 429, 'RATE_LIMITED', 'Too many screens are open. This one refreshes less often.')
+    })
+  }
+
+  if (findingAlerts) {
+    app.get(`${PREFIX}/finding-alerts`, rateLimit('read'), async c => {
+      const result = await withStore(c, () => findingAlerts.store.findingAlerts())
+      return result instanceof Response ? result : c.json({ data: { emailAlerts: findingAlerts.emailAlerts, ...result } })
+    })
+    app.patch(`${PREFIX}/finding-alerts`, sameOriginMutation, rateLimit('case-write'), validateContentLength, bodyLimitMiddleware, async c => {
+      if (new URL(c.req.url).search) throw new ValidationError()
+      const body = await parseJson(c)
+      if (!isRecord(body) || Object.keys(body).join() !== 'level' || !['medium', 'high', 'off'].includes(body.level as string)) throw new ValidationError()
+      const level = body.level as FindingEmailLevel
+      const before = await withStore(c, () => findingAlerts.store.findingAlerts())
+      if (before instanceof Response) return before
+      const workspace = c.get('workspaceId') ?? '', reduced = isLower(level, before.level)
+      if (reduced && findingAlerts.reductions?.allowed(workspace) === false) return errorResponse(c, 409, 'NOT_CHANGED', 'Finding emails were reduced several times in the last hour. Try again later.')
+      const result = await withStore(c, () => findingAlerts.store.setFindingEmailLevel(level))
+      if (result instanceof Response) return result
+      if (result && reduced) findingAlerts.reductions?.tell(workspace, level)
+      return result ? c.json({ data: { level } }) : errorResponse(c, 409, 'NOT_CHANGED', 'The setting was not changed. Check your administrator access and audit storage.')
+    })
+    app.post(`${PREFIX}/finding-alerts/read`, sameOriginMutation, rateLimit('read'), validateContentLength, bodyLimitMiddleware, async c => {
+      if (new URL(c.req.url).search) throw new ValidationError()
+      const body = await parseJson(c)
+      if (!isRecord(body) || Object.keys(body).join() !== 'until' || typeof body.until !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(body.until) || Number.isNaN(Date.parse(body.until))) throw new ValidationError()
+      const until = body.until
+      const result = await withStore(c, () => findingAlerts.store.readFindingAlerts(until))
+      if (result instanceof Response) return result
+      return result ? c.json({ data: { read: true } }) : errorResponse(c, 403, 'ACCESS_DENIED', 'Workspace membership is required')
+    })
+  }
+
   if (uptime) {
     const adding = new Set<string>()
     const refused = (c: Context, why: 'duplicate' | 'limit' | 'host_limit') => errorResponse(c, 409, 'UPTIME_LIMIT', { duplicate: 'This website is already in the list', limit: 'This workspace has reached its limit. Remove a website to add another.', host_limit: 'This website is already being checked as often as we allow' }[why])
@@ -699,6 +750,8 @@ export function createPrivateApi({
       (manageCollector && endpoints && (path === `${PREFIX}/endpoints` || ENDPOINT_PROCESSES.test(path) || ENDPOINT_WRITES.test(path))) ||
       (ai && (path === `${PREFIX}/ai` || AI_WRITES.test(path))) ||
       (uptime && (path === `${PREFIX}/uptime` || UPTIME_WRITES.test(path) || UPTIME_MONITOR.test(path))) ||
+      (live && path === `${PREFIX}/live`) ||
+      (findingAlerts && (path === `${PREFIX}/finding-alerts` || path === `${PREFIX}/finding-alerts/read`)) ||
       (issueInvitation && path === `${PREFIX}/invitations`) ||
       (team && TEAM_ROUTES.has(path)) ||
       new RegExp(`^${PREFIX}/cases/[^/]+/report$`).test(path) ||
@@ -716,9 +769,9 @@ export function createPrivateApi({
             ? "GET, HEAD"
             : UPTIME_MONITOR.test(path)
               ? "DELETE"
-            : UPTIME_WRITES.test(path) || AI_WRITES.test(path) || ENDPOINT_WRITES.test(path) || path === `${PREFIX}/invitations` || path === `${PREFIX}/practice-attack` || path.startsWith(`${PREFIX}/team/`)
+            : UPTIME_WRITES.test(path) || AI_WRITES.test(path) || ENDPOINT_WRITES.test(path) || path === `${PREFIX}/invitations` || path === `${PREFIX}/practice-attack` || path === `${PREFIX}/finding-alerts/read` || path.startsWith(`${PREFIX}/team/`)
               ? "POST"
-              : path === `${PREFIX}/detection-settings`
+              : path === `${PREFIX}/detection-settings` || path === `${PREFIX}/finding-alerts`
                 ? "GET, HEAD, PATCH"
               : path === `${PREFIX}/sources`
                 ? "GET, HEAD, POST"

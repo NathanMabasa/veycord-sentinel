@@ -1,9 +1,8 @@
-import { useEffect, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
 import type { SourceHealth, StoredFinding, StoreSummary, WorkspaceAnalytics } from '../../../../server/data-model'
 import type { AttackOrigins } from '../../../../server/attack-origins'
 import { ago, needsAttention, visible, type DeviceList } from '../devices'
-import { getFindingGuidance } from '../finding-guidance'
-import { usePreferences } from '../preferences'
+import { getFindingGuidance } from '../../../../server/finding-guidance'
 import { duration, isStale, lastThirtyDays, shortAddress, type Monitor, type Uptime } from '../uptime'
 import ShortTime from '../ShortTime'
 import { readable } from '../readable'
@@ -19,7 +18,6 @@ export type OverviewTarget = 'events' | 'findings' | 'cases' | 'sources' | 'upti
 type SourceState = { enabled: boolean; windowHours: number; sources: SourceHealth[] } | null
 type Watched = { key: string; name: string; text: string; state: 'bad' | 'warn' | 'ok'; open: 'uptime' | 'devices'; site?: Monitor }
 
-const AUTO_REFRESH_MS = 60_000
 const SHOWN = 5
 const RANK = { high: 3, medium: 2, low: 1 } as const
 const ORDER = { bad: 0, warn: 1, ok: 2 } as const
@@ -64,15 +62,8 @@ export default function WorkspaceOverview({ summary, findings, moreOpen, sourceH
   onFinding: (id: string) => void
   onApp: (source: string) => void
   onPick: (from: string, to: string) => void
-  onRefresh: (quiet: boolean) => void
+  onRefresh: () => void
 }) {
-  const [preferences] = usePreferences()
-  useEffect(() => {
-    if (!preferences.autoRefresh) return
-    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') onRefresh(true) }, AUTO_REFRESH_MS)
-    return () => window.clearInterval(timer)
-  }, [preferences.autoRefresh, onRefresh])
-
   const now = Date.now()
   const open = openFindings(findings)
   const sources = sourceHealth?.sources ?? []
@@ -123,7 +114,7 @@ export default function WorkspaceOverview({ summary, findings, moreOpen, sourceH
 
     <div className="wk-dash__charts">
       <section className="is-wide" aria-labelledby="wk-day"><header className="wk-head"><h2 id="wk-day">The last 24 hours</h2>
-        <span>{Object.keys(marks).length > 0 && 'Coloured bars had findings. '}{outdated ? 'Update failed. Last updated' : 'Updated'} {when(updatedAt, now)} <button type="button" className="wk-link" disabled={refreshing} onClick={() => onRefresh(false)}>Refresh</button></span></header>
+        <span>{Object.keys(marks).length > 0 && 'Coloured bars had findings. '}{outdated ? 'Update failed. Last updated' : 'Updated'} {when(updatedAt, now)} <button type="button" className="wk-link" disabled={refreshing} onClick={() => onRefresh()}>Refresh</button></span></header>
         {analytics ? eventsToday ? <EventChart buckets={analytics.buckets} to={analytics.to} name="Events in the last 24 hours" marks={marks} onPick={onPick} /> : <p className="wk-empty">No events in the last 24 hours.</p>
           : <p className="wk-empty" role={analyticsError ? 'alert' : 'status'}>{analyticsError ? 'Event activity could not be loaded. Refresh to try again.' : 'Loading event activity…'}</p>}
       </section>

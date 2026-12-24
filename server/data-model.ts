@@ -119,6 +119,21 @@ export interface UptimeStore {
   /** Marks everything up to and including this alert, so one that arrived since stays new. */
   readUptimeAlerts(newest: string): Promise<boolean>
 }
+/** One rule on one app. Later findings within six hours only raise the count. */
+export type FindingAlert = { id: string; ruleId: string; name: string; severity: 'high' | 'medium'; source: string; firstSeenAt: string; lastSeenAt: string; count: number; unread: boolean; emailedAt: string | null; emailCount: number }
+export type FindingEmailLevel = 'medium' | 'high' | 'off'
+export interface FindingAlertStore {
+  findingAlerts(): Promise<{ level: FindingEmailLevel; alerts: FindingAlert[]; unread: number }>
+  /** False when the caller is not an administrator or the audit log is full. */
+  setFindingEmailLevel(level: FindingEmailLevel): Promise<boolean>
+  readFindingAlerts(until: string): Promise<boolean>
+}
+export type FindingEmail = { workspaceId: string; id: string; ruleId: string; name: string; severity: 'high' | 'medium'; source: string; firstSeenAt: string; count: number }
+/** Works across workspaces, so it is used by the server's own schedule and never by a request. */
+export interface FindingAlertSchedule {
+  claimFindingEmails(limit: number): Promise<FindingEmail[]>
+  finishFindingEmail(email: FindingEmail, sent: number): Promise<void>
+}
 export type UptimeCheck = { workspaceId: string; monitorId: string; url: string; lease: string }
 export type UptimeEmail = { workspaceId: string; id: string; kind: UptimeAlert['kind']; host: string; outage: UptimeOutage | null; certificateExpiresAt: string | null }
 /** Used only by the timer in the application, never by a request. */

@@ -219,8 +219,8 @@ try:
 
         go(page,'Operations')
         expect(page.get_by_role('region',name='Capacity',exact=True).get_by_text('8 / 100,000',exact=True)).to_be_visible()
-        audit=page.get_by_role('region',name='Recent audit activity',exact=True)
-        for action in ['Events ingested','Case updated','Finding triaged']:
+        audit=page.get_by_role('region',name='Activity log',exact=True)
+        for action in ['Events received','Case updated','Finding status changed']:
             expect(audit.get_by_text(action,exact=True).first).to_be_visible()
         check('audit does not expose private case note text','Synthetic evidence reviewed.' not in audit.inner_text())
 

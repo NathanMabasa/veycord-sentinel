@@ -6,6 +6,7 @@ import { createGateway } from '../server/gateway.js'
 import { createVerificationMailer } from '../server/identity/email.js'
 import { createPrivateApi } from '../server/private-api.js'
 import type { CheckResult } from '../server/uptime/checker.js'
+import { findingMessage } from '../server/finding-alerts.js'
 import { uptimeMessage } from '../server/uptime/message.js'
 import { checkerUrl, createCheckerClient, createUptimeSchedule, operatorAlerts, parseCheckResult } from '../server/uptime/schedule.js'
 
@@ -176,6 +177,7 @@ test('every email links where it should and reports a failed delivery', async ()
   const cases: [() => Promise<void>, string, boolean][] = [
     [() => mailer.send(to, confirm), confirm, true], [() => mailer.sendPasswordReset(to, 'A'.repeat(24)), reset, true],
     [() => mailer.sendPasswordChanged(to), `${origin}/account`, false], [() => mailer.sendExistingAccount(to), `${origin}/account`, false],
+    [() => mailer.sendFindingAlert(to, findingMessage({ workspaceId: ID, id: ID, ruleId: 'VC-008', name: 'Repeated failed sign-ins', severity: 'high', source: 'shop', firstSeenAt: outage.startedAt, count: 2 })), `${origin}/workspace#findings`, false],
     [() => mailer.sendUptimeAlert(to, up), `${origin}/workspace`, false], [() => mailer.sendUptimeAlert(to, certificate), `${origin}/workspace`, false],
   ]
   for (const [send, link, written] of cases) {

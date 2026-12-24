@@ -11,7 +11,10 @@ import BugReportDialog from "./BugReportDialog";
 import BugReports from "./BugReports";
 import DevicesView from "./DevicesView";
 import { needsAttention, useDevices } from "./devices";
-import UptimeView, { AlertBell } from "./UptimeView";
+import UptimeView from "./UptimeView";
+import AlertBell from "./AlertBell";
+import { useFindingAlerts } from "./finding-alerts";
+import { useLive, usePaced, workKey } from "./live";
 import { useUptime } from "./uptime";
 import GetStarted from "./GetStarted";
 import { scope, send } from "./devices";
@@ -33,6 +36,8 @@ type WorkspaceView = "start" | "overview" | "coverage" | "url" | "devices" | "up
 const SEPARATE = ["start", "url", "devices", "uptime", "reports", "settings", "ai", "explain", "firewall"] as const;
 type SeparateView = typeof SEPARATE[number];
 const isSeparate = (view: WorkspaceView): view is SeparateView => (SEPARATE as readonly string[]).includes(view);
+/** Where alert emails point. */
+const FINDINGS_LINK = "#findings";
 /** These write their own heading. */
 const OWN_HEADING: WorkspaceView[] = ["start", "ai", "explain", "firewall", "devices", "uptime"];
 const TITLES: Record<WorkspaceView, string> = { start: "Get started", overview: "Dashboard", coverage: "Attack map", url: "Review a URL", devices: "Devices", uptime: "Uptime", sources: "Sources", events: "Events", findings: "Findings", cases: "Cases", reporting: "Reports", ai: "Veycord AI", explain: "Explanation", firewall: "AI Firewall", operations: "Operations", reports: "Bug reports", settings: "Settings" };
@@ -51,11 +56,12 @@ const DESCRIPTIONS: Partial<Record<WorkspaceView, string>> = {
 
 export default function WorkspacePage() {
   const [access,setAccess]=useState<Access>({mode:"loading"});
-  const [view,setView]=useState<WorkspaceView>("overview");
+  const [view,setView]=useState<WorkspaceView>(()=>window.location.hash===FINDINGS_LINK?"findings":"overview");
   const [navigationOpen,setNavigationOpen]=useState(false);
   const [newWorkspace,setNewWorkspace]=useState(false);
   const [bugRequest,setBugRequest]=useState(0);
   const [refreshRequest,setRefreshRequest]=useState(0);
+  useEffect(()=>{if(window.location.hash===FINDINGS_LINK)window.history.replaceState(window.history.state,"",window.location.pathname);},[]);
   const previousView=useRef(view);
   // An app may have been connected on Get started, whichever way someone leaves it.
   useEffect(()=>{if(previousView.current==="start"&&view!=="start")setRefreshRequest(value=>value+1);previousView.current=view;},[view]);
@@ -114,6 +120,8 @@ export default function WorkspacePage() {
   const memberOf=access.mode==="account"&&access.session?.mfa&&access.session.role?access.session.workspaceId:null;
   const {list:deviceList,refresh:refreshDevices}=useDevices(memberOf,view==="devices");
   const uptime=useUptime(memberOf,view==="uptime");
+  const live=useLive(memberOf);
+  const findingAlerts=useFindingAlerts(memberOf,usePaced(workKey(live.state?.version),10_000));
   const ai=useAiStatus(memberOf,view==="ai"||view==="firewall"?view:"");
   const [subject,setSubject]=useState<Subject|null>(null);
   const explain=(next:Subject)=>{setSubject(next);setView("explain");};
@@ -149,14 +157,14 @@ export default function WorkspacePage() {
     </aside>
     {navigationOpen&&<button className="workspace-app__scrim" type="button" aria-label="Close navigation" onClick={closeNavigation}/>}
     <div className="workspace-app__main" inert={navigationOpen}>
-      <header className="workspace-app__topbar"><div className="workspace-app__mobile-brand"><button ref={menuButton} type="button" aria-label="Open navigation" aria-expanded={navigationOpen} onClick={()=>setNavigationOpen(true)}><Menu size={20}/></button><Brand placement="site"/></div><span className="workspace-app__crumb">{session.workspaces.find(item=>item.workspaceId===session.workspaceId)?.workspaceName??"Workspace"}</span><div className="workspace-app__identity"><AlertBell uptime={uptime} workspaceId={session.workspaceId} onOpen={()=>setView("uptime")}/>{session&&<BugReportDialog page={view==="start"||view==="ai"||view==="explain"||view==="firewall"||view==="reports"||view==="settings"||view==="reporting"||view==="devices"||view==="uptime"||view==="coverage"?"other":view} workspaceId={session.workspaceId} openRequest={bugRequest}/>}{session&&<><span>{session.name}</span><b>{session.role}</b></>}<Link to="/account" aria-label="Account settings">Account</Link></div></header>
+      <header className="workspace-app__topbar"><div className="workspace-app__mobile-brand"><button ref={menuButton} type="button" aria-label="Open navigation" aria-expanded={navigationOpen} onClick={()=>setNavigationOpen(true)}><Menu size={20}/></button><Brand placement="site"/></div><span className="workspace-app__crumb">{session.workspaces.find(item=>item.workspaceId===session.workspaceId)?.workspaceName??"Workspace"}</span><div className="workspace-app__identity"><AlertBell uptime={uptime} findings={findingAlerts} workspaceId={session.workspaceId} onFindings={()=>setView("findings")} onUptime={()=>setView("uptime")}/>{session&&<BugReportDialog page={view==="start"||view==="ai"||view==="explain"||view==="firewall"||view==="reports"||view==="settings"||view==="reporting"||view==="devices"||view==="uptime"||view==="coverage"?"other":view} workspaceId={session.workspaceId} openRequest={bugRequest}/>}{session&&<><span>{session.name}</span><b>{session.role}</b></>}<Link to="/account" aria-label="Account settings">Account</Link></div></header>
       {view==="overview"?<h1 className="sr-only">{TITLES.overview}</h1>:!OWN_HEADING.includes(view)&&<section className="workspace-app__page-heading"><div>
         <h1>{TITLES[view]}</h1><p>{DESCRIPTIONS[view]}</p></div></section>}
       <div className="workspace-app__content">
         {view==="start"?<GetStarted workspaceId={session.workspaceId!} onOpen={setView}/>:view==="ai"?<AiView workspaceId={session.workspaceId!} admin={session.role==="admin"} {...ai} onOpen={setView}/>:view==="firewall"?<AiFirewallView workspaceId={session.workspaceId!} admin={session.role==="admin"} {...ai}/>:view==="explain"&&subject?<AiExplainView key={subject.id} workspaceId={session.workspaceId!} subject={subject} onBack={()=>setView(subject.kind==="case"?"cases":"findings")} onTurnOn={()=>setView("ai")} onAnswered={()=>void ai.refresh()}/>:view==="url"?<UrlReview/>:view==="devices"?<DevicesView list={deviceList} refresh={refreshDevices} role={session.role!} workspaceId={session.workspaceId!}/>:view==="uptime"?<UptimeView uptime={uptime} role={session.role!} workspaceId={session.workspaceId!}/>:view==="settings"?<SettingsView workspaceId={session.workspaceId!} role={session?.role??null} onReportBug={session?()=>setBugRequest(value=>value+1):undefined}/>:view==="reports"?(owner&&<BugReports/>):null}
         {/* Kept mounted while another page is open, so live refresh and loaded data survive a visit to Settings. */}
         <div hidden={otherPage}>
-          <PrivateWorkspace sessionAccess={{name:session.name,role:session.role!,workspaceId:session.workspaceId??undefined}} view={lastWorkspaceView.current} active={!otherPage} onNavigate={setView} uptime={uptime} devices={deviceList} refreshRequest={refreshRequest} onExplain={ai.status?.connected&&ai.status.enabled?explain:undefined}/>
+          <PrivateWorkspace sessionAccess={{name:session.name,role:session.role!,workspaceId:session.workspaceId??undefined}} view={lastWorkspaceView.current} active={!otherPage} onNavigate={setView} uptime={uptime} devices={deviceList} live={live} refreshRequest={refreshRequest} onExplain={ai.status?.connected&&ai.status.enabled?explain:undefined}/>
         </div>
       </div>
       <footer className="workspace-app__footer"><span>Only the events you choose to send are stored here.</span><a href={`${appConfig.websiteUrl}/security`}>Security and limitations</a></footer>

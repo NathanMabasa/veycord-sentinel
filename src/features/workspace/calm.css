@@ -292,3 +292,5 @@ p.wk-watch__all { color: var(--wk-muted); }
   .is-cases .wk-where { display: none; }
 }
 @media (forced-colors: active) { :is(.wk-chart__slot i, .wk-days i, .wk-bars i b, .wk-ring li i, .uptime-bars span) { forced-color-adjust: none; } }
+.wk-arrived { margin: 14px 0 0; color: #c5ced9; font-size: 14px; }
+.wk-arrived:empty { margin: 0; }

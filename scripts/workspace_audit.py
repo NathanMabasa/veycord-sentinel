@@ -61,6 +61,7 @@ class Server:
     def __init__(self, day='busy'):
         self.hold, self.held, self.colleague, self.unloaded = False, [], None, 0
         self.day, self.queries, self.broken, self.signed_out = day, [], set(), False
+        self.stored, self.work, self.waiting, self.alerts, self.level = 0, 0, [], [], 'medium'
         busy = day == 'busy'
         self.findings = [finding(3, 'VC-WEB-004', 'Many refused requests', 'low', 'www.example.test', 'website', '12 refused requests in ten minutes.', technique='T1078', hours=9),
                          finding(1, 'VC-008', 'Repeated failed sign-ins', 'high', 'shop.example.test', 'online-shop', '14 failed sign-ins for one account in 6 minutes, then one that worked.', minutes=40),
@@ -68,6 +69,7 @@ class Server:
                          finding(4, 'VC-008', 'Repeated failed sign-ins', 'high', 'shop.example.test', 'online-shop', '9 failed sign-ins.', 'resolved', days=3)] if busy else []
         self.cases = [dict(CASE)] if busy else []
         self.events = [] if day == 'empty' else [dict(item) for item in EVENTS]
+        self.audit = [{'id': key(90 + number), 'occurredAt': ago(hours=number), 'action': action, 'actor': 'user', 'resourceId': key(70 + number), 'details': {'actorId': who, **details}} for number, (action, who, details) in enumerate([('limits.updated', 'user-1', {'findingEmails': 'off', 'previous': 'medium'}), ('case.updated', 'user-gone', {})])] if busy else []
         self.latest = None if day == 'empty' else ago(days=2) if day == 'silent' else ago(seconds=40)
         self.hours = [0] * 24 if day in ('silent', 'empty') else [38, 41, 36, 30, 22, 14, 9, 7, 6, 8, 11, 19, 33, 52, 88, 61, 58, 64, 70, 66, 59, 71, 63, 47]
         self.monitors = [] if day == 'empty' else [monitor(21, 'shop.example.test', 'down' if busy else 'up'), monitor(22, 'www.example.test')]
@@ -75,6 +77,15 @@ class Server:
 
     def reply(self, route, data, status=200, **more):
         route.fulfill(status=status, content_type='application/json', body=json.dumps({'data': data, **more} if status < 400 else {'error': data}))
+
+    def version(self):
+        return f'5a5a5a5a.{self.stored}.{self.work}'
+
+    def news(self, events=0, work=0):
+        self.stored, self.work = self.stored + events, self.work + work
+        waiting, self.waiting = self.waiting, []
+        for route in waiting:
+            self.handle(route)
 
     def handle(self, route):
         request, url = route.request, urlparse(route.request.url)
@@ -85,6 +96,15 @@ class Server:
             return self.reply(route, {'code': 'AUTH_REQUIRED', 'message': 'Sign in'}, 401)
         if path in self.broken:
             return self.reply(route, {'code': 'UNAVAILABLE', 'message': 'Private storage is unavailable'}, 503)
+        if path == '/live':
+            assert request.headers.get('x-veycord-background') == '1', 'a waiting screen never keeps a sign-in alive'
+            return self.waiting.append(route) if query.get('since') == self.version() else self.reply(route, {'version': self.version(), 'events': self.stored, 'work': self.work})
+        if path == '/finding-alerts' and request.method == 'PATCH':
+            self.level = request.post_data_json['level']
+            return self.reply(route, {'level': self.level})
+        if path == '/finding-alerts/read':
+            self.alerts = []  # The server sends the newest thirty, so a read one can drop off the list.
+            return self.reply(route, {'read': True})
         if self.hold and path == '/events':
             return self.held.append(route)
         if self.colleague and request.method == 'PATCH':
@@ -103,7 +123,7 @@ class Server:
             self.queries.append((path, query))
             wanted = [item for item in self.events if query.get('q', '').lower() in json.dumps(item, ensure_ascii=False).lower() and query.get('source', item['source']) == item['source'] and query.get('severity', item['severity']) == item['severity'] and query['from'] <= item['timestamp'] <= query['to']]
             if path == '/events':
-                return self.reply(route, wanted, page={'nextCursor': None, 'from': query['from'], 'to': query['to']})
+                return self.reply(route, wanted, page={'nextCursor': None, 'from': query['from'], 'to': query['to'], 'live': self.version()})
             start, end = (datetime.fromisoformat(query[name].replace('Z', '+00:00')) for name in ('from', 'to'))
             whole = not {'q', 'source', 'severity'} & set(query) and len(wanted) == len(self.events) and self.events
             counts = self.hours if whole else [0] * 24
@@ -111,7 +131,7 @@ class Server:
                 place = (datetime.fromisoformat(item['timestamp'].replace('Z', '+00:00')) - start) / (end - start)
                 counts[min(23, int(place * 24))] += 1
             return self.reply(route, {'from': query['from'], 'to': query['to'], 'total': sum(counts), 'buckets': [{'timestamp': stamp(start + (end - start) * index / 24), 'count': count} for index, count in enumerate(counts)]})
-        fixed = {'/summary': {'eventCount': 0 if self.day == 'empty' else 21040, 'findingCount': len(self.findings) + self.unloaded, 'openCaseCount': len(self.cases), 'latestEventAt': self.latest}, '/findings': self.findings, '/cases': self.cases, '/audit': [],
+        fixed = {'/summary': {'eventCount': 0 if self.day == 'empty' else 21040, 'findingCount': len(self.findings) + self.unloaded, 'openCaseCount': len(self.cases), 'latestEventAt': self.latest}, '/findings': self.findings, '/cases': self.cases, '/audit': self.audit, '/members': [{'id': 'user-1', 'name': 'Thandi Synthetic', 'role': 'admin'}],
             '/rules': [{'id': 'VC-008', 'name': 'Repeated failed sign-ins', 'severity': 'high', 'techniqueId': 'T1110'}, {'id': 'VC-001', 'name': 'Unusual script', 'severity': 'medium', 'techniqueId': 'T1059.001'}, {'id': 'VC-009', 'name': 'New service', 'severity': 'medium', 'techniqueId': 'T1543.003'}],
             '/operations': {'limits': {'maxEvents': 1000000, 'maxEventBytes': 2000000000, 'maxCases': 1000, 'maxAuditEntries': 200000, 'retentionDays': 30}, 'usage': {'eventCount': 21040, 'eventBytes': 9000000, 'caseCount': 1, 'auditCount': 40}, 'retention': {'cutoff': ago(days=30), 'eligibleEvents': 0, 'heldEvents': 0}},
             '/source-health': {'enabled': True, 'windowHours': 24, 'sources': [] if self.day == 'empty' else [{'source': 'online-shop', 'eventsLast24Hours': 0 if self.day == 'silent' else 804, 'lastReceivedAt': None if self.day == 'silent' else self.latest, 'credentialStatus': 'active', 'credentialExpiresAt': ago(days=-60)},
@@ -119,18 +139,20 @@ class Server:
             '/analytics': {'from': ago(hours=24), 'to': ago(), 'buckets': [{'timestamp': ago(hours=24 - hour), 'count': count} for hour, count in enumerate(self.hours)], 'findingTimes': [{'timestamp': item['timestamp'], 'severity': item['severity'], 'count': 1} for item in self.findings], 'sources': [{'source': 'online-shop', 'count': 804}, {'source': 'office-login', 'count': 169}] if sum(self.hours) else [], 'severities': []},
             '/attack-origins': {'windowDays': 7, 'lookupConfigured': True, 'signInScope': 'workspace', 'countries': [{'country': 'NL', 'sourceEvents': 14, 'signInFailures': 22}, {'country': 'BR', 'sourceEvents': 9, 'signInFailures': 0}], 'other': {'sourceEvents': 2, 'signInFailures': 0, 'countries': 1}, 'unknown': {'sourceEvents': 0, 'signInFailures': 0}},
             '/endpoints': {'enabled': True, 'endpoints': self.devices}, '/uptime': {'enabled': True, 'emailAlerts': True, 'monitors': self.monitors, 'alerts': [], 'unread': 0},
-            '/detection-settings': {'failedSignInThreshold': 5},
+            '/detection-settings': {'failedSignInThreshold': 5}, '/finding-alerts': {'emailAlerts': True, 'level': self.level, 'alerts': self.alerts, 'unread': sum(item['unread'] for item in self.alerts)},
             '/ai': {'connected': True, 'enabled': True, 'limits': {'person': 25, 'workspace': 50}, 'today': {'person': 0, 'workspace': 0}, 'week': {'requests': 0, 'hidden': 0, 'removed': 0, 'answers': 0, 'falseEvidence': 0, 'unsafe': 0}, 'recent': []}}
         if path in fixed:
             return self.reply(route, fixed[path], page={'nextCursor': None})
         self.reply(route, {'code': 'UNAVAILABLE', 'message': 'Not part of this audit'}, 503)
 
-def visit(browser, server, role='admin', width=1440, height=1000):
+def visit(browser, server, role='admin', width=1440, height=1000, hurry=False):
     context = browser.new_context(viewport={'width': width, 'height': height}, reduced_motion='reduce', timezone_id=ZONE, locale='en-GB', has_touch=width < 600)
     context.route('**/api/session/v1', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps({'data': synthetic_session(role)})))
     context.route('**/api/workspace/v1/**', server.handle)
     page = context.new_page()
     page.clock.set_fixed_time(NOW)
+    if hurry:  # The gaps between refreshes pass sixty times as fast. Time limits on requests stay as they are. Set after the clock, which replaces both.
+        page.add_init_script("for (const name of ['setTimeout', 'setInterval']) { const real = window[name]; window[name] = (run, wait, ...rest) => real(run, (wait > 15000 && wait <= 30000) || wait >= 300000 ? wait / 60 : wait, ...rest) }")
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.goto(BASE + '/workspace')
     expect(page.get_by_role('navigation', name='Main navigation', include_hidden=True)).to_have_count(1, timeout=20000)
@@ -138,6 +160,7 @@ def visit(browser, server, role='admin', width=1440, height=1000):
 
 def go(page, name):
     menu = page.get_by_role('button', name='Open navigation')
+    expect(menu.or_(page.get_by_role('navigation', name='Main navigation')).first).to_be_visible()  # Either, once the page is drawn.
     if menu.is_visible():
         menu.click()
     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name=re.compile('^' + name)).click()
@@ -249,6 +272,9 @@ with sync_playwright() as play:
         inspect(page, 'settings', width)
         go(page, 'Operations')
         expect(page.get_by_role('heading', name='Capacity')).to_be_visible()
+        expect(page.get_by_text('Finding emails turned off')).to_be_visible()
+        expect(page.get_by_text('Thandi Synthetic')).to_be_visible()
+        check('the activity log names people and never shows an identifier', page.get_by_text('Someone not in the team list').is_visible() and 'user-1' not in page.locator('main').inner_text() and key(70) not in page.locator('main').inner_text())
         inspect(page, 'operations', width)
         context.close()
 
@@ -258,7 +284,7 @@ with sync_playwright() as play:
     page.locator('.wk-chart__slot').nth(14).click()
     expect(page.get_by_role('heading', level=1, name='Events')).to_be_visible()
     expect(page.get_by_role('button', name=re.compile('^Remove filter'))).to_have_count(1)
-    picked = server.queries[-1][1]
+    picked = [query for path, query in server.queries if path == '/events'][-1]  # The chart asks separately, in any order.
     check('one bar is one hour', (picked['from'], picked['to']) == (ago(hours=10), stamp(NOW - timedelta(hours=9, milliseconds=1))))
     go(page, 'Dashboard')
     page.get_by_text('Show as a list').click()
@@ -352,7 +378,8 @@ with sync_playwright() as play:
     page.get_by_role('button', name='Refresh').click()
     page.wait_for_timeout(500)
     go(page, 'Operations')
-    expect(page.get_by_text('The log could not be loaded. Refresh to try again.')).to_be_visible()
+    expect(page.get_by_text('The log could not be refreshed, so newer entries may be missing.')).to_be_visible()
+    check('an activity log that could not be refreshed keeps its entries and says so', page.get_by_text('Finding emails turned off').is_visible())
     go(page, 'Dashboard')
     server.broken = {'/summary', '/findings', '/operations', '/audit'}
     page.get_by_role('button', name='Refresh').click()
@@ -366,6 +393,79 @@ with sync_playwright() as play:
     go(page, 'Findings')
     expect(page.get_by_role('heading', name='Sign in again')).to_be_visible()
     check('a refused background check clears every list', page.get_by_text('Unusual script on a computer').count() == 0)
+    context.close()
+
+    # Nothing is clicked or reloaded here until the news is on the screen.
+    for width, height in [(1440, 900), (320, 700)]:
+        server = Server()
+        context, page = visit(browser, server, width=width, height=height)
+        go(page, 'Events')
+        expect(page.get_by_role('table', name='Matching events, newest first')).to_be_visible()
+        check('nothing is called new before anything arrives', page.get_by_text('since you opened this list').count() == 0)
+        server.news(events=3)
+        expect(page.get_by_text('3 new events since you opened this list.')).to_be_visible(timeout=15000)
+        inspect(page, 'events-arrived', width, full=False)
+        page.get_by_role('button', name='Show them').click()
+        expect(page.get_by_text('since you opened this list')).to_have_count(0)
+        server.findings.insert(0, finding(5, 'VC-006', 'Audit log cleared', 'high', 'db-01.example.test', 'accounts-server', 'A log was cleared.', technique='T1070.001', minutes=1))
+        alert = {'id': key(61), 'ruleId': 'VC-006', 'name': 'Audit log cleared', 'severity': 'high', 'source': 'accounts-server', 'firstSeenAt': ago(minutes=1), 'count': 2, 'lastSeenAt': ago(seconds=30), 'unread': True, 'emailedAt': ago(seconds=20), 'emailCount': 2}
+        server.alerts = [alert]
+        server.news(events=1, work=1)
+        page.get_by_role('button', name='Alerts, 1 new').click(timeout=15000)
+        bell = page.get_by_role('region', name='Alerts', exact=True)
+        expect(page.get_by_role('button', name='Alerts', exact=True)).to_be_visible()
+        expect(bell.get_by_text('High: Audit log cleared')).to_be_visible()
+        expect(bell.get_by_text('accounts-server, 2 findings. Emailed to 2 administrators.')).to_be_visible()
+        inspect(page, 'alerts-open', width, full=False)
+        bell.get_by_role('button', name='Open Findings').click()
+        expect(page.get_by_role('button', name='Review Audit log cleared')).to_be_visible(timeout=15000)
+        expect(page.get_by_role('button', name='Alerts', exact=True)).to_be_visible()
+        if width == 1440:
+            page.get_by_role('button', name='Settings', exact=True).click()
+            page.get_by_label('Email administrators about findings').select_option('high')
+            expect(page.get_by_text('Saved.')).to_be_visible()
+            check('the email setting is saved', server.level == 'high')
+            inspect(page, 'settings-alerts', width)
+            page.get_by_role('switch', name='Live updates').click()
+            server.findings.insert(0, finding(6, 'VC-005', 'Unapproved scheduled task creation', 'medium', 'db-01.example.test', 'accounts-server', 'A task was created.', minutes=1))
+            server.alerts = [{**alert, 'id': key(62), 'name': 'Unapproved scheduled task creation', 'lastSeenAt': ago(seconds=5), 'unread': True}]
+            server.news(work=1)
+            expect(page.get_by_role('button', name='Alerts, 1 new')).to_be_visible(timeout=20000)
+            go(page, 'Findings')
+            check('with live updates off, only the bell changes by itself', page.get_by_role('button', name='Review Unapproved scheduled task creation').count() == 0)
+        server.signed_out = True
+        server.news(work=1)
+        expect(page.get_by_role('heading', name='Sign in again')).to_be_visible(timeout=20000)
+        context.close()
+
+    server = Server()
+    context, page = visit(browser, server, hurry=True)
+    go(page, 'Cases')
+    page.get_by_role('button', name=re.compile('Repeated failed sign-ins')).first.click()
+    page.get_by_label('Investigation notes').fill('Half a sentence')
+    server.cases = [{**CASE, 'id': key(82), 'title': 'A newer case'}]
+    server.news(work=1)
+    expect(page.get_by_role('button', name='Open A newer case')).to_be_visible(timeout=30000)
+    check('news never takes away a note someone is writing', page.get_by_label('Investigation notes').input_value() == 'Half a sentence')
+    context.close()
+    server = Server()
+    context, page = visit(browser, server, hurry=True)
+    go(page, 'Findings')
+    expect(page.get_by_role('button', name='Review Unusual script on a computer')).to_be_visible()
+    server.broken = {'/findings'}
+    server.findings.insert(0, finding(7, 'VC-006', 'Audit log cleared', 'high', 'db-01.example.test', 'accounts-server', 'A log was cleared.', minutes=1))
+    with page.expect_response(lambda response: response.url.endswith('/findings') and response.status == 503):
+        server.news(work=1)
+    server.broken = set()
+    expect(page.get_by_role('button', name='Review Audit log cleared')).to_be_visible(timeout=30000)
+    check('a failed live read is tried again without more news', True)
+    context.close()
+    server = Server('quiet')
+    context, page = visit(browser, server, hurry=True)
+    expect(page.get_by_text('Nothing needs you today.')).to_be_visible()
+    server.day, server.latest, server.hours = 'silent', ago(days=2), [0] * 24
+    expect(page.get_by_text('It has gone quiet.')).to_be_visible(timeout=30000)
+    check('silence shows on an open dashboard', True)
     context.close()
 
     context, page = visit(browser, Server('empty'), 'viewer')

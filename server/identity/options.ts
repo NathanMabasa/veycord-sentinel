@@ -7,7 +7,7 @@ import type { IdentityConfig } from './config.js'
 import type { createVerificationMailer } from './email.js'
 
 type VerificationMailer = NonNullable<ReturnType<typeof createVerificationMailer>>
-type IdentityOptions = { allowSignup?: boolean; requireEmailVerification?: boolean; mailer?: VerificationMailer | null; onExistingUser?: (user: { id: string; email: string; name: string }) => Promise<void>; confirmation?: { password?: string; nonceHash: string | null; reached: boolean } }
+export type IdentityOptions = { allowSignup?: boolean; requireEmailVerification?: boolean; mailer?: VerificationMailer | null; onExistingUser?: (user: { id: string; email: string; name: string }) => Promise<void>; confirmation?: { password?: string; nonceHash: string | null; reached: boolean; decline?: boolean; declined?: boolean; invitation?: { workspace: string; invitedBy: string | null } } }
 
 /** Shared with the offline schema/bootstrap tool. Signup policy is explicit at each call site. */
 export function makeIdentity(config: IdentityConfig, pool: Pool, options: IdentityOptions = {}) {
@@ -38,7 +38,16 @@ export function makeIdentity(config: IdentityConfig, pool: Pool, options: Identi
       // because that record may have been written after the service's own check.
       const { self_service: selfService, allowed } = (await pool.query<{ self_service: boolean; allowed: boolean }>('SELECT NOT sentinel_identity.open_signup_confirmation_allowed($1,NULL) AS self_service, sentinel_identity.open_signup_confirmation_allowed($1,$2) AS allowed', [user.email, options.confirmation?.nonceHash ?? null])).rows[0]
       if (!allowed) throw new APIError('BAD_REQUEST', { message: 'Confirmation is not allowed from this browser' })
+      // Before the next line: a self-service account has no invitation, and declining must never confirm it.
+      if (options.confirmation?.decline) {
+        options.confirmation.declined = (await pool.query<{ ok: boolean }>('SELECT sentinel_identity.remove_unconfirmed_invitee($1) AS ok', [user.id])).rows[0]?.ok === true
+        throw new APIError('BAD_REQUEST', { message: 'The invitation was declined' })
+      }
       if (selfService) return
+      if (options.confirmation && !options.confirmation.password) {
+        const invitation = (await pool.query<{ workspace_name: string; invited_by: string | null }>('SELECT workspace_name,invited_by FROM sentinel_identity.pending_invitation($1)', [user.id])).rows[0]
+        if (invitation) options.confirmation.invitation = { workspace: invitation.workspace_name, invitedBy: invitation.invited_by }
+      }
       if (!options.confirmation?.password) throw new APIError('BAD_REQUEST', { code: 'PASSWORD_REQUIRED', message: 'Choose a password to confirm this account' })
       // One statement, so when the same link is used twice at once only the first password is saved.
       const updated = await pool.query(`WITH confirmed AS (UPDATE sentinel_identity."user" SET "emailVerified"=true,"updatedAt"=now() WHERE id=$2 AND NOT "emailVerified" RETURNING id)

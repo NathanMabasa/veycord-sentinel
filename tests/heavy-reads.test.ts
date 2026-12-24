@@ -35,3 +35,13 @@ test('waiting for a search ends, a full queue refuses, and a failed search gives
   await assert.rejects(gate.run('a', async () => { throw new Error('broken') }, busy), /broken/)
   assert.equal(await gate.run('a', async () => 'free again', busy), 'free again')
 })
+
+test('one workspace cannot fill the queue and leave the others without a place', async () => {
+  const gate = new HeavyReads({ total: 1, perWorkspace: 1, waiting: 8, waitMs: 1000 })
+  const first = job(), running = gate.run('a', () => first.done, busy)
+  const queued = [gate.run('a', async () => 1, busy), gate.run('a', async () => 2, busy)]
+  await assert.rejects(gate.run('a', async () => 3, busy), /busy/)
+  const other = gate.run('b', async () => 4, busy)
+  first.finish()
+  assert.deepEqual(await Promise.all([running, ...queued, other]), [undefined, 1, 2, 4])
+})

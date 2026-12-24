@@ -21,4 +21,7 @@ def use_synthetic_session(context, base, token, role='admin'):
     context.route('**/api/workspace/v1/endpoints',lambda route:route.fulfill(status=200,content_type='application/json',body=json.dumps({'data':{'enabled':False,'endpoints':[]}})))
     context.route('**/api/workspace/v1/uptime',lambda route:route.fulfill(status=200,content_type='application/json',body=json.dumps({'data':{'enabled':False,'emailAlerts':False,'monitors':[],'alerts':[],'unread':0}})))
     context.route('**/api/workspace/v1/ai',lambda route:route.fulfill(status=200,content_type='application/json',body=json.dumps({'data':{'connected':False,'enabled':False,'limits':{'person':25,'workspace':50},'today':{'person':0,'workspace':0},'week':{'requests':0,'hidden':0,'removed':0,'answers':0,'falseEvidence':0,'unsafe':0},'recent':[]}})))
+    # The operator API has neither. scripts/workspace_audit.py covers both.
+    context.route('**/api/workspace/v1/live*',lambda route:route.fulfill(status=204))
+    context.route('**/api/workspace/v1/finding-alerts',lambda route:route.fulfill(status=200,content_type='application/json',body=json.dumps({'data':{'emailAlerts':False,'level':'medium','alerts':[],'unread':0}})))
     return state

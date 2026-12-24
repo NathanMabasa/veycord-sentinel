@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { listRuleCatalog } from '../server/detections.ts';
-import { getFindingGuidance } from '../src/features/workspace/finding-guidance.ts';
+import { getFindingGuidance } from '../server/finding-guidance.ts';
 
 test('every starter finding has a plain-language explanation and actionable review steps', () => {
   for (const rule of listRuleCatalog()) {

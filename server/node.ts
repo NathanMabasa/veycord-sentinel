@@ -38,6 +38,7 @@ async function main() {
   const stop = () => {
     if(stopping)return
     stopping=true
+    gateway.prepareToClose()
     server.close(()=>{void gateway.close().finally(()=>process.exit(0))})
     // Whatever stops this process usually waits ten seconds before killing it. Closing first keeps the database tidy.
     if('closeIdleConnections' in server)server.closeIdleConnections()

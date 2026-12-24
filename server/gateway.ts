@@ -11,6 +11,8 @@ import { COLLECTOR_PREFIX } from './collector-contract.js'
 import { KevCatalog } from './kev-catalog.js'
 import { aiSettings, createAiClient } from './ai/client.js'
 import { createAiDesk } from './ai/desk.js'
+import { createFindingMailer, createLevelNotice } from './finding-alerts.js'
+import { createLiveSignals } from './live.js'
 import { checkerUrl, createCheckerClient, createUptimeSchedule, operatorAlerts } from './uptime/schedule.js'
 import { geoLookupFromEnvironment } from './geo/country-lookup.js'
 
@@ -36,6 +38,8 @@ export function createGateway(env: ServerEnvironment = process.env) {
   let collectorApp: ReturnType<typeof createCollectorApi> | undefined
   let stopKevRefresh: (() => void) | undefined
   let stopUptime: (() => Promise<void>) | undefined
+  let stopFindingEmails: (() => Promise<void>) | undefined
+  const live = createLiveSignals()
   const aiConnection = aiSettings(env)
   if (aiConnection && (!identity || env.SENTINEL_PRIVATE_ENABLED !== 'true')) throw new Error('Veycord AI requires accounts and the private workspace')
   const uptimeChecker = checkerUrl(env.SENTINEL_UPTIME_CHECKER_URL)
@@ -49,7 +53,7 @@ export function createGateway(env: ServerEnvironment = process.env) {
     const workspaceId = env.SENTINEL_WORKSPACE_ID
     const token = env.SENTINEL_API_TOKEN
     if (!connectionString || !workspaceId || !token || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(workspaceId) || !/^[A-Za-z0-9_-]{43,128}$/.test(token)) throw new Error('Private workspace configuration is incomplete')
-    store = new PostgresStore({connectionString,workspaceId,allowLocalInsecure:env.SENTINEL_ALLOW_LOCAL_DATABASE === 'true',identityEnabled:Boolean(identity),countryOf:geo.countryOf})
+    store = new PostgresStore({connectionString,workspaceId,allowLocalInsecure:env.SENTINEL_ALLOW_LOCAL_DATABASE === 'true',identityEnabled:Boolean(identity),countryOf:geo.countryOf,onChange:live.changed})
     if (operatorApiEnabled) privateApp = createPrivateApi({store,token,geoConfigured:geo.configured})
     if (env.SENTINEL_COLLECTOR_ENABLED === 'true') {
       const kevCatalog = new KevCatalog()
@@ -60,15 +64,17 @@ export function createGateway(env: ServerEnvironment = process.env) {
     const dataStore = store
     const checkWebsite = uptimeChecker ? createCheckerClient(uptimeChecker) : null
     if (checkWebsite) stopUptime = createUptimeSchedule({ store, check: checkWebsite, alert: operatorAlerts(), notify: identity?.email ? async email => (await getIdentity()).sendUptimeAlert(email) : null }).start()
+    if (identity?.email) stopFindingEmails = createFindingMailer({ store, alert: operatorAlerts(), notify: async email => (await getIdentity()).sendFindingAlert(email) }).start()
     if (identity) workspaceApp = createPrivateApi({store,token,prefix:'/api/workspace/v1',authenticate:async(c,next)=>{
       try {
         const authorization = await (await getIdentity()).authorize(c.req.raw)
         if (authorization.response) return authorization.response
         c.set('workspaceBudget', authorization.consumeBudget)
         c.set('workspaceId', authorization.workspaceId)
+        c.set('userId', authorization.userId)
         await dataStore.runInWorkspace(authorization.workspaceId, async()=>dataStore.runAsActor(authorization.userId, async()=>{await next()}))
       } catch { return identityError(503,'WORKSPACE_UNAVAILABLE','The private workspace is temporarily unavailable') }
-    },team:{list:async request=>(await getIdentity()).listTeam(request),cancelInvitation:async(request,email)=>(await getIdentity()).cancelInvitation(request,email),changeMember:async(request,id,role)=>(await getIdentity()).changeMember(request,id,role)},issueInvitation:async(request,input)=> (await getIdentity()).issueInvitation(request,input),manageCollector:async request=>(await getIdentity()).authorizeFreshWorkspaceAdmin(request),collectorEnabled:env.SENTINEL_COLLECTOR_ENABLED==='true',endpoints:{store:dataStore,enabled:env.SENTINEL_ENDPOINTS_ENABLED==='true'},uptime:{store:dataStore,check:checkWebsite,emailAlerts:Boolean(identity.email)},ai:{store:dataStore,desk:aiConnection?createAiDesk(dataStore,createAiClient(aiConnection)):null},geoConfigured:geo.configured,signInOrigins:async request=>(await getIdentity()).authFailureOrigins(request),consumeBudget:async(kind,c)=>{
+    },team:{list:async request=>(await getIdentity()).listTeam(request),cancelInvitation:async(request,email)=>(await getIdentity()).cancelInvitation(request,email),changeMember:async(request,id,role)=>(await getIdentity()).changeMember(request,id,role)},issueInvitation:async(request,input)=> (await getIdentity()).issueInvitation(request,input),manageCollector:async request=>(await getIdentity()).authorizeFreshWorkspaceAdmin(request),collectorEnabled:env.SENTINEL_COLLECTOR_ENABLED==='true',endpoints:{store:dataStore,enabled:env.SENTINEL_ENDPOINTS_ENABLED==='true'},uptime:{store:dataStore,check:checkWebsite,emailAlerts:Boolean(identity.email)},findingAlerts:{store:dataStore,emailAlerts:Boolean(identity.email),reductions:createLevelNotice(async(workspaceId,message)=>(await getIdentity()).emailFindingMessage(workspaceId,message),operatorAlerts())},live,ai:{store:dataStore,desk:aiConnection?createAiDesk(dataStore,createAiClient(aiConnection)):null},geoConfigured:geo.configured,signInOrigins:async request=>(await getIdentity()).authFailureOrigins(request),consumeBudget:async(kind,c)=>{
       const consume=c.get('workspaceBudget') as BudgetConsumer | undefined
       if(!consume)throw new Error('Verified workspace budget missing')
       return consume(kind)
@@ -106,6 +112,8 @@ export function createGateway(env: ServerEnvironment = process.env) {
       }
       return publicApp.fetch(request)
     },
-    async close() { stopKevRefresh?.(); await stopUptime?.(); await store?.close(); if(identityService) await (await identityService).close() },
+    /** First thing on shutdown: waiting screens would keep the server open, and an email started now might be sent twice. */
+    prepareToClose() { live.close(); void stopFindingEmails?.() },
+    async close() { live.close(); stopKevRefresh?.(); await stopUptime?.(); await stopFindingEmails?.(); await store?.close(); if(identityService) await (await identityService).close() },
   }
 }

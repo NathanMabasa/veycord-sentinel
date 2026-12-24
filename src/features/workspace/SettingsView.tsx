@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { appConfig } from '../../config'
 import { ArrowRight, BookOpen, Bug, KeyRound, PlugZap, UserRound, Users } from 'lucide-react'
-import FailedSignInSetting from './FailedSignInSetting'
+import FindingSettings from './FindingSettings'
 import { usePreferences, type WorkspacePreferences } from './preferences'
 
 const RANGES: [WorkspacePreferences['defaultHours'], string][] = [[1, 'Last hour'], [24, 'Last 24 hours'], [168, 'Last 7 days'], [720, 'Last 30 days']]
@@ -22,7 +22,7 @@ export default function SettingsView({ role, workspaceId, onReportBug }: { works
       </ul>
     </section>
 
-    {role === 'admin' && <FailedSignInSetting workspaceId={workspaceId} />}
+    {role === 'admin' && <FindingSettings workspaceId={workspaceId} />}
 
     <section className="settings-card" aria-labelledby="settings-display-title">
       <header><h2 id="settings-display-title">This browser</h2><p>Saved on this device only.</p></header>
@@ -33,8 +33,8 @@ export default function SettingsView({ role, workspaceId, onReportBug }: { works
         </select>
       </div>
       <div className="settings-row">
-        <div><span id="settings-refresh-label">Refresh the dashboard every minute</span><small>It pauses while the tab is hidden.</small></div>
-        <button type="button" role="switch" className="settings-switch" aria-checked={preferences.autoRefresh} aria-labelledby="settings-refresh-label" onClick={() => update({ autoRefresh: !preferences.autoRefresh })}><span /></button>
+        <div><span id="settings-live-label">Live updates</span><small>New findings, cases and figures appear by themselves. Alerts under the bell always do.</small></div>
+        <button type="button" role="switch" className="settings-switch" aria-checked={preferences.liveUpdates} aria-labelledby="settings-live-label" onClick={() => update({ liveUpdates: !preferences.liveUpdates })}><span /></button>
       </div>
       <div className="settings-row">
         <div><span id="settings-motion-label">Reduce animation</span><small>Turns off the entrance on the attack map. Your device’s reduced motion setting is always respected.</small></div>

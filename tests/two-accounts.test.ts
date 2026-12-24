@@ -82,6 +82,8 @@ test('two people who sign up separately can never read or change each other\'s d
       this.key = source.token; this.ids.source = source.id
       const sent = await data(await this.send([0, 1, 2, 3, 4].map(this.failedSignIn)), 202)
       assert.deepEqual(sent, { accepted: 5, duplicates: 0, findings: 1 })
+      // Settled here, so the emails the server sends by itself cannot change a row while two pictures are compared.
+      this.ids.findingAlert = (await admin.query("UPDATE public.finding_alerts SET email_state='skipped' WHERE workspace_id=$1 RETURNING id", [this.workspace])).rows[0].id
       this.ids.finding = (await data(await this.request('/api/workspace/v1/findings'), 200))[0].id
       this.ids.case = (await data(await this.request('/api/workspace/v1/cases', { title: this.marker, note: this.marker, findingId: this.ids.finding }), 201)).id
       this.ids.guest = `${this.name}-guest@guests.example.test`
@@ -102,11 +104,11 @@ test('two people who sign up separately can never read or change each other\'s d
     result.workspace = JSON.stringify((await admin.query('SELECT * FROM public.workspaces WHERE id=$1', [workspace])).rows)
     return result
   }
-  const reads = ['health', 'summary', 'rules', 'analytics', 'attack-origins', 'operations', 'audit', 'events', 'event-counts', 'findings', 'source-health', 'cases', 'members', 'sources', 'endpoints', 'uptime', 'detection-settings', 'team', 'ai']
+  const reads = ['health', 'summary', 'rules', 'analytics', 'attack-origins', 'operations', 'audit', 'events', 'event-counts', 'findings', 'source-health', 'cases', 'members', 'sources', 'endpoints', 'uptime', 'detection-settings', 'team', 'ai', 'finding-alerts', 'live']
 
   try {
     // A failed deployment removes the newest version's row and applies it again later.
-    await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version = 13')
+    await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version >= 13')
     await fixture.setup()
     await admin.query('TRUNCATE sentinel_identity.open_signup_daily,sentinel_identity.verification_sends')
     const alice = new Person('alice'), bob = new Person('bob')
@@ -264,6 +266,8 @@ test('two people who sign up separately can never read or change each other\'s d
       await admin.query('ALTER TABLE sentinel_identity.security_audit DISABLE TRIGGER identity_audit_capacity')
       await admin.query("INSERT INTO sentinel_identity.security_audit(action,success,occurred_at) SELECT 'sign-in.email',false,now()-make_interval(secs=>n) FROM generate_series(1,100000) n")
       await admin.query("INSERT INTO sentinel_identity.security_audit(action,success,occurred_at) VALUES('signup_invite.issued',true,now()-interval '90 days')")
+      await admin.query("INSERT INTO sentinel_identity.security_audit(action,user_id,success,occurred_at) SELECT 'revoke-other-sessions',$1,true,now()-make_interval(secs=>n) FROM generate_series(1,1500) n", [bob.ids.person])
+      await admin.query("INSERT INTO sentinel_identity.security_audit(action,user_id,success,occurred_at) SELECT 'change-password',$1,n=1500,now()-make_interval(secs=>n) FROM generate_series(1,1500) n", [alice.ids.person])
       await admin.query('ALTER TABLE sentinel_identity.security_audit ENABLE TRIGGER identity_audit_capacity')
       await admin.query('TRUNCATE sentinel_identity.open_signup_daily')
       const carol = new Person('carol')
@@ -272,6 +276,62 @@ test('two people who sign up separately can never read or change each other\'s d
       for (let pass = 0; pass < 10; pass++) await admin.query('SELECT sentinel_identity.purge_identity_retention()')
       const left = (await admin.query("SELECT count(*) FILTER (WHERE NOT success) AS refused, count(*) FILTER (WHERE action='signup_invite.issued' AND occurred_at<now()-interval '80 days') AS kept FROM sentinel_identity.security_audit")).rows[0]
       assert.ok(Number(left.refused) <= 60_000, left.refused); assert.equal(left.kept, '1')
+      assert.equal((await admin.query("SELECT count(*)::int AS count FROM sentinel_identity.security_audit WHERE action='revoke-other-sessions' AND user_id=$1", [bob.ids.person])).rows[0].count, 1000, 'one person cannot fill the log')
+      assert.equal((await admin.query("SELECT count(*)::int AS count FROM sentinel_identity.security_audit WHERE action='change-password' AND success AND user_id=$1", [alice.ids.person])).rows[0].count, 1, 'failing on purpose does not erase what worked')
+    })
+    await t.test('changing a password tells the owner by email', async () => {
+      await resetBudgets()
+      const before = mail.length
+      await admin.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now() WHERE "userId"=$1', [bob.ids.person])
+      assert.ok((await bob.request('/api/auth/change-password', { currentPassword: 'not-the-current-password', newPassword: 'x'.repeat(20) })).status >= 400)
+      assert.equal(mail.length, before, 'a refused change sends nothing')
+      assert.equal((await bob.request('/api/auth/change-password', { currentPassword: 'synthetic-password-bob', newPassword: 'synthetic-password-bob-2' })).status, 200)
+      for (let attempt = 0; attempt < 50 && mail.length === before; attempt++) await new Promise(resolve => setTimeout(resolve, 20))
+      assert.equal(mail.length, before + 1); assert.match(mail.at(-1)!.text, /password/i)
+      await admin.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now() WHERE "userId"=$1', [bob.ids.person])
+    })
+    await t.test('replaced keys do not use up the limit of working keys', async () => {
+      await resetBudgets()
+      const add = (age: string) => admin.query(`INSERT INTO public.collector_credentials(id,workspace_id,source,token_hash,created_at,expires_at,revoked_at) SELECT gen_random_uuid(),$1,'old-app',encode(sha256(gen_random_uuid()::text::bytea),'hex'),now()-interval '${age}',now()+interval '1 day',now()-interval '${age}'+interval '1 second' FROM generate_series(1,40)`, [bob.workspace])
+      const issue = () => bob.request('/api/workspace/v1/sources', { source: 'new-app', ttlHours: 24 })
+      await add('40 days'); assert.equal((await issue()).status, 201)
+      await add('1 hour'); assert.notEqual((await issue()).status, 201, 'making keys in a loop still stops')
+      await admin.query("DELETE FROM public.collector_credentials WHERE workspace_id=$1 AND source IN ('old-app','new-app')", [bob.workspace])
+    })
+    await t.test('many writes at once in one workspace leave the others working', async () => {
+      await resetBudgets()
+      const batch = (index: number) => Array.from({ length: 100 }, (_, item) => ({ ...bob.failedSignIn(0), eventId: `write-${index}-${item}`, outcome: 'success', attributes: { category: 'web' } }))
+      const flood = Array.from({ length: 10 }, (_, index) => bob.request('/api/workspace/v1/events', { events: batch(index) }))
+      const others = await Promise.all(Array.from({ length: 5 }, () => alice.request('/api/workspace/v1/summary')))
+      assert.deepEqual(others.map(response => response.status), Array(5).fill(200))
+      const statuses = (await Promise.all(flood)).map(response => response.status)
+      assert.ok(statuses.every(status => [200, 201, 202, 409, 503].includes(status)), statuses.join()); assert.ok(statuses.some(status => status < 300), statuses.join())
+    })
+    await t.test('a database that drops its connections fails the request in progress, not the application', async () => {
+      const crashes: unknown[] = []
+      const crashed = (error: unknown) => crashes.push(error)
+      process.on('uncaughtException', crashed)
+      try {
+        for (const [table, role, ask] of [
+          ['public.cases', 'sentinel_app', () => alice.request('/api/workspace/v1/cases')],
+          ['sentinel_identity.account', 'sentinel_identity_app', () => new Person('nobody').request('/api/auth/sign-in/email', { email: 'alice@strangers.example.test', password: 'synthetic-password-alice' })],
+        ] as const) {
+          await resetBudgets()
+          const holder = await admin.connect()
+          await holder.query('BEGIN'); await holder.query(`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`)
+          const answer = ask()
+          let dropped = 0
+          for (let attempt = 0; attempt < 100 && !dropped; attempt++) {
+            await new Promise(resolve => setTimeout(resolve, 20))
+            dropped = (await admin.query("SELECT count(pg_terminate_backend(pid))::int AS count FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock'", [role])).rows[0].count
+          }
+          await holder.query('ROLLBACK'); holder.release()
+          assert.ok(dropped, `${role} was waiting`); assert.ok((await answer).status >= 500, role)
+          await new Promise(resolve => setTimeout(resolve, 100))
+        }
+      } finally { process.off('uncaughtException', crashed) }
+      assert.deepEqual(crashes, [])
+      await resetBudgets(); assert.equal((await alice.request('/api/workspace/v1/cases')).status, 200)
     })
     await t.test('settings, practice and same-named sources stay inside one workspace', async () => {
       await resetBudgets()
