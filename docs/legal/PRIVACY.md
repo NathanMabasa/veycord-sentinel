@@ -1,53 +1,69 @@
 # Veycord Sentinel hosted service: Privacy notice
 
-> **DRAFT for legal review, version 2026-12-11.** This is not legal advice. Replace every `[bracketed]` item, confirm each processing location with your providers, and have the notice reviewed before the hosted service accepts real customer data. Update `TERMS_VERSION` in `server/identity/terms.ts` when this text changes.
+**Version 2026-12-24.** This notice explains how personal information is handled in the hosted Veycord Sentinel service at app.veycordsentinel.com, under the Protection of Personal Information Act 4 of 2013 (POPIA). [TO CONFIRM: lawyer's review]
 
-This notice explains how [Operator legal name] ("we") handles personal information for the hosted Veycord Sentinel service, under the Protection of Personal Information Act 4 of 2013 (POPIA).
+The service is run by **Nathan Mabasa**, an individual software developer in South Africa ("I", "me"). It is not run by a company. If a company takes over the service, account holders will be told by email first.
 
-**Information Officer:** [name], [email]. You may also complain to the Information Regulator: https://inforegulator.org.za.
+- **Responsible party and Information Officer:** Nathan Mabasa
+- **Email:** nathan@thannlab.com
+
+You may also complain to the Information Regulator: https://inforegulator.org.za.
 
 ## 1. Two kinds of data
 
-1. **Account data.** We are the responsible party for this. It covers your name, email address, organisation or team name, password hash, authenticator secret, recovery-code hashes, sign-in sessions, the Terms version you accepted and when, and security audit records of account actions.
-2. **Workspace data.** This is the security events your organisation sends. Your organisation is the responsible party and decides what is sent. We are its operator and process the data only to provide the service, under the data processing agreement.
+1. **Account data.** I am the responsible party for this. It covers your name, email address, team name, password hash, encrypted authenticator secret and recovery codes, sign-in sessions with a description of the browser you used, bug reports you send, the Terms version you accepted and when if you signed up yourself, and security records of account actions. It comes from you, or from the person who invited you.
+2. **Workspace data.** This is the security events your organisation sends, and the cases and notes your team writes. Your organisation is the responsible party and decides what is sent. I am its operator and process the data only to provide the service, as section 4 of the Terms sets out.
 
-## 2. Why we use account data
+Giving your name and email address is voluntary, but without them there can be no account.
+
+## 2. Why account data is used
 
 - To create and secure your account: email confirmation, multi-factor authentication and session management.
 - To protect the service from abuse: rate limits and bot checks.
 - To keep a record that you accepted the Terms.
-- To send service emails: confirmation links and security notices. We do not send marketing.
+- To show workspace administrators who is in their team, what they changed, and how many failed sign-ins the team's accounts had, by country.
+- To send service emails: confirmation and password links, security notices, and alerts about websites your workspace monitors. There is no marketing email.
 
-The lawful basis is performing our agreement with you, and our legitimate interest in keeping the service secure.
+The lawful basis is performing the agreement with you, and the legitimate interest in keeping the service secure. Account data is not sold.
 
-## 3. What we deliberately do not keep
+## 3. What is deliberately not kept
 
 - Sessions do not store your IP address.
+- Failed sign-ins are counted by day and country. The network address is used to look up the country and is not stored with the count.
 - Rate limits use one-way hashes of client network and email address, and delete them within about 10 minutes.
-- Passwords and recovery codes are stored only as hashes.
+- Passwords are stored only as hashes. They cannot be read back.
 
-## 4. Who processes data for us
+## 4. Who processes data for the service
 
 | Provider | Purpose | Location |
 | --- | --- | --- |
-| Rackzar | Server and database hosting | [confirm: South Africa] |
-| Cloudflare | Network protection (Tunnel), bot check (Turnstile), email delivery | Global network, including outside South Africa |
-| Cloudflare R2 | Encrypted backups | [confirm region]; outside South Africa |
+| Rackzar | Server and database hosting | South Africa |
+| Cloudflare | Network protection (Tunnel), bot check (Turnstile), email delivery, encrypted backups | Global network, including outside South Africa; backups in Western Europe |
 
-Where information is transferred outside South Africa, we rely on [POPIA section 72 basis, for example the provider's binding agreement]. Backups are encrypted before they leave our server, and the provider does not hold the key.
+Some information therefore leaves South Africa. This is needed to provide the service you signed up for, and Cloudflare is bound by its [data processing addendum](https://www.cloudflare.com/cloudflare-customer-dpa/) to protect it.
 
-## 5. How long we keep it
+## 5. How long it is kept
 
-- Self-service accounts that never confirm their email address are deleted about 24 hours after sign-up. Invited accounts that are never confirmed remain until the operator removes them.
-- Throttling records for confirmation emails hold only a one-way hash of the address and are deleted after 2 days.
-- Workspace events are kept for 30 days by default, or as your workspace's retention setting says.
-- Account data is kept while your account exists, then deleted, except security audit records, which are kept for [period] to investigate abuse.
-- Encrypted backups expire after [35] days.
+- Self-service accounts that never confirm their email address are deleted about 24 hours after sign-up. Invited accounts that are never confirmed are deleted after about 8 days, once the invitation has ended.
+- Throttling records for confirmation and password emails hold only a one-way hash of the address and are deleted after about 2 days.
+- Workspace events are kept for 30 days by default, or as your workspace's retention setting says. Events that belong to a case are kept for as long as the case.
+- Activity recorded from connected devices is kept for 14 days.
+- For monitored websites the service keeps 30 days of daily results, the last 100 outages and 90 days of alerts.
+- Failed sign-in counts are kept for 30 days and bug reports for 180 days.
+- An invitation holds the invited email address. It is deleted about a day after it expires, or 30 days after it is accepted. The workspace's activity log also shows who was invited; that address is removed when the invited person's account is deleted.
+- Cases and the workspace's own activity log are kept while the workspace exists.
+- Account data is kept while your account exists, then deleted, except security records, which are kept for up to 365 days to investigate abuse. After deletion those hold a random account number, not your name or email address.
+- Before each update the database is copied on the same server and the newest three copies are kept. Deleted data can remain in a copy until later updates replace it. These copies are not encrypted separately and stay on that server.
+- Every night an encrypted copy of the database is stored with Cloudflare in Western Europe. These copies cannot be changed or deleted for 90 days and are then removed automatically, so deleted data can remain in them until then.
 
 ## 6. Your rights
 
-You may ask for access to, correction of or deletion of your personal information, and object to processing, by emailing [Information Officer email]. For data in a workspace, we will pass your request to the organisation that controls that workspace.
+You may ask for access to, correction of or deletion of your personal information, and object to processing, by writing to the email address at the top of this notice from the address on your account.
+
+When your account is deleted, any workspace that only you use is deleted with it. A workspace that other people still use stays with them, including cases and notes you wrote there, which then show a random account number instead of your name. If you are its only administrator, you will be asked to choose another one first.
+
+For other data in a workspace, your request will be passed to the organisation that controls it.
 
 ## 7. Security incidents
 
-If personal information is compromised, we will notify the Information Regulator and the affected people as POPIA section 22 requires, and tell workspace owners without undue delay.
+If there are reasonable grounds to believe that someone unauthorised got access to personal information, the Information Regulator and the affected people will be told as POPIA section 22 requires, and workspace administrators without undue delay.

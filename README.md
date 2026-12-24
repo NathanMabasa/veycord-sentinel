@@ -44,7 +44,7 @@ The browser audits need Python Playwright/Chromium and an already running Vite s
 
 The same source can connect to your own private PostgreSQL database. It includes optional private accounts with verified TOTP/recovery and admin/analyst/viewer permissions for one configured workspace, an explicit operator service-key API, bounded ingestion/search, six deterministic rules, findings and durable cases. Visit `/workspace` after following [private setup](docs/PRIVATE-WORKSPACE.md) and [private API](docs/PRIVATE-API.md). It is disabled by default. The public demo never reads private tables. Source/schema/migrations can be published; credentials, customer records and database backups must stay private.
 
-See [private accounts and MFA](docs/IDENTITY.md) for disabled-by-default account setup and remaining production gates. Hosted signup is not enabled.
+See [private accounts and MFA](docs/IDENTITY.md) for disabled-by-default account setup and remaining production gates. The hosted pilot at app.veycordsentinel.com is run by one developer under its own [Terms](docs/legal/TERMS.md) and [Privacy notice](docs/legal/PRIVACY.md).
 
 ## WordPress plugin (alpha)
 

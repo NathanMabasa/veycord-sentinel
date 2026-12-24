@@ -32,6 +32,7 @@
     "identity:setup": "node --env-file-if-exists=.env --import tsx db/identity/setup.ts",
     "identity:operator": "node --env-file-if-exists=.env --import tsx db/identity/operator.ts",
     "identity:invite": "node --env-file-if-exists=.env --import tsx db/identity/invite.ts",
+    "identity:delete": "node --env-file-if-exists=.env --import tsx db/identity/delete-account.ts",
     "test:load": "tsx tests/load.ts",
     "test:identity": "tsx --test tests/identity.test.ts tests/two-accounts.test.ts",
     "collector:operator": "node --env-file-if-exists=.env --import tsx db/collector-operator.ts",

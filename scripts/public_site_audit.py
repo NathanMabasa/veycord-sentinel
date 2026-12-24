@@ -41,7 +41,7 @@ with sync_playwright() as p:
         check('GitHub action points to the public source', page.get_by_role('link',name='View on GitHub').first.get_attribute('href') == 'https://github.com/NathanMabasa/veycord-sentinel')
         hero_action = page.locator('.vs-hero .vs-btn--primary')
         check('homepage primary action opens the public source', hero_action.count() == 1 and hero_action.inner_text().strip() == 'View on GitHub' and hero_action.get_attribute('href') == 'https://github.com/NathanMabasa/veycord-sentinel')
-        check('the site does not offer sign-up while the hosted pilot is by invitation', page.locator('a[href*="mode=signup"]').count() == 0 and 'Sign up' not in page.locator('body').inner_text())
+        check('the site links to the hosted sign-up form', page.get_by_role('link', name='Create an account').get_attribute('href') == 'https://app.veycordsentinel.com/account?mode=signup')
         tour = page.get_by_role('tablist', name='Product steps', exact=True)
         tour.get_by_role('tab', name='Connect', exact=True).focus()
         page.keyboard.press('ArrowRight')

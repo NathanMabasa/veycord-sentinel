@@ -226,14 +226,14 @@ export function Landing() {
       </ul>
       <ProductTour />
       <section className="vs-section vs-paths" aria-labelledby="paths-title">
-        <h2 id="paths-title" className="vs-heading"><b>Your workspace, your choice.</b> Run the open-source code on your own server, or use a hosted workspace by invitation.</h2>
+        <h2 id="paths-title" className="vs-heading"><b>Your workspace, your choice.</b> Run the open-source code on your own server, or create a hosted workspace.</h2>
         <div className="vs-paths__grid">
           <article className="vs-path">
             <LayoutDashboard size={22} aria-hidden="true" />
             <h3>Hosted pilot</h3>
-            <p>New accounts at app.veycordsentinel.com are by invitation during the pilot. Email confirmation and an authenticator app protect access before any workspace data is shown.</p>
+            <p>Create a free account at app.veycordsentinel.com during the pilot. Email confirmation and an authenticator app protect access before any workspace data is shown.</p>
             <div className="vs-actions">
-              <a href={signInUrl} className="vs-btn vs-btn--ghost">Sign in <ArrowRight size={16} /></a>
+              <a href={`${signInUrl}?mode=signup`} className="vs-btn vs-btn--ghost">Create an account <ArrowRight size={16} /></a>
               <Link to="/get-started" className="vs-more">How to get started <ArrowRight size={14} aria-hidden="true" /></Link>
             </div>
           </article>
@@ -591,16 +591,16 @@ export function RoadmapPage() {
       "Containerized install, first supported sources, basic access control, audit and retention behaviors, backup and upgrade guidance.",
     ],
     [
-      "Later, gated",
-      "Optional hosted real-data workspaces",
-      "Identity, tenant isolation, privacy, deletion, cost control, operations review, and independent security evidence before any pilot.",
+      "Now, as a pilot",
+      "Optional hosted workspaces",
+      "Free accounts with separate workspaces. An independent security review and a lawyer’s review of the terms come before any paid plan.",
     ],
   ];
   return (
     <PageFrame
       eyebrow="Roadmap"
       title="A practical path, with gates."
-      lead="The roadmap prioritizes an end-to-end local workflow first. Hosted real telemetry stays behind security, privacy, and cost evidence."
+      lead="The roadmap prioritizes an end-to-end local workflow first. The hosted service stays a small, free pilot until security, privacy and cost evidence supports more."
     >
       <div className="roadmap-list">
         {phases.map(([when, title, body]) => (

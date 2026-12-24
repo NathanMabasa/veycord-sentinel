@@ -278,6 +278,60 @@ test('two people who sign up separately can never read or change each other\'s d
       assert.equal((await bob.request('/api/workspace/v1/invitations', { email: 'bob@strangers.example.test', role: 'admin' }, 'POST', alice.workspace)).status, 403)
       assert.equal((await admin.query('SELECT count(*) FROM sentinel_identity.memberships WHERE workspace_id=$1', [alice.workspace])).rows[0].count, '1')
     })
+    await t.test('deleting an account removes everything of that person and nothing of anyone else', async () => {
+      const remove = async (body: unknown, args: string[] = []) => {
+        const running = execFile(process.execPath, ['--import', 'tsx', 'db/identity/delete-account.ts', ...args], { env: env as NodeJS.ProcessEnv, timeout: 30_000 })
+        running.child.stdin!.end(JSON.stringify(body))
+        return running.then(({ stdout }) => ({ ok: true, text: stdout }), (error: { stderr: string }) => ({ ok: false, text: error.stderr }))
+      }
+      /** Every table in both schemas, so a table added later cannot be forgotten. */
+      const find = async (values: string[]) => {
+        const tables = (await admin.query("SELECT schemaname s, tablename t FROM pg_tables WHERE schemaname IN ('public','sentinel_identity')")).rows
+        assert.ok(tables.length >= 30)
+        const found: string[] = []
+        for (const { s, t: name } of tables) if ((await admin.query(`SELECT 1 FROM ${s}."${name}" x WHERE EXISTS (SELECT 1 FROM unnest($1::text[]) v WHERE strpos(lower(x::text), lower(v)) > 0) LIMIT 1`, [values])).rowCount) found.push(name)
+        return found.sort()
+      }
+      const email = 'alice@strangers.example.test'
+      const join = (role: string, active = true) => admin.query('INSERT INTO sentinel_identity.memberships(user_id,workspace_id,role,active) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,workspace_id) DO UPDATE SET role=$3,active=$4', [bob.ids.person, alice.workspace, role, active])
+      await admin.query("INSERT INTO sentinel_identity.auth_failure_origins(day,workspace_id,country,failures) VALUES(current_date,$1,'ZA',2) ON CONFLICT DO NOTHING", [alice.workspace])
+      await admin.query("INSERT INTO sentinel_identity.bug_reports(user_id,workspace_id,page,summary,details) VALUES($1,$3,'other','from alice',''),($2,$3,'other','from bob','')", [alice.ids.person, bob.ids.person, alice.workspace])
+      await admin.query('UPDATE public.cases SET assignee_id=$1 WHERE workspace_id=$2', [alice.ids.person, bob.workspace])
+      const everything = async () => Promise.all([rows(alice.workspace), rows(bob.workspace)])
+      const before = await everything()
+
+      await join('viewer')
+      const teammate = await remove({ email })
+      assert.ok(!teammate.ok && teammate.text.includes('no other administrator'), teammate.text)
+      await join('admin')
+      const shared = JSON.parse((await remove({ email })).text).workspaces
+      assert.deepEqual(shared.map((item: { deletes: boolean }) => item.deletes), [false], 'a workspace with another member is never deleted')
+      assert.equal((await remove({ email, workspaces: [alice.workspace] }, ['--apply'])).ok, false, 'an approval from before someone joined is not used')
+      await join('viewer', false)
+      assert.equal((await remove({ email: 'nobody@strangers.example.test' })).ok, false)
+      assert.equal((await remove({ email }, ['--apply'])).ok, false, 'deleting needs the workspaces from the preview')
+      await admin.query('DELETE FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2', [bob.ids.person, alice.workspace])
+      assert.deepEqual(await everything(), before, 'a preview or refusal changes nothing')
+
+      await join('viewer', false)
+      // Alice helps out in the workspace of Bob, which has to survive.
+      await admin.query("INSERT INTO sentinel_identity.memberships(user_id,workspace_id,role) VALUES($1,$2,'admin')", [alice.ids.person, bob.workspace])
+      await admin.query('INSERT INTO public.uptime_reads(workspace_id,user_id,read_at) VALUES($1,$2,now())', [bob.workspace, alice.ids.person])
+      const plan = JSON.parse((await remove({ email })).text).workspaces as { workspaceId: string; deletes: boolean }[]
+      assert.deepEqual(plan.filter(item => item.deletes).map(item => item.workspaceId), [alice.workspace])
+      const done = await remove({ email, workspaces: [alice.workspace] }, ['--apply'])
+      assert.ok(done.ok, done.text)
+      const mine = [alice.workspace, alice.ids.person, email, alice.marker]
+      assert.deepEqual(await find(mine), ['security_audit'], 'only security entries with the account number stay')
+      const after = await rows(bob.workspace)
+      for (const table of Object.keys(after)) if (!['public.audit_entries', 'public.cases', 'sentinel_identity.memberships', 'sentinel_identity.bug_reports', 'sentinel_identity.signup_invites'].includes(table)) assert.equal(after[table], before[1][table], table)
+      assert.equal(after['public.audit_entries'].split(':')[0], before[1]['public.audit_entries'].split(':')[0], 'the log of the other workspace keeps every entry')
+      assert.equal((await admin.query("SELECT workspace_id FROM sentinel_identity.bug_reports WHERE summary='from bob'")).rows[0].workspace_id, null)
+      await resetBudgets()
+      assert.equal((await bob.request('/api/workspace/v1/cases')).status, 200)
+      assert.ok([401, 403].includes((await alice.request('/api/workspace/v1/events')).status), 'a signed-in browser stops working')
+      assert.equal((await alice.send([alice.failedSignIn(900)])).status, 401, 'its keys stop working')
+    })
   } finally {
     globalThis.fetch = realFetch
     await gateway.close()
