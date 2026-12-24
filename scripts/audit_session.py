@@ -20,4 +20,5 @@ def use_synthetic_session(context, base, token, role='admin'):
     # Device routes need real accounts, which this disposable database does not have.
     context.route('**/api/workspace/v1/endpoints',lambda route:route.fulfill(status=200,content_type='application/json',body=json.dumps({'data':{'enabled':False,'endpoints':[]}})))
     context.route('**/api/workspace/v1/uptime',lambda route:route.fulfill(status=200,content_type='application/json',body=json.dumps({'data':{'enabled':False,'emailAlerts':False,'monitors':[],'alerts':[],'unread':0}})))
+    context.route('**/api/workspace/v1/ai',lambda route:route.fulfill(status=200,content_type='application/json',body=json.dumps({'data':{'connected':False,'enabled':False,'limits':{'person':25,'workspace':50},'today':{'person':0,'workspace':0},'week':{'requests':0,'hidden':0,'removed':0,'answers':0,'falseEvidence':0,'unsafe':0},'recent':[]}})))
     return state

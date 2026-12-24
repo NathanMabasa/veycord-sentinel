@@ -43,6 +43,9 @@ import { COLLECTOR_SOURCE_PATTERN } from '../collector-contract.js'
 import { endpointCondition } from '../endpoint/condition.js'
 import type { CheckResult } from '../uptime/checker.js'
 import { isCheckReason } from '../uptime/reasons.js'
+import type { AiStyle, AiTask } from '../ai/client.js'
+import type { AiClaim, AiFinish, AiOverview, AiStore } from '../ai/desk.js'
+import type { BriefingItem, CaseFacts, FactEvent, FindingFacts } from '../ai/facts.js'
 import { FAILED_SIGN_IN_WINDOW_MINUTES, failedSignInRule } from '../detections.js'
 
 const MAX_BATCH = 200
@@ -53,7 +56,7 @@ const SEVERITIES = new Set<SeverityLevel>(['high', 'medium', 'low'])
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 // Heavy tenant reads release a shared pool connection well before the pool-wide 5 s limit.
 const HEAVY_READ_STATEMENT_TIMEOUT = '1500ms'
-const DATA_TABLES = ['workspaces', 'events', 'findings', 'cases', 'audit_entries', 'collector_credentials', 'case_activity', 'endpoints', 'endpoint_enrolments', 'endpoint_credentials', 'endpoint_processes', 'uptime_monitors', 'uptime_days', 'uptime_outages', 'uptime_alerts', 'uptime_reads', 'uptime_email_days']
+const DATA_TABLES = ['workspaces', 'events', 'findings', 'cases', 'audit_entries', 'collector_credentials', 'case_activity', 'endpoints', 'endpoint_enrolments', 'endpoint_credentials', 'endpoint_processes', 'uptime_monitors', 'uptime_days', 'uptime_outages', 'uptime_alerts', 'uptime_reads', 'uptime_email_days', 'ai_settings', 'ai_requests', 'ai_days']
 
 export class StoreInputError extends Error {
   constructor(message = 'Storage input is invalid') {
@@ -346,7 +349,7 @@ export function makePoolOptions(connectionString: string, allowLocalInsecure: bo
   }
 }
 
-export class PostgresStore implements DataStore, EndpointStore, UptimeStore, UptimeSchedule {
+export class PostgresStore implements DataStore, EndpointStore, UptimeStore, UptimeSchedule, AiStore {
   private readonly pool: Pool
   private readonly defaultWorkspaceId: string
   private readonly identityEnabled: boolean
@@ -1181,6 +1184,113 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
   }
   async finishUptimeEmail(email: UptimeEmail, sent: number): Promise<void> {
     await this.withWorkspace(client => client.query('SELECT public.finish_uptime_email($1,$2,$3)', [email.workspaceId, email.id, sent]))
+  }
+
+  async aiEnabled(): Promise<boolean> {
+    return this.withWorkspace(async client => (await client.query<{ enabled: boolean }>('SELECT enabled FROM ai_settings WHERE workspace_id=$1', [this.workspaceId])).rows[0]?.enabled ?? false)
+  }
+
+  async setAiEnabled(enabled: boolean): Promise<'done' | 'denied' | 'limit'> {
+    return this.withWorkspace(async client => (await client.query<{ result: 'done' | 'denied' | 'limit' }>('SELECT public.set_ai_enabled($1,$2) AS result', [enabled, this.actorContext.getStore() ?? null])).rows[0].result)
+  }
+
+  async aiOverview(): Promise<AiOverview> {
+    return this.withWorkspace(async client => {
+      const enabled = (await client.query<{ enabled: boolean }>('SELECT enabled FROM ai_settings WHERE workspace_id=$1', [this.workspaceId])).rows[0]?.enabled ?? false
+      const today = (await client.query<AiOverview['today']>(
+        "SELECT COALESCE(sum(used) FILTER (WHERE user_id=$2),0)::int AS person, COALESCE(sum(used),0)::int AS workspace FROM ai_days WHERE workspace_id=$1 AND day=(clock_timestamp() AT TIME ZONE 'UTC')::date", [this.workspaceId, this.actorContext.getStore() ?? null])).rows[0]
+      const week = (await client.query<AiOverview['week']>(
+        `SELECT count(*)::int AS requests, COALESCE(sum(hidden),0)::int AS hidden, COALESCE(sum(removed),0)::int AS removed, count(*) FILTER (WHERE state IN ('allowed','blocked'))::int AS answers,
+                count(*) FILTER (WHERE state='blocked' AND reason='evidence')::int AS "falseEvidence", count(*) FILTER (WHERE state='blocked' AND reason<>'evidence')::int AS unsafe
+           FROM ai_requests WHERE workspace_id=$1 AND created_at > now() - interval '7 days'`, [this.workspaceId])).rows[0]
+      const recent = (await client.query<Omit<AiOverview['recent'][number], 'at'> & { created_at: Date }>(
+        `SELECT id, kind, CASE WHEN state='running' AND created_at < clock_timestamp() - interval '1 minute' THEN 'failed' ELSE state END AS state, reason, hidden, removed, created_at
+           FROM ai_requests WHERE workspace_id=$1 AND created_at > now() - interval '30 days' ORDER BY created_at DESC, id LIMIT 20`, [this.workspaceId])).rows
+      return { enabled, today, week, recent: recent.map(({ created_at, ...row }) => ({ ...row, at: created_at.toISOString() })) }
+    })
+  }
+
+  private async findingFacts(client: PoolClient, id: string): Promise<FindingFacts | null> {
+    await this.limitHeavyRead(client)
+    const row = (await client.query<{ id: string; name: string; severity: string; status: string; technique_id: string; reason: string; evidence: string[]; event_key: string; timestamp: Date; source: string; event_user: string | null; src_ip: string | null }>(
+      `SELECT f.id,f.name,f.severity,f.status,f.technique_id,f.reason,f.evidence,e.id AS event_key,e.timestamp,e.source,e.event_user,e.src_ip
+         FROM findings f JOIN events e ON e.workspace_id=f.workspace_id AND e.id=f.event_uuid WHERE f.workspace_id=$1 AND f.id=$2`, [this.workspaceId, id])).rows[0]
+    if (!row) return null
+    // The same app within 15 minutes, narrowed to the same account or address when the event named one.
+    const events = (await client.query<Omit<FactEvent, 'first' | 'last' | 'user' | 'address'> & { first: Date; last: Date; event_user: string | null; src_ip: string | null }>(
+      `SELECT * FROM (
+         SELECT event, outcome, source, host, event_user, src_ip, count(*)::int AS count, min(timestamp) AS first, max(timestamp) AS last, bool_or(id=$2) AS trigger
+           FROM events WHERE workspace_id=$1 AND source=$3 AND timestamp BETWEEN $4::timestamptz - interval '15 minutes' AND $4::timestamptz + interval '15 minutes'
+            AND (id=$2 OR ($5::text IS NULL AND $6::text IS NULL) OR event_user=$5 OR src_ip=$6)
+          GROUP BY event, outcome, source, host, event_user, src_ip
+          ORDER BY bool_or(id=$2) DESC, count(*) DESC, min(timestamp), event, outcome, host, event_user, src_ip LIMIT 8) near
+        ORDER BY first, event, outcome, host, event_user, src_ip`, [this.workspaceId, row.event_key, row.source, row.timestamp, row.event_user, row.src_ip])).rows
+    const other = row.src_ip ? (await client.query<{ events: number; people: number; apps: number }>(
+      `SELECT count(*)::int AS events, count(DISTINCT event_user)::int AS people, count(DISTINCT source)::int AS apps
+         FROM events WHERE workspace_id=$1 AND src_ip=$2 AND timestamp BETWEEN $3::timestamptz - interval '30 days' AND $3::timestamptz + interval '15 minutes'`, [this.workspaceId, row.src_ip, row.timestamp])).rows[0] : null
+    return {
+      id: row.id, name: row.name, severity: row.severity, status: row.status, techniqueId: row.technique_id, reason: row.reason, evidence: row.evidence, at: row.timestamp.toISOString(),
+      events: events.map(({ event_user, src_ip, first, last, ...item }) => ({ ...item, user: event_user, address: src_ip, first: first.toISOString(), last: last.toISOString() })),
+      sameAddress: other && row.src_ip ? { address: row.src_ip, ...other } : null,
+    }
+  }
+
+  async aiFindingFacts(id: string): Promise<FindingFacts | null> {
+    if (!isUuid(id)) throw new StoreInputError()
+    return this.withWorkspace(client => this.findingFacts(client, id))
+  }
+
+  async aiCaseFacts(id: string): Promise<CaseFacts | null> {
+    if (!isUuid(id)) throw new StoreInputError()
+    return this.withWorkspace(async client => {
+      const row = (await client.query<{ id: string; title: string; note: string; status: string; disposition: string; finding_id: string | null; created_at: Date }>(
+        'SELECT id,title,note,status,disposition,finding_id,created_at FROM cases WHERE workspace_id=$1 AND id=$2', [this.workspaceId, id])).rows[0]
+      if (!row) return null
+      // People who left stay in old notes, so former members count too.
+      const members = this.identityEnabled ? (await client.query<{ name: string }>(
+        'SELECT u.name FROM sentinel_identity.memberships m JOIN sentinel_identity."user" u ON u.id=m.user_id WHERE m.workspace_id=$1 ORDER BY u.name,u.id LIMIT 200', [this.workspaceId])).rows.map(member => member.name) : []
+      const activity = (await client.query<{ kind: string; occurred_at: Date; summary: string }>(
+        'SELECT * FROM (SELECT id,kind,occurred_at,summary FROM case_activity WHERE workspace_id=$1 AND case_id=$2 ORDER BY occurred_at DESC,id DESC LIMIT 12) latest ORDER BY occurred_at,id', [this.workspaceId, id])).rows
+      return {
+        id: row.id, title: row.title, note: row.note, status: row.status, disposition: row.disposition, createdAt: row.created_at.toISOString(), members,
+        activity: activity.map(item => ({ kind: item.kind, at: item.occurred_at.toISOString(), summary: item.summary })),
+        finding: row.finding_id ? await this.findingFacts(client, row.finding_id) : null,
+      }
+    })
+  }
+
+  async aiBriefingItems(): Promise<BriefingItem[]> {
+    return this.withWorkspace(async client => {
+      await this.limitHeavyRead(client)
+      const rows = (await client.query<Omit<BriefingItem, 'at'> & { at: Date }>(
+        `(SELECT 'finding' AS kind, f.id::text AS id, f.name::text AS title, f.severity::text AS severity, e.source::text AS source, e.timestamp AS at, false AS ongoing
+            FROM findings f JOIN events e ON e.workspace_id=f.workspace_id AND e.id=f.event_uuid WHERE f.workspace_id=$1 AND f.status<>'resolved' AND e.received_at > now() - interval '7 days'
+           ORDER BY array_position(ARRAY['high','medium','low'], f.severity::text), e.timestamp DESC, f.id LIMIT 4)
+         UNION ALL
+         (SELECT 'outage', o.id::text, m.host::text, NULL, NULL, o.started_at, o.ended_at IS NULL
+            FROM uptime_outages o JOIN uptime_monitors m ON m.workspace_id=o.workspace_id AND m.id=o.monitor_id WHERE o.workspace_id=$1 AND (o.ended_at IS NULL OR o.ended_at > now() - interval '1 day')
+           ORDER BY o.ended_at IS NULL DESC, o.started_at DESC, o.id LIMIT 2)
+         UNION ALL
+         (SELECT 'key', c.source::text, c.source::text, NULL, c.source::text, max(c.expires_at), false
+            FROM collector_credentials c WHERE c.workspace_id=$1 AND c.revoked_at IS NULL GROUP BY c.source HAVING max(c.expires_at) BETWEEN now() AND now() + interval '7 days' ORDER BY max(c.expires_at), c.source LIMIT 2)`, [this.workspaceId])).rows
+      return rows.map(row => ({ ...row, at: row.at.toISOString() }))
+    })
+  }
+
+  async savedAiAnswer(kind: AiTask, subject: string | null, style: AiStyle, hash: string): Promise<{ answer: unknown; at: string } | null> {
+    return this.withWorkspace(async client => {
+      const row = (await client.query<{ answer: unknown; created_at: Date }>(
+        "SELECT answer, created_at FROM ai_requests WHERE workspace_id=$1 AND state='allowed' AND kind=$2 AND subject_id IS NOT DISTINCT FROM $3 AND style=$4 AND facts_hash=$5 AND created_at > now() - interval '30 days' ORDER BY created_at DESC LIMIT 1", [this.workspaceId, kind, subject, style, hash])).rows[0]
+      return row ? { answer: row.answer, at: row.created_at.toISOString() } : null
+    })
+  }
+
+  async claimAiRequest(input: { id: string; kind: AiTask; subject: string | null; style: AiStyle; hash: string }): Promise<AiClaim> {
+    return this.withWorkspace(async client => (await client.query<{ result: AiClaim }>('SELECT public.claim_ai_request($1,$2,$3,$4,$5,$6) AS result', [input.id, this.actorContext.getStore() ?? null, input.kind, input.subject, input.style, input.hash])).rows[0].result)
+  }
+
+  async finishAiRequest(id: string, result: AiFinish): Promise<boolean> {
+    return this.withWorkspace(async client => (await client.query<{ kept: boolean }>('SELECT public.finish_ai_request($1,$2,$3,$4,$5,$6,$7::jsonb) AS kept', [id, this.actorContext.getStore() ?? null, result.state, result.reason, result.hidden, result.removed, result.answer && JSON.stringify(result.answer)])).rows[0].kept)
   }
 
   async caseReport(id: string): Promise<CaseReport | null> {

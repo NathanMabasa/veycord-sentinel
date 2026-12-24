@@ -67,7 +67,7 @@ This compose file is Linux-specific because it uses host networking. Do not expo
    ```
 
    The signup URL/token is written only to `.data/invitations/college-link.json`. Keep it private and do not deliver it until the HTTPS hostname and login path have been verified. Never paste it into chat, logs or tickets.
-8. Set only `SENTINEL_WORKSPACE_ID` in `.env.runtime` to the `workspaceId` in that private invitation output. Leave the generated credentials intact. `.env.runtime` already contains the required database URLs, API token, app origin, and auth settings. Build and start the app:
+8. Set only `SENTINEL_WORKSPACE_ID`, to the same value in `.env.runtime` and `.env.ops`, to the `workspaceId` in that private invitation output. Leave the generated credentials intact. `.env.runtime` already contains the required database URLs, API token, app origin, and auth settings. Build and start the app:
 
    ```sh
    docker compose -f infra/compose.production.yml build app

@@ -571,3 +571,5 @@ html:has(.site-public) { scroll-padding-top: 88px; }
   .site-public .vs-feed li { animation: none; }
   .site-public .vs-pixels__col i { transition: none; }
 }
+
+.onboarding-note a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }

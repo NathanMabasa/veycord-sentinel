@@ -17,9 +17,9 @@ Set `SENTINEL_OPEN_SIGNUP=true` in `.env.runtime` to let anyone create an accoun
 
 The identity runtime role cannot write these tables. Each step runs through a narrow `SECURITY DEFINER` function, so the runtime still cannot join or grant access to an existing workspace. Because the runtime can update user rows, a compromised runtime could still create new empty workspaces for itself. Known gaps: an existing account cannot yet accept an invitation (sign-up with an invitation for an address that already has an account fails), and an account confirmed in the moments before its sign-up record is written gets no workspace.
 
-To turn it on, run `bash scripts/enable-open-signup.sh` on the server. It asks for the Cloudflare account ID, email token and Turnstile keys (secrets are typed hidden), checks the Turnstile secret with Cloudflare, restarts the app, and puts the old settings back if the app does not return with sign-up enabled. The app deploy script then expects sign-up to match the settings file.
+To turn it on, run `bash scripts/enable-open-signup.sh` on the server. With the keys already in `.env.runtime`, add `on`; `off` closes sign-up again and leaves existing accounts and invitations working. Publish the finished pages on `main` first, because the form links to them there. The script refuses to open sign-up while a page in `docs/legal/` still has a `TO CONFIRM` item. Without an argument it asks for the Cloudflare account ID, email token and Turnstile keys (secrets are typed hidden), checks the Turnstile secret with Cloudflare, restarts the app, and puts the old settings back if the app does not return with sign-up enabled. The app deploy script then expects sign-up to match the settings file.
 
-Before enabling it for real users: email to arbitrary addresses needs Cloudflare Workers Paid (3,000 emails a month included, then $0.35 per 1,000, per [Cloudflare's pricing](https://developers.cloudflare.com/email-service/platform/pricing/)); the drafts in `docs/legal/` need legal review and their placeholders filled; and account deletion is currently an operator task. Enabling it does not change any other release gate in this document.
+Before enabling it for real users: email to arbitrary addresses needs Cloudflare Workers Paid (3,000 emails a month included, then $0.35 per 1,000, per [Cloudflare's pricing](https://developers.cloudflare.com/email-service/platform/pricing/)); the pages in `docs/legal/` must be complete, and have not been reviewed by a lawyer. Enabling it does not change any other release gate in this document.
 
 ### Cloudflare email and signup protection
 
@@ -56,7 +56,7 @@ SENTINEL_AUTH_DATABASE_URL=postgresql://sentinel_identity_app:URL_ENCODED_IDENTI
 
 The origin must exactly match the private browser address. HTTP is accepted only for explicit loopback development. Remote PostgreSQL requires verified TLS (`sslmode=verify-full`); remote app origins require HTTPS. No cloud provisioning is needed for local development. Connection URLs support only `sslmode`; arbitrary driver query overrides (including host/user/TLS/pool options) and duplicates are rejected. Administrator tools additionally set a controlled search path for identity setup. Custom provider parameters need an explicit reviewed implementation.
 
-Stop private app traffic during a schema upgrade and run `npm run db:migrate` and `npm run identity:setup` with administrator configuration. The current migrations add tenant-aware collector credential lookup and the identity schema, including one-time invitations and workspace labels. Later migrations are described below; version 12 is current. Migrations run transactionally and reject unknown/newer or noncontiguous versions. Upgrading existing installations preserves accounts, factors and memberships. A restricted `sentinel_identity_app` role can redeem an emailed invitation and issue a workspace-admin-approved invitation only through narrow security-definer functions; it cannot grant memberships directly or access telemetry. The telemetry role receives schema-name resolution plus read access to only user IDs and names for case attribution/display; it cannot read email, password hashes or MFA secrets. The web process never runs migrations.
+Stop private app traffic during a schema upgrade and run `npm run db:migrate` and `npm run identity:setup` with administrator configuration. The current migrations add tenant-aware collector credential lookup and the identity schema, including one-time invitations and workspace labels. Later migrations are described below; version 13 is current. Migrations run transactionally and reject unknown/newer or noncontiguous versions. Upgrading existing installations preserves accounts, factors and memberships. A restricted `sentinel_identity_app` role can redeem an emailed invitation and issue a workspace-admin-approved invitation only through narrow security-definer functions; it cannot grant memberships directly or access telemetry. The telemetry role receives schema-name resolution plus read access to only user IDs and names for case attribution/display; it cannot read email, password hashes or MFA secrets. The web process never runs migrations.
 
 ### Optional pilot settings
 
@@ -149,6 +149,18 @@ npm run identity:operator -- reset-password
 An explicit `"resetMfa":true` also removes the lost factor and revokes sessions; the user must enroll again before accessing data. Treat this as a privileged recovery procedure with identity verification by the operator. If email delivery is not configured or the account cannot receive mail, use this operator path instead of self-service reset.
 
 To change/revoke membership, use email, role and boolean active in the private input and run `npm run identity:operator -- membership`. This revokes the user's sessions. The operator command refuses to remove or downgrade the last active administrator and rejects missing memberships. Keep a documented recovery operator; a role label alone does not prove a usable recovery path.
+
+### Delete an account
+
+When someone asks for their account to be deleted, first check that the request came from the address on the account (reply to that address and wait for an answer). Then run this on the server:
+
+```sh
+bash scripts/delete-account.sh
+```
+
+It asks for the email address, shows what would go, and deletes only after the address is typed again. The account goes with its sessions, factors, bug reports and pending invitations. A workspace is deleted only when nobody else has access to it. One that others use stays, and the tool refuses if the person is its only administrator, or if the workspace is the one configured for the installation. If the list of workspaces to delete is different from the one in the preview, nothing is deleted. Everything happens in one transaction.
+
+What remains: security audit entries with the random account number (up to 365 days), the same number on cases, notes and log entries in shared workspaces, and backups until they expire. Other workspaces that once invited the address keep the log entry without the address. Keep the request emails: after restoring a backup, repeat every deletion made since that backup.
 
 ## Bounds and remaining gates
 

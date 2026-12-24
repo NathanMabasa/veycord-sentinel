@@ -4,6 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import { bearerAuth } from "hono/bearer-auth";
 import { bodyLimit } from "hono/body-limit";
 import type { DataStore, EndpointStore, UptimeStore } from "./data-model.js";
+import type { AiDesk, AiReply, AiStore } from './ai/desk.js'
 import type { CheckResult } from './uptime/checker.js'
 import { monitorUrl } from './uptime/address.js'
 import { CHECK_REASONS } from './uptime/reasons.js'
@@ -100,6 +101,7 @@ export function createPrivateApi({
   collectorEnabled = false,
   endpoints,
   uptime,
+  ai,
   team,
   signInOrigins,
   geoConfigured = () => false,
@@ -119,6 +121,8 @@ export function createPrivateApi({
     cancelInvitation: (request: Request, email: string) => Promise<boolean | null>
     changeMember: (request: Request, memberId: string, role: 'admin' | 'analyst' | 'viewer' | 'removed') => Promise<boolean | null>
   }
+  /** Without a desk, AI is not connected on this installation and nothing can be sent anywhere. */
+  ai?: { store: Pick<AiStore, 'aiOverview' | 'setAiEnabled'>; desk: AiDesk | null }
   uptime?: { store: UptimeStore; check: ((url: string, trial: boolean, workspaceId?: string) => Promise<CheckResult | null>) | null; emailAlerts: boolean }
   /** Refused sign-in attempts by country for the request's verified workspace (or installation, for the owner). */
   signInOrigins?: (request: Request) => Promise<{ scope: 'workspace'; countries: { country: string; failures: number }[] }>
@@ -128,6 +132,7 @@ export function createPrivateApi({
   const PREFIX = prefix;
   const ENDPOINT_PROCESSES = new RegExp(`^${PREFIX}/endpoints/[^/]+/processes$`);
   const TEAM_ROUTES = new Set([`${PREFIX}/team`, `${PREFIX}/team/invitations/cancel`, `${PREFIX}/team/members`]);
+  const AI_WRITES = new RegExp(`^${PREFIX}/ai/(?:switch|briefing|(?:findings|cases)/[^/]+)$`);
   const UPTIME_WRITES = new RegExp(`^${PREFIX}/uptime/(?:monitors|alerts/read)$`);
   const UPTIME_MONITOR = new RegExp(`^${PREFIX}/uptime/monitors/[^/]+$`);
   const ENDPOINT_WRITES = new RegExp(`^${PREFIX}/endpoints/(?:enrolments|[^/]+/(?:approve|revoke))$`);
@@ -448,6 +453,65 @@ export function createPrivateApi({
     })
   }
 
+  if (ai) {
+    const answered = (c: Context, reply: AiReply) => {
+      switch (reply.kind) {
+        case 'answer': return c.json({ data: { answer: reply.answer, evidence: reply.evidence, at: reply.at } })
+        case 'quiet': return c.json({ data: { quiet: true } })
+        case 'missing': return errorResponse(c, 404, 'NOT_FOUND', 'This item was not found')
+        case 'blocked': return errorResponse(c, 409, 'AI_BLOCKED', { evidence: 'The AI Firewall stopped this answer because the evidence did not back it.', unsafe: 'The AI Firewall stopped this answer because it held something unsafe.', shape: 'The AI Firewall stopped this answer because it was not in the expected form.' }[reply.reason])
+        case 'off': case 'stopped': return errorResponse(c, 409, 'AI_OFF', 'Veycord AI is off for this workspace')
+        case 'busy': return errorResponse(c, 429, 'AI_BUSY', 'Another answer is being written. Try again in a moment.')
+        case 'person_limit': return errorResponse(c, 429, 'AI_LIMIT', 'You have used your AI answers for today. They start again at 02:00 South African time.')
+        case 'workspace_limit': return errorResponse(c, 429, 'AI_LIMIT', 'This workspace has used its AI answers for today. They start again at 02:00 South African time.')
+        case 'service_limit': return errorResponse(c, 429, 'AI_LIMIT', 'Veycord AI has reached its limit for today. It starts again at 02:00 South African time.')
+        case 'denied': return errorResponse(c, 403, 'ACCESS_DENIED', 'Workspace membership is required')
+        default: return errorResponse(c, 503, 'AI_UNAVAILABLE', 'Veycord AI could not answer right now. Your monitoring is not affected.')
+      }
+    }
+    /** Fixed choices only: no field anywhere takes a question or instructions from a person. */
+    const choices = async (c: Context, asks: readonly string[]) => {
+      if (new URL(c.req.url).search) throw new ValidationError()
+      const body = await parseJson(c)
+      if (!isRecord(body) || Object.keys(body).sort().join() !== (asks.length ? 'ask,style' : 'style') || (body.style !== 'plain' && body.style !== 'technical') || (asks.length && !asks.includes(body.ask as string))) throw new ValidationError()
+      return { style: body.style as 'plain' | 'technical', ask: body.ask as 'explain' | 'spread' | 'gaps' | 'report' }
+    }
+    const itemId = (c: Context) => { const id = c.req.param('id'); if (!id || !isUuid(id)) throw new ValidationError(); return id }
+    const run = async (c: Context, ask: (desk: AiDesk) => Promise<AiReply>) => {
+      const desk = ai.desk
+      if (!desk) return errorResponse(c, 503, 'AI_NOT_CONNECTED', 'Veycord AI is not connected on this installation')
+      const reply = await withStore(c, () => ask(desk))
+      return reply instanceof Response ? reply : answered(c, reply)
+    }
+    app.get(`${PREFIX}/ai`, rateLimit('read'), async c => {
+      const result = await withStore(c, () => ai.store.aiOverview())
+      return result instanceof Response ? result : c.json({ data: { connected: ai.desk !== null, limits: { person: 25, workspace: 50 }, ...result } })
+    })
+    app.post(`${PREFIX}/ai/switch`, sameOriginMutation, rateLimit('case-write'), validateContentLength, bodyLimitMiddleware, async c => {
+      if (new URL(c.req.url).search) throw new ValidationError()
+      const body = await parseJson(c)
+      if (!isRecord(body) || Object.keys(body).join() !== 'enabled' || typeof body.enabled !== 'boolean') throw new ValidationError()
+      const enabled = body.enabled
+      if (enabled && !ai.desk) return errorResponse(c, 503, 'AI_NOT_CONNECTED', 'Veycord AI is not connected on this installation')
+      const result = await withStore(c, () => ai.store.setAiEnabled(enabled))
+      if (result instanceof Response) return result
+      if (result === 'denied') return errorResponse(c, 403, 'ACCESS_DENIED', 'Only administrators can turn AI on or off')
+      return result === 'done' ? c.json({ data: { enabled } }) : errorResponse(c, 409, 'AUDIT_FULL', 'The activity log of this workspace is full, so this cannot be recorded')
+    })
+    app.post(`${PREFIX}/ai/briefing`, sameOriginMutation, rateLimit('case-write'), validateContentLength, bodyLimitMiddleware, async c => {
+      const { style } = await choices(c, [])
+      return run(c, desk => desk.briefing(style))
+    })
+    app.post(`${PREFIX}/ai/findings/:id`, sameOriginMutation, rateLimit('case-write'), validateContentLength, bodyLimitMiddleware, async c => {
+      const id = itemId(c), { ask, style } = await choices(c, ['explain', 'spread', 'gaps', 'report'])
+      return run(c, desk => desk.finding(id, ask, style))
+    })
+    app.post(`${PREFIX}/ai/cases/:id`, sameOriginMutation, rateLimit('case-write'), validateContentLength, bodyLimitMiddleware, async c => {
+      const id = itemId(c), { style } = await choices(c, [])
+      return run(c, desk => desk.case(id, style))
+    })
+  }
+
   if (uptime) {
     const adding = new Set<string>()
     const refused = (c: Context, why: 'duplicate' | 'limit' | 'host_limit') => errorResponse(c, 409, 'UPTIME_LIMIT', { duplicate: 'This website is already in the list', limit: 'This workspace has reached its limit. Remove a website to add another.', host_limit: 'This website is already being checked as often as we allow' }[why])
@@ -623,6 +687,7 @@ export function createPrivateApi({
       (manageCollector && (path === `${PREFIX}/practice-attack` || path === `${PREFIX}/detection-settings`)) ||
       (manageCollector && (path === `${PREFIX}/sources` || new RegExp(`^${PREFIX}/sources/[^/]+$`).test(path))) ||
       (manageCollector && endpoints && (path === `${PREFIX}/endpoints` || ENDPOINT_PROCESSES.test(path) || ENDPOINT_WRITES.test(path))) ||
+      (ai && (path === `${PREFIX}/ai` || AI_WRITES.test(path))) ||
       (uptime && (path === `${PREFIX}/uptime` || UPTIME_WRITES.test(path) || UPTIME_MONITOR.test(path))) ||
       (issueInvitation && path === `${PREFIX}/invitations`) ||
       (team && TEAM_ROUTES.has(path)) ||
@@ -641,7 +706,7 @@ export function createPrivateApi({
             ? "GET, HEAD"
             : UPTIME_MONITOR.test(path)
               ? "DELETE"
-            : UPTIME_WRITES.test(path) || ENDPOINT_WRITES.test(path) || path === `${PREFIX}/invitations` || path === `${PREFIX}/practice-attack` || path.startsWith(`${PREFIX}/team/`)
+            : UPTIME_WRITES.test(path) || AI_WRITES.test(path) || ENDPOINT_WRITES.test(path) || path === `${PREFIX}/invitations` || path === `${PREFIX}/practice-attack` || path.startsWith(`${PREFIX}/team/`)
               ? "POST"
               : path === `${PREFIX}/detection-settings`
                 ? "GET, HEAD, PATCH"

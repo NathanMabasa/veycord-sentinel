@@ -14,12 +14,12 @@ const UNREACHABLE = 'The server could not be reached. Check your connection and 
 /** Shorter than the time between refreshes. Otherwise the next one starts first and hides that a server has stopped answering. */
 const READ_TIMEOUT_MS = 10_000
 
-export async function send<T>(url: string, init: RequestInit, fallback: string): Promise<Reply<T>> {
+export async function send<T>(url: string, init: RequestInit, fallback: string, timeout = init.method ? 15_000 : READ_TIMEOUT_MS): Promise<Reply<T>> {
   try {
-    const response = await fetch(url, { ...init, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(init.method ? 15_000 : READ_TIMEOUT_MS) })
+    const response = await fetch(url, { ...init, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(timeout) })
     const body = await response.json().catch(() => null) as { data?: T; page?: { nextCursor: string | null; from: string; to: string }; error?: { code?: string; message?: string } } | null
     if (response.ok && body && 'data' in body) return { ok: true, data: body.data as T, page: body.page }
-    return { ok: false, code: body?.error?.code ?? '', message: response.status === 429 ? 'Too many requests. Wait a minute, then try again.' : body?.error?.message ?? fallback }
+    return { ok: false, code: body?.error?.code ?? '', message: response.status === 429 && !body?.error?.code?.startsWith('AI_') ? 'Too many requests. Wait a minute, then try again.' : body?.error?.message ?? fallback }
   } catch { return { ok: false, code: '', message: UNREACHABLE } }
 }
 export const scope = (workspaceId: string) => ({ Accept: 'application/json', 'x-veycord-workspace-id': workspaceId })

@@ -2,6 +2,8 @@
 
 ## Status
 
+Built as Veycord AI and the AI Firewall; see D-057 in [[../07-Decisions/Decision Register]]. The rest of this note is the original plan, kept for its reasoning.
+
 Proposed product plan, recorded 2026-11-09. The owner asked to plan an in-app assistant separately from using OpenCode as a development tool. No model, provider, inference location, API, or AI feature has been selected or implemented.
 
 ## Product job

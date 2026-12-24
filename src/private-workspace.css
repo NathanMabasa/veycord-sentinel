@@ -159,7 +159,7 @@
   padding: 34px clamp(20px, 5vw, 56px);
   border: 1px solid var(--pw-line);
   border-radius: 8px;
-  background: #111923;
+  background: #0d151f;
   text-align: center;
 }
 .private-workspace__empty-symbol { width: 54px; height: 54px; margin: 0 auto 16px; }
@@ -690,7 +690,6 @@
 
 /* Keep overview and workspace labels in sentence case. */
 .private-workspace__eyebrow { font-size:12px; font-weight:560; letter-spacing:.025em; text-transform:none; }
-.workspace-app__nav-label { font-size:11px; font-weight:550; letter-spacing:.025em; text-transform:none; }
 .workspace-app__eyebrow { font-size:12px; font-weight:550; letter-spacing:.04em; text-transform:none; }
 @media(max-width:900px) { .private-workspace__overview-priority,.private-workspace__overview-detail { grid-template-columns:minmax(0,1fr); } }
 @media(max-width:680px) {
@@ -703,7 +702,7 @@
 .workspace-app__content .private-workspace__overview-priority > .private-workspace__section {
   padding:24px 25px;
   border-color:#2b3948;
-  background:#111923;
+  background:#0d151f;
 }
 .workspace-app__content .private-workspace__attention {
   border-top:2px solid #a65d32;
@@ -756,7 +755,7 @@
   padding:14px 16px;
   border:1px solid #2b3948;
   border-radius:5px;
-  background:#101923;
+  background:#0d151f;
   color:inherit;
   font:inherit;
   text-align:left;
@@ -778,7 +777,7 @@
 .private-workspace__overview-counts > button small { color:#8493a5; font-size:11px; }
 .workspace-app__content .private-workspace__overview-detail > .private-workspace__section {
   border-color:#2b3948;
-  background:#101720;
+  background:#0d151f;
 }
 .workspace-app__content .private-workspace__recent-cases > ul > li {
   border-color:#293746;
@@ -823,19 +822,19 @@
 }
 
 /* Workspace views share the overview's SIEM panel language: flat surfaces, compact headings, dense tables. */
-.workspace-app__content .private-workspace__section { padding: 18px 20px; border-color: rgba(148, 163, 184, .16); border-radius: 14px; background: #111923; }
+.workspace-app__content .private-workspace__section { padding: 18px 20px; border-color: rgba(148, 163, 184, .16); border-radius: 14px; background: #0d151f; }
 .workspace-app__content .private-workspace__section-heading h2 { font-size: 17px; letter-spacing: -.01em; }
 .workspace-app__content .private-workspace__section-heading p:last-child { color: #95a3b4; font-size: 13px; }
 .workspace-app__content .private-workspace__table-wrap { border-color: rgba(148, 163, 184, .16); border-radius: 10px; }
 .workspace-app__content .private-workspace__table th { padding: 8px 12px; border-bottom: 1px solid rgba(148, 163, 184, .16); background: #0d141c; color: #95a3b4; font-size: 11.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
 .workspace-app__content .private-workspace__table td { padding: 9px 12px; border-bottom: 1px solid rgba(148, 163, 184, .08); font-size: 13.5px; vertical-align: middle; }
 .workspace-app__content .private-workspace__table tbody tr:hover td { background: rgba(255, 255, 255, .025); }
-.workspace-app__content .private-workspace__search { border-radius: 10px; background: #0a1016; }
+.workspace-app__content .private-workspace__search { border-radius: 10px; background: #080d14; }
 .workspace-app__content .private-workspace__search:focus-within { border-color: #ff9a5e; }
 .workspace-app__content .private-workspace__button { border-radius: 9px; }
 .workspace-app__content .private-workspace__empty { border-radius: 14px; }
 
-.private-workspace__segmented { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid rgba(148, 163, 184, .16); border-radius: 10px; background: #0a1016; }
+.private-workspace__segmented { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid rgba(148, 163, 184, .16); border-radius: 10px; background: #080d14; }
 .private-workspace__segmented button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: #bdc7d4; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .private-workspace__segmented button span { color: #8a98aa; font-variant-numeric: tabular-nums; font-weight: 500; }
 .private-workspace__segmented button[aria-pressed="true"] { background: #2a1a10; color: #ffd2b5; }

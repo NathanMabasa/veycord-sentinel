@@ -39,10 +39,28 @@ def turnstile_secret_accepted(secret):
         errors = json.load(response).get('error-codes', [])
     return 'invalid-input-secret' not in errors and 'missing-input-secret' not in errors
 
+def switch(text, on):
+    """Turn sign-up on or off with the keys already in the file. The keys are checked but never shown."""
+    if on:
+        found = dict(line.split('=', 1) for line in text.splitlines() if '=' in line and not line.startswith('#'))
+        value = lambda name: found.get(name, '').strip().strip('\'"')
+        for name, label, _, _ in FIELDS:
+            if not validate(name, value(name)):
+                raise SystemExit(f'A setting is missing: {label}. Nothing was changed.')
+        if not value('SENTINEL_EMAIL_FROM').endswith('@veycordsentinel.com'):
+            raise SystemExit('A setting is missing: the sender address. Nothing was changed.')
+        return merge(text, {'SENTINEL_OPEN_SIGNUP': 'true'})
+    # The app refuses to start with a daily limit while sign-up is closed, so the limit goes too.
+    text = '\n'.join(line for line in text.splitlines() if line.split('=', 1)[0].strip() != 'SENTINEL_OPEN_SIGNUP_DAILY_LIMIT')
+    return merge(text, {'SENTINEL_OPEN_SIGNUP': 'false'})
+
 def main():
     path = Path(sys.argv[1])
     if path.is_symlink() or not path.is_file():
         raise SystemExit('The runtime settings file is missing. Nothing was changed.')
+    if len(sys.argv) > 2:
+        write(path, switch(path.read_text(), {'on': True, 'off': False}[sys.argv[2]]))
+        return
     values = {}
     for name, label, hidden, _ in FIELDS:
         value = (getpass.getpass if hidden else input)(f'{label}: ').strip()

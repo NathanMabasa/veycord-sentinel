@@ -157,6 +157,19 @@ async function expireProcessActivity(adminPool: Pool, workspaceId: string): Prom
   } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error } finally { client.release() }
 }
 
+/** AI answers live 30 days, also when nobody uses AI any more. Daily counts are needed for one day only. */
+async function expireAiAnswers(adminPool: Pool, workspaceId: string): Promise<void> {
+  const client = await adminPool.connect()
+  try {
+    if (!apply || !(await client.query<{ present: boolean }>("SELECT to_regclass('public.ai_requests') IS NOT NULL AS present")).rows[0].present) return
+    await client.query('BEGIN')
+    await client.query("SELECT set_config('app.workspace_id', $1, true)", [workspaceId])
+    await client.query("DELETE FROM ai_requests WHERE workspace_id = $1 AND created_at < now() - interval '30 days'", [workspaceId])
+    await client.query("DELETE FROM ai_days WHERE workspace_id = $1 AND day < (now() AT TIME ZONE 'UTC')::date - 7", [workspaceId])
+    await client.query('COMMIT')
+  } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error } finally { client.release() }
+}
+
 try {
   const workspaceIds = await listWorkspaces(pool)
   if (workspaceIds.length === 0) throw new Error('No workspaces were found')
@@ -168,8 +181,16 @@ try {
   for (const workspaceId of workspaceIds) {
     try { processRecords += await expireProcessActivity(pool, workspaceId) } catch { failedProcessPurges += 1 }
   }
+  let failedAiPurges = 0
+  for (const workspaceId of workspaceIds) {
+    try { await expireAiAnswers(pool, workspaceId) } catch { failedAiPurges += 1 }
+  }
   const failedWorkspaces = workspaces.filter((workspace) => 'error' in workspace).length
   process.stdout.write(`${JSON.stringify({ mode: apply ? 'applied' : 'dry-run', maxDeletesPerRun: DELETE_BATCH * MAX_BATCHES_PER_RUN, failedWorkspaces, eligibleProcessRecords: apply ? undefined : processRecords, deletedProcessRecords: apply ? processRecords : 0, failedProcessPurges, workspaces })}\n`)
+  if (failedAiPurges > 0) {
+    process.stderr.write(`AI answer clean-up failed for ${failedAiPurges} workspace(s)\n`)
+    process.exitCode = 1
+  }
   if (failedProcessPurges > 0) {
     process.stderr.write(`Process activity clean-up failed for ${failedProcessPurges} workspace(s)\n`)
     process.exitCode = 1

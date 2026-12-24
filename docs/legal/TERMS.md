@@ -1,51 +1,74 @@
 # Veycord Sentinel hosted service: Terms of use
 
-> **DRAFT for legal review, version 2026-12-11.** This is not legal advice and has not been reviewed by a lawyer. Replace every `[bracketed]` item and have a South African attorney review it before the hosted service accepts real customer data. When the text changes, change `TERMS_VERSION` in `server/identity/terms.ts` so new sign-ups record the new version.
+**Version 2026-12-24.** These terms are written in plain language. [TO CONFIRM: lawyer's review]
 
-These terms apply to the hosted Veycord Sentinel service at app.veycordsentinel.com, operated by [Operator legal name], [registration number], [registered address] ("we"). They do not apply to copies of the open-source software you run yourself; those are covered by the software licence in the repository.
+> **Please read section 9 before you sign up.** It limits what you can claim if the service fails or misses an attack.
+
+These terms apply to the hosted Veycord Sentinel service at app.veycordsentinel.com. It is run by **Nathan Mabasa**, an individual software developer in South Africa ("I", "me"), and not by a company. Email: nathan@thannlab.com.
+
+They do not apply to copies of the open-source software you run yourself; those are covered by the software licence in the repository.
 
 ## 1. The service
 
-Veycord Sentinel lets your organisation send security events from systems you control, review them, and investigate findings. The hosted service is an early pilot. It may change, have outages or be withdrawn. We do not promise that it will detect every threat, and it is not a replacement for your own security controls, monitoring or incident response.
+Veycord Sentinel lets you send security events from systems you control, review them, and investigate findings. The hosted service is an early pilot. It may change, have outages or be withdrawn. It will not detect every threat, and it is not a replacement for your own security controls, monitoring, backups or incident response.
 
 ## 2. Your account
 
 - You must give a real name and an email address you control, and keep your password and authenticator app secure.
-- You must be at least 18 and able to act for the organisation you name when you create a workspace.
+- You must be at least 18. If you sign up for an organisation, you must be allowed to act for it.
 - Every workspace member must use multi-factor authentication. Do not share accounts.
-- Tell us at [security contact email] straight away if you think your account has been misused.
+- Write to the email address above straight away if you think your account has been misused.
 
 ## 3. What you may send
 
-- Only send events from systems your organisation owns or has written permission to monitor.
+- Only send events from systems you or your organisation own or have written permission to monitor.
 - Send the minimum personal information you need. Do not send passwords, payment card numbers, government ID numbers, health information or the content of private communications.
 - You are responsible for having a lawful basis under POPIA (and GDPR where it applies) for the data you send, and for telling the people it relates to.
-- For personal information in your workspace, your organisation is the responsible party and we process it on your behalf. A separate data processing agreement applies to pilots that send real personal information: [link or "contact us"].
 
-## 4. What you may not do
+## 4. How your workspace data is handled
 
-- Attack, probe or load-test the service, or try to access another workspace.
+For personal information in your workspace, you or your organisation are the responsible party and I am the operator. This section is the written agreement between us about it. I will:
+
+- process it only to provide the service to you, or where the law requires it;
+- keep it confidential;
+- keep reasonable technical and organisational security measures in place, as POPIA section 19 describes;
+- tell you immediately if there are reasonable grounds to believe that someone unauthorised accessed or acquired it;
+- use only the providers listed in the privacy notice to process it, and tell account holders by email before adding one;
+- delete it when you ask, as section 7 describes.
+
+If your organisation needs different terms, write to me before you send real personal information.
+
+## 5. What you may not do
+
+- Attack, probe or load-test the service, or try to access another workspace. If you find a security problem by accident, please report it to the email address above.
 - Use the service to monitor people or systems without authorisation, or for any unlawful purpose.
 - Get around rate limits, quotas or security checks, or create accounts automatically.
 
-## 5. Limits
+## 6. Limits
 
-Each self-service workspace has quotas on events, storage, cases and audit entries, and keeps events for 30 days by default. When a quota is reached, new data is refused until older data ages out or the quota is changed. We may also limit new sign-ups to protect the service.
+Each self-service workspace has quotas on events, storage, cases and audit entries, and keeps events for 30 days by default. When a quota is reached, new data is refused until older data ages out or the quota is changed. When a workspace is over half full, repeated failed sign-in events that add nothing to a finding may not be kept. New sign-ups may also be limited to protect the service.
 
-## 6. Ending your use
+## 7. Ending your use
 
-You may ask us to delete your account and workspace at any time through [contact]. We may suspend or close an account that breaks these terms or puts the service or other customers at risk; where it is safe to do so we will tell you first. Deleted data is removed from the live service promptly and from encrypted backups when those backups expire, within [35] days.
+You may stop at any time. To have your account deleted, write to the email address above from the address on your account. A workspace that only you use is deleted with it; one that other people use stays with them. This cannot be undone.
 
-## 7. Fees
+I may suspend or close an account that breaks these terms or puts the service or other customers at risk; where it is safe to do so I will tell you first. If the hosted service is withdrawn, I will give account holders at least 30 days' notice by email, unless a security problem makes that impossible.
 
-The pilot is free unless we agree otherwise in writing. We will give at least [30] days' notice before introducing fees, and you can leave before they apply.
+Deleted data is removed from the live service within 30 days of your request. Copies made before updates can hold it until later updates replace them, and encrypted nightly backups can hold it for about 90 days.
 
-## 8. Liability
+## 8. Fees
 
-[To be drafted by counsel. Typical topics: the service is provided "as is" during the pilot; limits on indirect loss; a cap on liability; matters that cannot be excluded under the Consumer Protection Act 68 of 2008 where it applies.]
+The pilot is free. You will get at least 30 days' notice by email before any fee is introduced, and nothing is charged unless you agree to it.
 
-## 9. Changes and law
+## 9. Limits on what you can claim
 
-We will tell account holders by email before material changes take effect. South African law governs these terms, and the courts of [jurisdiction] have jurisdiction.
+**This section limits my liability. Please read it carefully.**
 
-Contact: [general contact email].
+- **The pilot is provided as it is.** There is no promise that it will always be available, find every attack, or keep every event.
+- **I am not liable for indirect losses,** such as lost profit, lost business, or harm caused by an attack that the service did not detect or report.
+- **The pilot is free, so as far as the law allows, I am not liable to pay you anything** for loss or damage that comes from using it or from not being able to use it.
+- **This section does not cover** loss caused by gross negligence, fraud or deliberate wrongdoing, or to any right or liability that the law does not allow me to exclude, including under the Consumer Protection Act 68 of 2008 and POPIA.
+
+## 10. Changes and law
+
+Account holders will be told by email before a material change takes effect, including if a company takes over the service. If you do not agree, you can have your account deleted. South African law governs these terms, and South African courts may decide disputes about them.

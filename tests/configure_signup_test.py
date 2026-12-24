@@ -14,6 +14,16 @@ class ConfigureSignup(unittest.TestCase):
             self.assertFalse(setup.validate('SENTINEL_TURNSTILE_SECRET', bad))
         self.assertTrue(setup.validate('SENTINEL_TURNSTILE_SECRET', '0x' + 'a' * 33))
 
+    def test_switch_uses_the_keys_already_there(self):
+        keys = "SENTINEL_CLOUDFLARE_ACCOUNT_ID='" + 'a' * 32 + "'\nSENTINEL_CLOUDFLARE_EMAIL_TOKEN=" + 'b' * 30 + "\nSENTINEL_TURNSTILE_SITE_KEY='" + 'c' * 24 + "'\nSENTINEL_TURNSTILE_SECRET='" + 'd' * 30 + "'\nSENTINEL_EMAIL_FROM='security@veycordsentinel.com'\n"
+        self.assertEqual(setup.switch(keys + 'SENTINEL_OPEN_SIGNUP=false\n', True), keys + "SENTINEL_OPEN_SIGNUP='true'\n")
+        self.assertEqual(setup.switch('A=1\nSENTINEL_OPEN_SIGNUP=true\nSENTINEL_OPEN_SIGNUP_DAILY_LIMIT=20\n', False), "A=1\nSENTINEL_OPEN_SIGNUP='false'\n")
+        with self.assertRaises(SystemExit):
+            setup.switch(keys.replace('SENTINEL_EMAIL_FROM', 'OTHER'), True)
+        with self.assertRaises(SystemExit) as refused:
+            setup.switch(keys.replace('d' * 30, ''), True)
+        self.assertNotIn('b' * 30, str(refused.exception))
+
     def test_write_makes_the_file_private(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'runtime'

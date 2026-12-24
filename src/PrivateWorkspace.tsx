@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Sparkles,
   X,
   CheckCheck,
   CircleCheck,
@@ -29,6 +30,7 @@ import type {
   SourceHealth,
 } from "../server/data-model";
 import { createPrivateSamples } from "./data/private-samples";
+import type { Subject } from "./features/workspace/ai";
 import { getFindingGuidance } from "./features/workspace/finding-guidance";
 import WorkspaceOverview from "./features/workspace/overview/WorkspaceOverview";
 import ReportView from "./features/workspace/ReportView";
@@ -140,7 +142,7 @@ function severityLabel(value: string) {
 type WorkspaceView = "overview" | "sources" | "events" | "findings" | "cases" | "reporting" | "operations";
 type WorkspaceNavigate = (view: WorkspaceView | "start") => void;
 
-export default function PrivateWorkspace({ sessionAccess, view = "overview", onNavigate, refreshRequest = 0 }: { sessionAccess: { name: string; role: 'admin' | 'analyst' | 'viewer'; workspaceId?: string }; view?: WorkspaceView; onNavigate?: WorkspaceNavigate; refreshRequest?: number }) {
+export default function PrivateWorkspace({ sessionAccess, view = "overview", onNavigate, refreshRequest = 0, onExplain }: { sessionAccess: { name: string; role: 'admin' | 'analyst' | 'viewer'; workspaceId?: string }; view?: WorkspaceView; onNavigate?: WorkspaceNavigate; refreshRequest?: number; onExplain?: (subject: Subject) => void }) {
   const administrator = sessionAccess.role === 'admin';
   const canWrite = sessionAccess.role !== 'viewer';
   const requestJson = useCallback(<T,>(path:string,signal:AbortSignal,init?:RequestInit) => fetchWorkspace<T>(path,signal,init,sessionAccess.workspaceId),[sessionAccess.workspaceId]);
@@ -733,6 +735,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
                     <button className="private-workspace__button is-secondary" type="button" onClick={() => { setCaseFinding(finding); setCaseTitle(`Review: ${finding.name}`); setCaseNote(""); }} disabled={pending !== null || !canWrite}>
                       <Plus size={16} /> Create case
                     </button>
+                    {onExplain && <button className="private-workspace__button is-secondary" type="button" onClick={() => onExplain({ kind: "finding", id: finding.id, name: finding.name, severity: severityLabel(finding.severity), reason: finding.reason, techniqueId: finding.techniqueId })}><Sparkles size={16} /> Explain with AI</button>}
                     <span>Event <code>{finding.eventId}</code></span>
                   </div>
                 </article>
@@ -761,6 +764,7 @@ export default function PrivateWorkspace({ sessionAccess, view = "overview", onN
                       {item.status === "open" ? <X size={16} /> : <RefreshCw size={16} />}
                       {item.status === "open" ? "Close case" : "Reopen case"}
                     </button>
+                    {onExplain && canWrite && <button className="private-workspace__button is-secondary" type="button" onClick={() => onExplain({ kind: "case", id: item.id, name: item.title })}><Sparkles size={16} /> Summarise with AI</button>}
                   </div>
                 </article>
               ))}
@@ -855,5 +859,7 @@ function auditActionLabel(action: AuditEntry["action"]): string {
     case "member.invite_cancelled": return "Invitation cancelled";
     case "member.changed": return "Member role changed";
     case "member.removed": return "Member removed";
+    case "ai.enabled": return "Veycord AI turned on";
+    case "ai.disabled": return "Veycord AI turned off";
   }
 }

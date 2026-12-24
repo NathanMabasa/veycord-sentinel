@@ -69,7 +69,7 @@ async def main():
         await stalledpage.route('**/api/workspace/v1/**',lambda route: route.fulfill(status=503,json={'error':{'code':'UNAVAILABLE','message':'Synthetic outage'}}))
         await stalledpage.goto(APP_BASE+'/workspace',wait_until='networkidle')
         await stalledpage.locator('.startup-screen').wait_for(state='hidden')
-        check('stalled animation frames cannot block a loaded workspace',await stalledpage.get_by_role('heading',level=1,name='Overview',exact=True).is_visible() and await stalledpage.locator('.application-root').evaluate('(el)=>!el.inert'))
+        check('stalled animation frames cannot block a loaded workspace',await stalledpage.get_by_role('heading',level=1,name='Dashboard',exact=True).is_visible() and await stalledpage.locator('.application-root').evaluate('(el)=>!el.inert'))
         await stalled.close()
 
         nojs=await browser.new_context(java_script_enabled=False)
