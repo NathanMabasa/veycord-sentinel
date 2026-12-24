@@ -30,16 +30,14 @@ import type { AttackOrigins } from "../server/attack-origins";
 import { original, readable } from "./features/workspace/readable";
 import KeyReminders from "./features/workspace/KeyReminders";
 import type { RuleSummary } from "./features/workspace/overview/mitre";
+import { lastHours } from "./features/workspace/time-range";
 import "./private-workspace.css";
 
 const API_BASE = "/api/workspace/v1";
 type ApiPage<T> = { data: T[]; page?: { nextCursor: string | null } };
 type ApiData<T> = { data: T };
 type EventPage = { data: StoredEvent[]; page?: { nextCursor: string | null } };
-const rangeOf = (filters: Filters): EventRange => filters.range ?? {
-  from: new Date(Date.now() - filters.hours * 60 * 60 * 1000).toISOString(),
-  to: new Date().toISOString(),
-};
+const rangeOf = (filters: Filters): EventRange => filters.range ?? lastHours(filters.hours);
 function eventParams(filters: Filters, range: EventRange) {
   const params = new URLSearchParams({ from: range.from, to: range.to });
   if (filters.q.trim()) params.set("q", filters.q.trim());

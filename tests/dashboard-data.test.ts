@@ -9,6 +9,7 @@ import { buildMatrix, TECHNIQUES, WEB_RUNTIME_TECHNIQUES } from '../src/features
 import { writeBrief, type BriefInput } from '../src/features/workspace/overview/brief.js'
 import { when } from '../src/features/workspace/when.js'
 import { parsePreferences, parseRecentSearches, searchScopeFor } from '../src/features/workspace/preferences.js'
+import { lastHours } from '../src/features/workspace/time-range.js'
 
 // Synthetic ranges only: documentation and private blocks, never real allocations.
 const SYNTHETIC = [
@@ -187,4 +188,20 @@ test('the headline puts the most serious thing first and never claims calm it ha
   })) assert.doesNotMatch(writeBrief({ ...calm, ...unsure }).title, /Nothing needs you today/, name)
   assert.match(writeBrief({ ...calm, findings: [finding('a', 'low')], failed: ['websites'] }).detail, /websites could not be checked/)
   assert.match(writeBrief({ ...calm, quietApps: ['online-shop', 'office-login'] }).detail, /^online-shop and office-login sent nothing in the last 24 hours\.$/)
+})
+
+test('a time range is exactly as long as it says, even when the clock ticks while it is made', () => {
+  const RealDate = Date
+  let tick = RealDate.UTC(2026, 0, 15)
+  class TickingDate extends RealDate {
+    constructor(value?: number | string) { super(value ?? tick++) }
+    static override now() { return tick++ }
+  }
+  globalThis.Date = TickingDate as DateConstructor
+  try {
+    for (const hours of [1, 24, 168, 720]) {
+      const { from, to } = lastHours(hours)
+      assert.equal(RealDate.parse(to) - RealDate.parse(from), hours * 3_600_000)
+    }
+  } finally { globalThis.Date = RealDate }
 })
