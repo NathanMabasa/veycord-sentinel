@@ -13,8 +13,11 @@ type Show = 'open' | 'resolved' | 'all'
 const matches = (item: StoredFinding, show: Show) => show === 'all' || (show === 'resolved') === (item.status === 'resolved')
 const STATUS = { new: 'New', investigating: 'Investigating', resolved: 'Resolved' } as const
 
-export default function FindingsView({ findings, selected, onSelect, busy, canWrite, status, onTriage, onCreateCase, onExplain, onSearch }: {
+export default function FindingsView({ findings, moreOpen, total, selected, onSelect, busy, canWrite, status, onTriage, onCreateCase, onExplain, onSearch }: {
   findings: StoredFinding[]
+  /** The list stopped before the last open finding. */
+  moreOpen: boolean
+  total: number
   selected: StoredFinding | null
   onSelect: (id: string | null) => void
   busy: boolean
@@ -27,6 +30,7 @@ export default function FindingsView({ findings, selected, onSelect, busy, canWr
 }) {
   const [show, setShow] = useState<Show>('open')
   const [severity, setSeverity] = useState('')
+  const cut = total > findings.length
   const inView = findings.filter(item => matches(item, show))
   const wanted = inView.filter(item => !severity || item.severity === severity)
   const rows = show === 'open' ? openFindings(wanted) : wanted
@@ -34,7 +38,7 @@ export default function FindingsView({ findings, selected, onSelect, busy, canWr
     <section className="wk-list" aria-label="Findings" tabIndex={-1} data-list>
       <div className="wk-tools">
         <div className="wk-tabs" role="group" aria-label="Show findings">{([['open', 'Open'], ['resolved', 'Resolved'], ['all', 'All']] as const).map(([value, label]) =>
-          <button key={value} type="button" aria-pressed={show === value} onClick={() => setShow(value)}>{label} <span>{findings.filter(item => matches(item, value)).length}</span></button>)}</div>
+          <button key={value} type="button" aria-pressed={show === value} onClick={() => setShow(value)}>{label} <span>{findings.filter(item => matches(item, value)).length || (cut && value === 'resolved' ? '' : 0)}{cut && (value !== 'open' || moreOpen) && findings.some(item => matches(item, value)) ? '+' : ''}</span></button>)}</div>
         {findings.length > 0 && <label className="wk-select"><span className="sr-only">Severity</span><select value={severity} onChange={event => setSeverity(event.target.value)}><option value="">Any severity</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>}
       </div>
       {rows.length ? <table className="wk-table is-findings"><caption className="sr-only">Findings</caption>
@@ -44,7 +48,8 @@ export default function FindingsView({ findings, selected, onSelect, busy, canWr
           <td className="wk-main"><strong>{item.name}</strong><p>{getFindingGuidance(item.ruleId)?.meaning ?? item.reason}</p></td>
           <td className="wk-where">{item.host || item.source}</td><td className="wk-state">{STATUS[item.status]}</td><td className="wk-time"><ShortTime value={item.timestamp} /></td>
           <td className="wk-act"><button type="button" className="wk-link" data-row={item.id} aria-current={selected?.id === item.id || undefined} onClick={event => { event.stopPropagation(); onSelect(item.id) }}>Review <span className="sr-only">{item.name}</span></button></td></tr>)}</tbody></table>
-        : <p className="wk-empty">{inView.length ? 'No findings with this severity.' : !findings.length ? 'No findings yet. They appear when events match a rule.' : show === 'open' ? 'Nothing is waiting. Every loaded finding is resolved.' : 'No resolved findings yet.'}</p>}
+        : <p className="wk-empty">{inView.length ? 'No findings with this severity.' : !findings.length ? 'No findings yet. They appear when events match a rule.' : show === 'open' ? 'Nothing is waiting. Every loaded finding is resolved.' : cut ? 'Resolved findings are not loaded, because the open ones fill the list.' : 'No resolved findings yet.'}</p>}
+      {cut && <p className="wk-note">Showing {findings.length} of {total.toLocaleString()} findings, open and most serious first.{moreOpen ? ' Resolve some to see the rest.' : ''}</p>}
     </section>
     {selected && <Details finding={selected} onClose={() => onSelect(null)} {...{ busy, canWrite, status, onTriage, onCreateCase, onExplain, onSearch }} />}
   </div>

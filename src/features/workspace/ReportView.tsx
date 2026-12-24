@@ -11,6 +11,7 @@ type Props = {
   generatedBy: string
   summary: StoreSummary | null
   findings: StoredFinding[]
+  moreOpen: boolean
   cases: StoredCase[]
   sources: SourceHealth[] | null
   analytics: WorkspaceAnalytics | null
@@ -36,7 +37,7 @@ function download(name: string, csv: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
-export default function ReportView({ workspaceName, generatedBy, summary, findings, cases, sources, analytics, origins, rules }: Props) {
+export default function ReportView({ workspaceName, generatedBy, summary, findings, moreOpen, cases, sources, analytics, origins, rules }: Props) {
   const generatedAt = new Date().toISOString()
   const stamp = generatedAt.slice(0, 10)
   const unresolved = openFindings(findings)
@@ -71,7 +72,7 @@ export default function ReportView({ workspaceName, generatedBy, summary, findin
 
     <dl className="report__figures">
       <div><dt>Events, last 24 hours</dt><dd>{events24h === null ? 'Unavailable' : events24h.toLocaleString()}</dd></div>
-      <div><dt>Unresolved findings</dt><dd>{unresolved.length.toLocaleString()}</dd></div>
+      <div><dt>Unresolved findings</dt><dd>{unresolved.length.toLocaleString()}{moreOpen ? '+' : ''}</dd></div>
       <div><dt>Open cases</dt><dd>{(summary?.openCaseCount ?? openCases.length).toLocaleString()}</dd></div>
       <div><dt>Events stored</dt><dd>{summary ? summary.eventCount.toLocaleString() : 'Unavailable'}</dd></div>
     </dl>
@@ -89,7 +90,7 @@ export default function ReportView({ workspaceName, generatedBy, summary, findin
           <thead><tr><th scope="col">Detected</th><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col">Host</th><th scope="col">Status</th></tr></thead>
           <tbody>{unresolved.slice(0, 15).map(item => <tr key={item.id}><td>{utc(item.timestamp)}</td><td>{label(item.severity)}</td><td>{item.name}</td><td>{item.host || 'Unknown'}</td><td>{label(item.status)}</td></tr>)}</tbody>
         </table></div>
-        {unresolved.length > 15 && <p className="report__scope">15 of {unresolved.length} shown. The CSV has all loaded findings.</p>}
+        {unresolved.length > 15 && <p className="report__scope">15 of {unresolved.length}{moreOpen ? ' or more' : ''} shown. The CSV has the {findings.length} findings loaded here.</p>}
       </>}
     </section>
 

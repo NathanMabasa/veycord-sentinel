@@ -112,6 +112,17 @@ test('uptime storage keeps workspaces apart and raises one alert per outage', as
     assert.equal((await overview('viewer-a')).unread, before.unread)
   })
 
+  await t.test('a workspace with many waiting websites cannot push another one back', async () => {
+    const ids = Array.from({ length: 6 }, () => randomUUID())
+    await admin.query('UPDATE uptime_monitors SET lease=NULL, lease_until=NULL')
+    await due()
+    for (const [index, id] of ids.entries()) await admin.query("INSERT INTO uptime_monitors(id,workspace_id,url,host,next_check_at) VALUES ($1,$2,$3,$4,now()-interval '1 hour')", [id, other, `https://slow-${index}.example.com/`, `slow-${index}.example.com`])
+    const claimed = await store.claimUptimeChecks(2)
+    assert.deepEqual(new Set(claimed.map(item => item.workspaceId)), new Set([workspaceId, other]), 'each workspace gets one turn first')
+    await admin.query('DELETE FROM uptime_monitors WHERE id=ANY($1)', [ids])
+    await admin.query('UPDATE uptime_monitors SET lease=NULL, lease_until=NULL')
+  })
+
   await t.test('claims are exclusive, and abandoned workspaces are not checked', async () => {
     await due()
     const [first, second] = await Promise.all([store.claimUptimeChecks(50), store.claimUptimeChecks(50)])

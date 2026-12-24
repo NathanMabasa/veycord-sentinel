@@ -7,7 +7,8 @@ import { parseEventBatch } from '../server/private-validation.js'
 
 const settings = { VEYCORD_URL: 'https://veycord.example.test', VEYCORD_KEY: 'vsc_synthetic', VEYCORD_APP: 'shop' }
 
-for (const file of ['nextjs/veycord.ts', 'express/veycord.js']) test(`${file} sends one accepted event and never breaks a sign-in`, async t => {
+for (const file of ['nextjs/veycord.ts', 'express/veycord.js']) test(`${file} stays light and never breaks a sign-in`, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const { reportFailedSignIn } = await import(`../integrations/${file}`) as { reportFailedSignIn: () => Promise<void> }
   const realFetch = globalThis.fetch, realWarn = console.warn
   const calls: { url: string; init: RequestInit }[] = [], warnings: string[] = []
@@ -15,28 +16,57 @@ for (const file of ['nextjs/veycord.ts', 'express/veycord.js']) test(`${file} se
   globalThis.fetch = async (url, init) => { calls.push({ url: String(url), init: init! }); return answer() }
   console.warn = (...parts: unknown[]) => { warnings.push(parts.join(' ')) }
   t.after(() => { globalThis.fetch = realFetch; console.warn = realWarn; for (const name of Object.keys(settings)) delete process.env[name] })
+  const sent = (call: number) => parseEventBatch(JSON.parse(String(calls[call].init.body)))
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  const pass = async (seconds: number) => { t.mock.timers.tick(seconds * 1000); await settle() }
 
   await reportFailedSignIn()
   assert.equal(calls.length, 0, 'nothing is sent before it is set up')
   Object.assign(process.env, settings)
+  let cancelled = 0
+  answer = async () => new Response(new ReadableStream({ cancel() { cancelled += 1 } }), { status: 202 })
   await reportFailedSignIn()
   assert.equal(calls[0].url, 'https://veycord.example.test/api/collector/v1/events')
   assert.equal(new Headers(calls[0].init.headers).get('authorization'), 'Bearer vsc_synthetic')
   assert.equal(calls[0].init.redirect, 'error', 'the key never follows a redirect')
-  const [event] = parseEventBatch(JSON.parse(String(calls[0].init.body)))
+  const [event] = sent(0)
   assert.deepEqual([event.source, event.host, event.outcome, event.attributes], ['shop', 'shop', 'failure', { category: 'authentication', action: 'login_failed' }])
-  answer = async () => new Response(null, { status: 429 }); await reportFailedSignIn()
-  answer = async () => { throw new Error('offline') }; await reportFailedSignIn()
+  assert.equal(cancelled, 1, 'the connection is given back')
+
+  await Promise.all(Array.from({ length: 500 }, () => reportFailedSignIn()))
+  assert.equal(calls.length, 1, 'an attack does not turn into a flood of requests')
+  await pass(7)
+  assert.equal(calls.length, 2)
+  assert.equal(sent(1).length, 100, 'what waits in memory is bounded')
+  await pass(7)
+  assert.equal(calls.length, 2, 'nothing runs when nothing waits')
+
+  for (const failure of [async () => new Response(null, { status: 429 }), async () => new Response(null, { status: 503 }), async () => { throw new Error('offline') }]) {
+    const before: number = calls.length
+    answer = failure; await reportFailedSignIn()
+    assert.equal(calls.length, before + 1)
+    await reportFailedSignIn(); await pass(59)
+    assert.equal(calls.length, before + 1, 'it rests a minute after a problem')
+    answer = async () => new Response(null, { status: 202 }); await pass(1)
+    assert.deepEqual([sent(before + 1).length, sent(before + 1)[0].eventId], [2, sent(before)[0].eventId], 'kept, and sent again under the same id')
+    await pass(7)
+  }
+  const refused = calls.length
+  answer = async () => new Response(null, { status: 401 }); await reportFailedSignIn(); await pass(60)
+  assert.equal(calls.length, refused + 1, 'a refused key is not tried over and over')
+
   process.env.VEYCORD_URL = 'http://veycord.example.test'
-  const before = calls.length; await reportFailedSignIn()
-  assert.equal(calls.length, before, 'the key is never sent without encryption')
-  assert.equal(warnings.length, 3)
+  await reportFailedSignIn(); await pass(60)
+  process.env.VEYCORD_URL = 'not an address'
+  await reportFailedSignIn()
+  assert.equal(calls.length, refused + 1, 'the key is never sent without encryption')
+  assert.equal(warnings.length, 6)
   assert.ok(!warnings.join().includes('vsc_synthetic'))
 })
 
 test('both copies of the connection code are the same', async () => {
   const [next, express] = await Promise.all(['nextjs/veycord.ts', 'express/veycord.js'].map(file => readFile(`integrations/${file}`, 'utf8')))
-  assert.equal(next.replace(': Promise<void>', ''), express)
+  assert.equal(next.replaceAll(': Promise<void>', ''), express)
 })
 
 test('keys are mentioned in their last week and shortly after they end', () => {

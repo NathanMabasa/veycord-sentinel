@@ -581,7 +581,11 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         await resetBudgets()
         assert.equal((await freshAdmin.request('/api/auth/sign-in/email',{email:adminUser.email,password:adminUser.password})).status,200)
         assert.equal((await freshAdmin.request('/api/auth/two-factor/verify-totp',{code:totp(adminUser.secret)})).status,200)
+        // Delivery and clean-up rows can take a full log well past its limit. Stopping a stolen key must still work.
+        await admin.query('UPDATE public.workspaces SET max_audit_entries=1 WHERE id=$1',[fixture.workspaceId])
+        await admin.query("INSERT INTO public.audit_entries(id,workspace_id,action,actor,details) SELECT gen_random_uuid(),$1,'retention.applied','maintenance','{}'::jsonb FROM generate_series(1,40)",[fixture.workspaceId])
         const revoke=await freshAdmin.request(`/api/workspace/v1/sources/${issuedBody.data.id}`,undefined,{origin},'DELETE')
+        await admin.query('UPDATE public.workspaces SET max_audit_entries=200000 WHERE id=$1',[fixture.workspaceId])
         assert.equal(revoke.status,200,JSON.stringify(await revoke.clone().json()))
         assert.ok((await admin.query('SELECT revoked_at FROM public.collector_credentials WHERE workspace_id=$1 AND id=$2',[fixture.workspaceId,issuedBody.data.id])).rows[0].revoked_at)
         const afterRevoke=await enabledGateway.fetch(new Request(origin+'/api/collector/v1/events',{method:'POST',headers:{authorization:`Bearer ${issuedBody.data.token}`,'content-type':'application/json'},body:JSON.stringify({events:[{eventId:'synthetic-after-revoke',timestamp:new Date().toISOString(),event:'Synthetic revoked connection check',source:sourceName,host:'trial.example.test',severity:'low'}]})}))
@@ -842,6 +846,41 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       assert.equal(Number((await admin.query('SELECT count(*) FROM sentinel_identity.session WHERE "userId"=$1',[user.id])).rows[0].count),before,'the replayed sign-in leaves no session behind')
       assert.equal((await admin.query("SELECT count(*)::int AS count FROM sentinel_identity.security_audit WHERE action='mfa.code_reused' AND user_id=$1",[user.id])).rows[0].count,1)
       await resetBudgets()
+    })
+    await t.test('ended or hoarded sessions cannot use up the room everyone needs to sign in',async()=>{
+      const fill=(count:number,age:string)=>admin.query(`INSERT INTO sentinel_identity.session(id,token,"userId","expiresAt","createdAt","updatedAt","lastActiveAt") SELECT 'fill-'||gen_random_uuid(),'fill-'||gen_random_uuid(),$1,now()+interval '1 hour',now()-$3::interval,now(),now()-$3::interval FROM generate_series(1,$2) n`,[users.viewer.id,count,age])
+      const admins=await signIn('admin')
+      await admin.query('ALTER TABLE sentinel_identity.session DISABLE TRIGGER identity_session_capacity')
+      try{await fill(10000,'40 minutes');await fill(200,'1 minute')}finally{await admin.query('ALTER TABLE sentinel_identity.session ENABLE TRIGGER identity_session_capacity')}
+      const restarted=createGateway(env)
+      try{
+        await resetBudgets()
+        const client=new Client(restarted)
+        assert.equal((await client.request('/api/auth/sign-in/email',{email:users.analyst.email,password:users.analyst.password})).status,200,'a table full of old sessions does not lock people out')
+        assert.equal((await admin.query("SELECT count(*)::int AS n FROM sentinel_identity.session WHERE \"userId\"=$1",[users.viewer.id])).rows[0].n,20)
+        assert.equal((await admins.request('/api/workspace/v1/summary')).status,200,'other people stay signed in')
+      }finally{await restarted.close();await admin.query("DELETE FROM sentinel_identity.session WHERE id LIKE 'fill-%'")}
+    })
+    await t.test('a flood from one session is refused on every route before it reaches the database',async()=>{
+      const restarted=createGateway(env)
+      const send=(path:string,cookie:string,body?:unknown)=>restarted.fetch(new Request(origin+path,{method:body?'POST':'GET',headers:{cookie,...(body?{origin,'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined}))
+      try{
+        for(let count=0;count<240;count+=1)assert.notEqual((await send('/api/auth/config','veycord.session_token=invented')).status,429)
+        for(const path of ['/api/session/v1','/api/workspace/v1/summary'])assert.equal((await send(path,'veycord.session_token =invented')).status,429)
+        for(const path of ['/api/auth/change-password','/api/auth/revoke-other-sessions','/api/feedback/v1/bug-reports'])assert.equal((await send(path,'veycord.session_token=%69nvented',{})).status,429)
+        assert.notEqual((await send('/api/session/v1','veycord.session_token=someone-else')).status,429)
+      }finally{await restarted.close()}
+    })
+    await t.test('background refreshes do not keep an unattended session alive',async()=>{
+      const client=await signIn('admin')
+      const age=async()=>Number((await admin.query('SELECT min(extract(epoch FROM now()-"lastActiveAt")) AS age FROM sentinel_identity.session WHERE "userId"=$1',[users.admin.id])).rows[0].age)
+      const quiet=()=>admin.query(`UPDATE sentinel_identity.session SET "lastActiveAt"=now()-interval '20 minutes' WHERE "userId"=$1`,[users.admin.id])
+      await quiet()
+      assert.equal((await client.request('/api/workspace/v1/summary',undefined,{'x-veycord-background':'1'})).status,200)
+      assert.ok(await age()>1100,'a page refreshing itself is not a person')
+      assert.equal((await client.request('/api/workspace/v1/summary')).status,200);assert.ok(await age()<1100)
+      await admin.query(`UPDATE sentinel_identity.session SET "lastActiveAt"=now()-interval '31 minutes' WHERE "userId"=$1`,[users.admin.id])
+      assert.equal((await client.request('/api/workspace/v1/summary',undefined,{'x-veycord-background':'1'})).status,401)
     })
     await t.test('identity retention removes only rows past their window',async()=>{
       const marker=randomUUID()

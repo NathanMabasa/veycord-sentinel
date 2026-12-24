@@ -59,7 +59,7 @@ def device(number, name, condition):
 
 class Server:
     def __init__(self, day='busy'):
-        self.hold, self.held, self.colleague = False, [], None
+        self.hold, self.held, self.colleague, self.unloaded = False, [], None, 0
         self.day, self.queries, self.broken, self.signed_out = day, [], set(), False
         busy = day == 'busy'
         self.findings = [finding(3, 'VC-WEB-004', 'Many refused requests', 'low', 'www.example.test', 'website', '12 refused requests in ten minutes.', technique='T1078', hours=9),
@@ -111,7 +111,7 @@ class Server:
                 place = (datetime.fromisoformat(item['timestamp'].replace('Z', '+00:00')) - start) / (end - start)
                 counts[min(23, int(place * 24))] += 1
             return self.reply(route, {'from': query['from'], 'to': query['to'], 'total': sum(counts), 'buckets': [{'timestamp': stamp(start + (end - start) * index / 24), 'count': count} for index, count in enumerate(counts)]})
-        fixed = {'/summary': {'eventCount': 0 if self.day == 'empty' else 21040, 'findingCount': len(self.findings), 'openCaseCount': len(self.cases), 'latestEventAt': self.latest}, '/findings': self.findings, '/cases': self.cases, '/audit': [],
+        fixed = {'/summary': {'eventCount': 0 if self.day == 'empty' else 21040, 'findingCount': len(self.findings) + self.unloaded, 'openCaseCount': len(self.cases), 'latestEventAt': self.latest}, '/findings': self.findings, '/cases': self.cases, '/audit': [],
             '/rules': [{'id': 'VC-008', 'name': 'Repeated failed sign-ins', 'severity': 'high', 'techniqueId': 'T1110'}, {'id': 'VC-001', 'name': 'Unusual script', 'severity': 'medium', 'techniqueId': 'T1059.001'}, {'id': 'VC-009', 'name': 'New service', 'severity': 'medium', 'techniqueId': 'T1543.003'}],
             '/operations': {'limits': {'maxEvents': 1000000, 'maxEventBytes': 2000000000, 'maxCases': 1000, 'maxAuditEntries': 200000, 'retentionDays': 30}, 'usage': {'eventCount': 21040, 'eventBytes': 9000000, 'caseCount': 1, 'auditCount': 40}, 'retention': {'cutoff': ago(days=30), 'eligibleEvents': 0, 'heldEvents': 0}},
             '/source-health': {'enabled': True, 'windowHours': 24, 'sources': [] if self.day == 'empty' else [{'source': 'online-shop', 'eventsLast24Hours': 0 if self.day == 'silent' else 804, 'lastReceivedAt': None if self.day == 'silent' else self.latest, 'credentialStatus': 'active', 'credentialExpiresAt': ago(days=-60)},
@@ -341,6 +341,31 @@ with sync_playwright() as play:
     page.get_by_role('button', name='Search', exact=True).click()
     expect(page.get_by_role('heading', name='Sign in again')).to_be_visible()
     check('nothing private stays after the session ends', page.get_by_text('shop.example.test').count() == 0)
+    context.close()
+
+    # One failed request must not take away what is already on the screen, and a refused one must take away all of it.
+    server = Server()
+    server.unloaded = 40
+    context, page = visit(browser, server)
+    expect(page.get_by_role('button', name='Review the first one')).to_be_visible()
+    server.broken = {'/audit'}
+    page.get_by_role('button', name='Refresh').click()
+    page.wait_for_timeout(500)
+    go(page, 'Operations')
+    expect(page.get_by_text('The log could not be loaded. Refresh to try again.')).to_be_visible()
+    go(page, 'Dashboard')
+    server.broken = {'/summary', '/findings', '/operations', '/audit'}
+    page.get_by_role('button', name='Refresh').click()
+    page.wait_for_timeout(500)
+    go(page, 'Findings')
+    expect(page.get_by_role('table', name='Findings').locator('strong').get_by_text('Unusual script on a computer')).to_be_visible()
+    check('a list that stops early says so', page.get_by_text('Showing 4 of 44 findings').is_visible())
+    server.signed_out = True
+    go(page, 'Uptime')
+    page.wait_for_timeout(500)
+    go(page, 'Findings')
+    expect(page.get_by_role('heading', name='Sign in again')).to_be_visible()
+    check('a refused background check clears every list', page.get_by_text('Unusual script on a computer').count() == 0)
     context.close()
 
     context, page = visit(browser, Server('empty'), 'viewer')

@@ -148,6 +148,14 @@ with sync_playwright() as p:
     check('an expired reset link has a way out', True)
     page.context.close()
 
+    page, state = open_page(browser, OPEN)
+    page.goto(origin + '/account#reset-password=synthetic-token', wait_until='networkidle')
+    page.get_by_label('New password', exact=True).fill(PASSWORD)
+    page.get_by_role('button', name='Set new password', exact=True).click()
+    expect(page.get_by_label('New password', exact=True)).to_have_count(0)
+    check('the reset form sends the password that was typed', state['posts'][-1] == ('/reset-password', {'token': 'synthetic-token', 'newPassword': PASSWORD}))
+    page.context.close()
+
     page, _ = open_page(browser, CLOSED)
     page.goto(origin + '/account?mode=signup', wait_until='networkidle')
     expect(page.get_by_role('heading', level=1, name='Sign-up is closed. For now.', exact=True)).to_be_visible()

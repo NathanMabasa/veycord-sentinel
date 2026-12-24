@@ -628,7 +628,10 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
       }
     }
     findings += await this.raiseFailedSignIns(client, stored)
-    if (accepted > 0) await this.appendAudit(client, 'events.ingested', collectorId ? 'collector' : 'operator-service', collectorId ?? null, { accepted, duplicates, findings, bytes: acceptedBytes, ...(collectorId ? { collectorId } : {}) })
+    if (accepted > 0 && collectorId) {
+      const recorded = await client.query<{ ok: boolean }>('SELECT public.record_ingest($1,$2,$3,$4,$5) AS ok', [collectorId, accepted, duplicates, findings, acceptedBytes])
+      if (!recorded.rows[0]?.ok) throw new StorageOperationError()
+    } else if (accepted > 0) await this.appendAudit(client, 'events.ingested', 'operator-service', null, { accepted, duplicates, findings, bytes: acceptedBytes })
     return { accepted, duplicates, findings, ...(skipped ? { skipped } : {}) }
   }
 

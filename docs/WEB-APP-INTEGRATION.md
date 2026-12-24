@@ -4,7 +4,7 @@ Send selected server-side security events from your application to your private 
 
 This provides event monitoring, not code review. Sentinel does not currently scan your repository, test your deployed routes, find every vulnerability, or apply fixes. See [WordPress integration](WORDPRESS-INTEGRATION.md) for the WordPress adapter.
 
-The quickest way is **Get started** in your workspace: it creates the key and shows the finished code for Next.js, Express, Laravel or WordPress with your own values filled in. The same files are in [`integrations/`](../integrations). The steps below are for everything else.
+The quickest way is **Get started** in your workspace: it creates the key and shows the finished code for Next.js, Express, Laravel or WordPress with your own values filled in. The same files are in [`integrations/`](../integrations). The Next.js and Express files never hold up a sign-in: the first event goes at once, later ones go together at most every seven seconds, 100 wait in memory at most, and after a problem they rest for a minute. Events still in memory are lost if your app stops, and on serverless hosting they wait for the next request. The steps below are for everything else.
 
 ## Setup
 
@@ -72,6 +72,6 @@ export async function reportFailedSignIn({ eventId = randomUUID(), occurredAt = 
 - Authentication/authorization failures, login names, email addresses, IP addresses, session IDs, cookies, request bodies, tokens, passwords, and full URLs can contain personal or secret data. Exclude them by default; add fields only after deciding why they are needed and setting retention/access controls.
 - The current receiver has a per-credential allowance of 10 requests per minute. Batch events and use bounded backoff; keep IDs stable to make retries duplicate-safe. Event IDs are scoped by workspace and source.
 - A `202` means the database transaction committed the batch. It does not mean an independent queue, HA, or external alert notification is configured.
-- The private API resolves each collector credential to one college workspace and enforces that scope in PostgreSQL. Issue a separate credential for each workspace. This is locally tested; hosted deployment, limits, privacy/operations controls and independent review remain gated.
+- The private API resolves each collector credential to one workspace and enforces that scope in PostgreSQL. Issue a separate credential for each workspace. This is locally tested; hosted deployment, limits, privacy/operations controls and independent review remain gated.
 
 Never let a web page or mobile client call this endpoint directly. Those environments cannot keep the credential secret, and public event producers can fill or poison the workspace. Send events from your server through a reviewed, bounded queue or job path.

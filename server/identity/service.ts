@@ -81,6 +81,14 @@ export async function createIdentityService(config: IdentityConfig, options: { c
     if(Date.now()-lastSweep<60000)return
     lastSweep=Date.now()
     try {
+      // The table holds 10,000 sessions for everyone. Ended ones, and more than 20 for one person, would otherwise
+      // fill it and lock everybody out. Sessions that passed the authenticator are kept first.
+      await pool.query(`DELETE FROM sentinel_identity.session WHERE id IN (SELECT id FROM (
+        SELECT id, "expiresAt"<now() OR "lastActiveAt"<now()-interval '30 minutes' OR "createdAt"<now()-interval '8 hours' AS ended,
+               row_number() OVER (PARTITION BY "userId" ORDER BY ("mfaVerifiedAt" IS NOT NULL) DESC, "lastActiveAt" DESC) AS place
+          FROM sentinel_identity.session) s WHERE ended OR place>20)`)
+    } catch { /* The next pass retries. */ }
+    try {
       for(let batch=0;batch<20;batch++){
         const deleted=await pool.query(`DELETE FROM sentinel_identity.request_budget WHERE ctid IN (SELECT ctid FROM sentinel_identity.request_budget WHERE started_at<now()-interval '10 minutes' LIMIT 5000 FOR UPDATE SKIP LOCKED)`)
         if((deleted.rowCount??0)<5000)break
@@ -116,7 +124,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
   async function session(request: Request) {
     const current = await auth.api.getSession({ headers: request.headers, query: { disableCookieCache: true } })
     if (!current) return null
-    const active = await pool.query<{ mfaVerifiedAt: Date | null }>(`UPDATE sentinel_identity.session SET "lastActiveAt"=now() WHERE id=$1 AND "lastActiveAt">now()-interval '30 minutes' AND "createdAt">now()-interval '8 hours' AND "expiresAt">now() RETURNING "mfaVerifiedAt"`, [current.session.id])
+    const active = await pool.query<{ mfaVerifiedAt: Date | null }>(`UPDATE sentinel_identity.session SET "lastActiveAt"=CASE WHEN $2 THEN "lastActiveAt" ELSE now() END WHERE id=$1 AND "lastActiveAt">now()-interval '30 minutes' AND "createdAt">now()-interval '8 hours' AND "expiresAt">now() RETURNING "mfaVerifiedAt"`, [current.session.id, request.headers.has('x-veycord-background')])
     if (!active.rows[0]) { await pool.query('DELETE FROM sentinel_identity.session WHERE id=$1',[current.session.id]); return null }
     const requestedWorkspace = request.headers.get('x-veycord-workspace-id')
     if (requestedWorkspace && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestedWorkspace)) return null

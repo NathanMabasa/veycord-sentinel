@@ -1,3 +1,4 @@
+import { backgroundMark } from "./features/workspace/activity";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import CasesView, { type CaseDrafts } from "./features/workspace/CasesView";
@@ -29,16 +30,14 @@ import type { AttackOrigins } from "../server/attack-origins";
 import { original, readable } from "./features/workspace/readable";
 import KeyReminders from "./features/workspace/KeyReminders";
 import type { RuleSummary } from "./features/workspace/overview/mitre";
+import { lastHours } from "./features/workspace/time-range";
 import "./private-workspace.css";
 
 const API_BASE = "/api/workspace/v1";
 type ApiPage<T> = { data: T[]; page?: { nextCursor: string | null } };
 type ApiData<T> = { data: T };
 type EventPage = { data: StoredEvent[]; page?: { nextCursor: string | null } };
-const rangeOf = (filters: Filters): EventRange => filters.range ?? {
-  from: new Date(Date.now() - filters.hours * 60 * 60 * 1000).toISOString(),
-  to: new Date().toISOString(),
-};
+const rangeOf = (filters: Filters): EventRange => filters.range ?? lastHours(filters.hours);
 function eventParams(filters: Filters, range: EventRange) {
   const params = new URLSearchParams({ from: range.from, to: range.to });
   if (filters.q.trim()) params.set("q", filters.q.trim());
@@ -86,6 +85,9 @@ function messageFor(error: unknown) {
   return "Could not reach the private workspace service. Check that it is running.";
 }
 
+const READ_TIMEOUT_MS = 15_000;
+const WRITE_TIMEOUT_MS = 20_000;
+
 async function fetchWorkspace<T>(
   path: string,
   signal: AbortSignal,
@@ -96,12 +98,15 @@ async function fetchWorkspace<T>(
   headers.set("Accept", "application/json");
   if (workspaceId) headers.set("x-veycord-workspace-id", workspaceId);
   if (init?.body) headers.set("Content-Type", "application/json");
+  for (const [name, value] of Object.entries(backgroundMark())) headers.set(name, value);
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
       ...init,
       headers,
-      signal,
+      // A connection that stalls without closing would otherwise leave the page waiting for good.
+      // Browsers from before 2024 cannot combine signals, so they go without the time limit.
+      signal: "any" in AbortSignal ? AbortSignal.any([signal, AbortSignal.timeout(init?.method ? WRITE_TIMEOUT_MS : READ_TIMEOUT_MS)]) : signal,
       cache: "no-store",
       credentials: "same-origin",
     });
@@ -164,6 +169,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
   const [filters, setFilters] = useState<Filters>(() => ({ q: "", source: "", severity: "", hours: readPreferences().defaultHours }));
   const [wantedFilters, setWantedFilters] = useState<Filters | null>(null);
   const [outdated, setOutdated] = useState(false);
+  const [auditError, setAuditError] = useState(false);
   const [eventRange, setEventRange] = useState<EventRange | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [findingId, setFindingId] = useState<string | null>(null);
@@ -253,8 +259,8 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
           loadEvents(activeFilters, controller.signal, range),
           requestJson<ApiPage<StoredFinding>>("/findings", controller.signal),
           requestJson<ApiPage<StoredCase>>("/cases", controller.signal),
-          administrator ? requestJson<ApiData<OperationsStatus>>("/operations", controller.signal) : Promise.resolve({data:null}),
-          administrator ? requestJson<ApiPage<AuditEntry>>("/audit", controller.signal) : Promise.resolve({data:[]}),
+          administrator ? requestJson<ApiData<OperationsStatus>>("/operations", controller.signal).catch(() => null) : null,
+          administrator ? requestJson<ApiPage<AuditEntry>>("/audit", controller.signal).catch(() => null) : null,
           analyticsRequest,
           sourceHealthRequest,
           originsRequest,
@@ -262,8 +268,9 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
         ]);
         if (sequenceRef.current !== sequence) return;
         setSummary(nextSummary.data);
-        setOperations(nextOperations.data);
-        setAudit(Array.isArray(nextAudit.data) ? nextAudit.data.slice(0, 100) : []);
+        if (nextOperations) setOperations(nextOperations.data);
+        if (nextAudit) setAudit(Array.isArray(nextAudit.data) ? nextAudit.data.slice(0, 100) : []);
+        setAuditError(administrator && nextAudit === null);
         setAnalytics(nextAnalytics?.data ?? null);
         setAnalyticsError(nextAnalytics === null);
         setSourceHealth(nextSourceHealth?.data ?? null);
@@ -287,7 +294,9 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
         // A background refresh may fail quietly, except when access has ended: the data must leave the screen.
         const accessEnded = caught instanceof PrivateApiError && (caught.status === 401 || caught.status === 403);
         if (!controller.signal.aborted && sequenceRef.current === sequence && (!quiet || accessEnded)) {
-          setWorkspaceState("error");
+          // What was already loaded stays readable. reportFailure clears it when access has ended.
+          setWorkspaceState((current) => current === "ready" ? current : "error");
+          setOutdated(true);
           reportFailure(caught);
         } else if (!controller.signal.aborted && sequenceRef.current === sequence) setOutdated(true);
       } finally {
@@ -304,6 +313,22 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
   useEffect(() => {
     void sessionRefresh.current();
   },[refreshRequest]);
+  // The bell and the device list ask on every page. When they are refused, everything else must be checked too.
+  const refused = uptime.refused + devices.refused;
+  const refusedSeen = useRef(0);
+  useEffect(() => {
+    // Waits for a save that is under way, because a refresh would cancel it.
+    if (refused <= refusedSeen.current || pending !== null) return;
+    refusedSeen.current = refused;
+    void sessionRefresh.current();
+  }, [refused, pending]);
+  const unsaved = cases.some((item) => caseDrafts[item.id] !== undefined && caseDrafts[item.id].note !== item.note);
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
 
   function reportFailure(caught: unknown) {
     if (caught instanceof PrivateApiError && (caught.status === 401 || caught.status === 403)) {
@@ -439,16 +464,20 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
     setPending("create-case");
     setError("");
     try {
-      await requestJson<ApiData<StoredCase>>("/cases", controller.signal, {
+      const created = await requestJson<ApiData<StoredCase>>("/cases", controller.signal, {
         method: "POST",
         body: JSON.stringify({ title, note: caseNote.trim(), findingId: caseFinding.id }),
       });
       if (sequenceRef.current !== sequence) return;
+      // Shown at once: a search started straight afterwards replaces the refresh below.
+      setCases((items) => [created.data, ...items.filter((item) => item.id !== created.data.id)]);
       setCaseFinding(null);
       setCaseTitle("");
       setCaseNote("");
       setNotice("Case created and linked to the finding.");
-      await refreshWorkspace(filters);
+      setPending(null);
+      // Quiet, so a refresh that fails cannot look like a case that was not saved.
+      void refreshWorkspace(filters, true);
     } catch (caught) {
       if (!controller.signal.aborted && sequenceRef.current === sequence) {
         reportFailure(caught);
@@ -526,26 +555,20 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
 
   async function refreshOperationsAndAudit() {
     if (!administrator) return;
-    const controller = new AbortController();
+    const { signal } = new AbortController();
     const sequence = sequenceRef.current;
-    try {
-      const [nextOperations, nextAudit] = await Promise.all([
-        administrator ? requestJson<ApiData<OperationsStatus>>("/operations", controller.signal) : Promise.resolve({data:null}),
-        administrator ? requestJson<ApiPage<AuditEntry>>("/audit", controller.signal) : Promise.resolve({data:[]}),
-      ]);
-      if (sequenceRef.current !== sequence) return;
-      setOperations(nextOperations.data);
-      setAudit(Array.isArray(nextAudit.data) ? nextAudit.data.slice(0, 100) : []);
-      const nextAnalytics = await requestJson<ApiData<WorkspaceAnalytics>>("/analytics", controller.signal);
-      if (sequenceRef.current !== sequence) return;
-      setAnalytics(nextAnalytics.data);
-      setAnalyticsError(false);
-    } catch (caught) {
-      if (sequenceRef.current === sequence) {
-        setAnalyticsError(true);
-        reportFailure(caught);
-      }
-    }
+    // The change is already saved. A figure that cannot be refreshed must not look like a failed save.
+    const optional = <T,>(path: string) => requestJson<T>(path, signal).catch((caught: unknown) => {
+      if (caught instanceof PrivateApiError && (caught.status === 401 || caught.status === 403) && sequenceRef.current === sequence) reportFailure(caught);
+      return null;
+    });
+    const [nextOperations, nextAudit, nextAnalytics] = await Promise.all([
+      optional<ApiData<OperationsStatus>>("/operations"), optional<ApiPage<AuditEntry>>("/audit"), optional<ApiData<WorkspaceAnalytics>>("/analytics"),
+    ]);
+    if (sequenceRef.current !== sequence) return;
+    if (nextOperations) setOperations(nextOperations.data);
+    if (nextAudit) setAudit(Array.isArray(nextAudit.data) ? nextAudit.data.slice(0, 100) : []);
+    if (nextAnalytics) { setAnalytics(nextAnalytics.data); setAnalyticsError(false); }
   }
 
   const sources = useMemo(
@@ -595,7 +618,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
 
           {view === "coverage" && <CoverageView rules={rules} findings={findings} origins={origins} originsError={originsError} onFindings={() => onNavigate("findings")} />}
 
-          {view === "reporting" && workspaceState === "ready" && <section className="private-workspace__section" aria-label="Report"><ReportView workspaceName="This workspace" generatedBy={sessionAccess.name} summary={summary} findings={findings} cases={cases} sources={sourceHealth?.enabled ? sourceHealth.sources : null} analytics={analytics} origins={origins} rules={rules} /></section>}
+          {view === "reporting" && workspaceState === "ready" && <section className="private-workspace__section" aria-label="Report"><ReportView workspaceName="This workspace" generatedBy={sessionAccess.name} summary={summary} findings={findings} moreOpen={moreOpen} cases={cases} sources={sourceHealth?.enabled ? sourceHealth.sources : null} analytics={analytics} origins={origins} rules={rules} /></section>}
 
           {view === "sources" && administrator && <KeyReminders sources={sourceHealth?.sources ?? []} />}
 
@@ -615,7 +638,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
           {view === "events" && <EventsView events={events} filters={filters} wanted={wantedFilters ?? filters} range={eventRange} sources={sources} loading={pending === "events" || pending === "refresh"} locked={saving} more={Boolean(eventsCursor)} admin={administrator} status={message} selected={openEvent}
             onSelect={setSelectedEvent} onQuery={(next) => void runEventQuery(next)} onMore={() => void loadMoreEvents()} onSamples={() => void addSyntheticSamples()} loadCounts={loadCounts} />}
 
-          {view === "findings" && <FindingsView findings={findings} selected={selectedFinding} onSelect={setFindingId} busy={pending !== null} canWrite={canWrite} status={message}
+          {view === "findings" && <FindingsView findings={findings} moreOpen={moreOpen} total={summary?.findingCount ?? findings.length} selected={selectedFinding} onSelect={setFindingId} busy={pending !== null} canWrite={canWrite} status={message}
             onTriage={(finding, status) => void triageFinding(finding, status)} onCreateCase={(finding) => { setCaseFinding(finding); setCaseTitle(`Review: ${finding.name}`); setCaseNote(""); }} onExplain={onExplain} onSearch={(host) => { if (!saving) showEvents({ q: host.slice(0, 120) }); }} />}
 
           {view === "cases" && <CasesView cases={cases} findings={findings} drafts={caseDrafts} onNote={(id, note) => setCaseDrafts((drafts) => ({ ...drafts, [id]: { note, from: drafts[id]?.from ?? cases.find((item) => item.id === id)?.note ?? "" } }))} selected={selectedCase} onSelect={setCaseId} saving={pending === `case:${caseId}`} busy={pending !== null} canWrite={canWrite} status={message}
@@ -647,7 +670,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
                 <span>{entry.actor === "user" ? `Account ${entry.details.actorId ?? "unknown"}` : entry.actor === "operator-service" ? "Service operator" : entry.actor === "collector" ? "Collector" : entry.actor === "endpoint" ? "Device" : "Maintenance"}</span>
                 {entry.resourceId && <code>{entry.resourceId}</code>}
               </li>)}
-            </ol> : <p className="private-workspace__operation-caveat">No audit entries have been recorded.</p>}
+            </ol> : <p className="private-workspace__operation-caveat">{auditError ? "The log could not be loaded. Refresh to try again." : "No audit entries have been recorded."}</p>}
           </section>}
 
         </div>

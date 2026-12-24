@@ -39,6 +39,10 @@ async function main() {
     if(stopping)return
     stopping=true
     server.close(()=>{void gateway.close().finally(()=>process.exit(0))})
+    // Whatever stops this process usually waits ten seconds before killing it. Closing first keeps the database tidy.
+    if('closeIdleConnections' in server)server.closeIdleConnections()
+    setTimeout(()=>{if('closeAllConnections' in server)server.closeAllConnections()},4_000).unref()
+    setTimeout(()=>process.exit(0),9_000).unref()
   }
   process.once('SIGINT',stop)
   process.once('SIGTERM',stop)
