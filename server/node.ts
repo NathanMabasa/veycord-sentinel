@@ -4,7 +4,7 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import { createServer as createHttpsServer } from 'node:https'
 import { readFile } from 'node:fs/promises'
 import { createGateway } from './gateway.js'
-import { securityHeaders } from './node-headers.js'
+import { isApplicationPage, securityHeaders } from './node-headers.js'
 import { assertRuntimeEnvironment } from './runtime-environment.js'
 
 async function main() {
@@ -22,7 +22,13 @@ async function main() {
   app.all('/api',c=>gateway.fetch(c.req.raw))
   app.all('/api/*',c=>gateway.fetch(c.req.raw))
   app.use('*',serveStatic({root:'./dist'}))
-  app.get('*',serveStatic({path:'./dist/index.html'}))
+  // A missing script must not be answered with the page: the browser would try to run HTML after an update.
+  app.get('/assets/*',c=>c.text('Not found',404))
+  const page=serveStatic({path:'./dist/index.html'})
+  app.get('*',async(c,next)=>{
+    const response=await page(c,next)
+    return response&&!isApplicationPage(c.req.path)?new Response(response.body,{status:404,headers:response.headers}):response
+  })
   app.onError((_error,c)=>c.json({error:{code:'INTERNAL_ERROR',message:'The request could not be completed'}},500))
   const listening = () => { process.stdout.write(`Veycord Sentinel is listening on ${tlsCertificatePath ? 'https' : 'http'}://${hostname}:${port}\n`) }
   const server = tlsCertificatePath && tlsPrivateKeyPath

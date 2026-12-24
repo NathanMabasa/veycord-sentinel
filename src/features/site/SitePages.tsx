@@ -1,11 +1,14 @@
 import { useEffect, useRef } from "react";
 import React from "react";
 import { ArrowRight, Database, BookOpen, Download, ExternalLink, Github, Globe2, HardDrive, LayoutDashboard, LockKeyhole, Menu, Shield, ShieldAlert, RadioTower } from "lucide-react";
-import { Link, NavLink, useLocation, useParams } from "react-router-dom";
+import { Link, Navigate, NavLink, useLocation, useParams } from "react-router-dom";
 import { appConfig } from "../../config";
 import Brand from "../../components/Brand";
+import NotFound from "../../components/NotFound";
 import "./site-redesign.css";
 import "./site-public.css";
+import { articles, type Block } from "./articles";
+import { pageMeta, retiredArticles } from "./page-meta";
 import { LiveRail, ProductTour } from "./HomeShowcase";
 import { SignalField } from "./SignalField";
 
@@ -175,7 +178,7 @@ function PublicFooter() {
         </div>
       </div>
       <div className="vs-footer__bottom">
-        <span>Veycord Sentinel · Apache-2.0 · Early development</span>
+        <span>Veycord Sentinel, free pilot. Open source under Apache-2.0. <a href={`${appConfig.githubUrl}/blob/main/docs/legal/TERMS.md`} target="_blank" rel="noreferrer">Terms</a> and <a href={`${appConfig.githubUrl}/blob/main/docs/legal/PRIVACY.md`} target="_blank" rel="noreferrer">Privacy notice</a>.</span>
         <span>Each workspace administrator decides which events are collected.</span>
       </div>
     </footer>
@@ -203,7 +206,7 @@ function FindingExample() {
 
 export function Landing() {
   useEffect(() => {
-    document.title = "Veycord Sentinel | Web app security in plain English";
+    document.title = pageMeta("/")!.title;
   }, []);
   return (
     <main className="site-public site-public--home">
@@ -221,7 +224,7 @@ export function Landing() {
         <li>Apache-2.0 open source</li>
         <li>Self-hostable</li>
         <li>WordPress plugin (alpha)</li>
-        <li>HTTP collector API</li>
+        <li>Website uptime checks</li>
         <li>Built in South Africa</li>
       </ul>
       <ProductTour />
@@ -340,7 +343,7 @@ function AppFooter() {
   return (
     <footer className="vs-footer vs-footer--app">
       <div className="vs-footer__bottom">
-        <span>Veycord Sentinel · Early development</span>
+        <span>Veycord Sentinel, free pilot</span>
         <span>Real event collection is configured by each workspace administrator.</span>
       </div>
     </footer>
@@ -364,8 +367,8 @@ export function PageFrame({
   const { pathname } = useLocation();
   const routeClass = pathname.split("/").filter(Boolean).join("-") || "home";
   useEffect(() => {
-    document.title = `${eyebrow[0] + eyebrow.slice(1).toLowerCase()} | Veycord Sentinel`;
-  }, [eyebrow]);
+    document.title = (appConfig.publicDemo ? pageMeta(pathname)?.title : undefined) ?? `${eyebrow[0] + eyebrow.slice(1).toLowerCase()} | Veycord Sentinel`;
+  }, [eyebrow, pathname]);
   if (appConfig.publicDemo) {
     return (
       <main className={`site-public site-public--${routeClass}`}>
@@ -399,36 +402,27 @@ export function ProductPage() {
       visual={<FindingExample />}
     >
       <div className="page-feature-grid">
-        {[
-          [
-            "Connect a source",
-            "Send selected events securely from your server.",
-            "/integrations",
-          ],
-          [
-            "Review a signal",
-            "See the event and rule behind each finding.",
-            "https://app.veycordsentinel.com/account",
-          ],
-          [
-            "Keep case context",
-            "Track evidence, status, and notes together.",
-            "https://app.veycordsentinel.com/account",
-          ],
-        ].map(([title, body, href]) => (
+        {([
+          ["Collect events", "Send chosen events from your server or WordPress. The key can only add events for its own app.", "/platform/data-pipelines"],
+          ["Review findings", "Rules flag what needs a look, including repeated failed sign-ins, and show the event behind each one.", "/platform/investigations"],
+          ["Keep cases", "Link the evidence, record what you checked and close it with a note.", "/platform/investigations"],
+          ["Watch your website", "A check every five minutes. You hear about it when a site goes down and when it is back.", "/get-started"],
+          ["Check a link", "See what an address really points to without opening it.", "/platform/url-review"],
+          ["Ask for an explanation", "Optional AI turns a finding into plain English. Names and addresses are swapped for labels first.", "/blog/stopping-attackers-from-tricking-our-ai"],
+        ] as const).map(([title, body, href]) => (
           <article key={title}>
             <h2>{title}</h2>
             <p>{body}</p>
-            {href.startsWith("http") ? <a href={href}>Open workspace <ArrowRight size={15} /></a> : <Link to={href}>Learn more <ArrowRight size={15} /></Link>}
+            <Link to={href} aria-label={`Learn more: ${title}`}>Learn more <ArrowRight size={15} /></Link>
           </article>
         ))}
       </div>
       <div className="notice-block">
         <LockKeyhole />
         <p>
-          <b>Pilot scope</b>
+          <b>What it does not do</b>
           <br />
-          Selected events, experimental rules, findings, and basic cases. No code scan or automatic response.
+          It does not scan your code, block traffic or change anything on your systems. Computer monitoring is still being tested and is not part of the hosted service.
         </p>
       </div>
       <div className="inline-links">
@@ -498,15 +492,10 @@ export function SolutionsPage() {
       <article><span>WordPress operators</span><h2>Keep a local history or send selected events.</h2><Link to="/integrations#wordpress">Explore the connector <ArrowRight size={15}/></Link></article>
       <article><span>Security learners</span><h2>Explore a synthetic investigation safely.</h2><Link to="/demo">Try the demo <ArrowRight size={15}/></Link></article>
     </section>
-    <div className="solution-boundary"><Shield size={19}/><p><b>Current pilot</b> · Selected events, experimental rules, findings, and basic cases.</p><Link to="/product">Product scope <ArrowRight size={14}/></Link></div>
+    <div className="solution-boundary"><Shield size={19}/><p><b>In the free pilot:</b> events, findings, cases, website uptime and optional AI explanations.</p><Link to="/product">Product scope <ArrowRight size={14}/></Link></div>
   </PageFrame>;
 }
 
-const articles = [
-  { slug: "security-events-without-the-jargon", category: "Getting started", title: "Security events without the jargon", summary: "A practical way to think about sign-in activity, failed checks, and the evidence an investigation needs.", body: ["A security event is a record of something that happened: a sign-in attempt, a change to an administrator account, or a rejected request. The record is a clue, not a verdict.", "Start by asking what system created the event, which identity or object it concerns, and when it happened. Keep only fields needed for investigation, and avoid sending passwords, session tokens, or unnecessary personal information.", "Veycord’s current rules are experimental and evaluate individual events. A finding should prompt a human review of its evidence and context."] },
-  { slug: "sending-events-safely", category: "Practical security", title: "Sending application events safely", summary: "Keep collection deliberate: choose events, protect the collector key, and test with synthetic data first.", body: ["Begin with a source you control and a synthetic test event. Confirm the event arrives before enabling delivery of real activity.", "Store collector credentials on the server in a secret manager or protected environment setting. Never place them in browser JavaScript, a public repository, or a support screenshot.", "Choose a small event set and define a retention period. Avoid collecting full request bodies or credentials. A successful receipt confirms intake only; it does not prove parsing or delivery health end to end."] },
-  { slug: "what-an-experimental-detection-means", category: "Product notes", title: "What an experimental detection means", summary: "Why an alert is a signal to investigate, not proof that an attack happened.", body: ["A detection rule looks for a defined pattern in the fields available to it. If the source omits context, the rule cannot infer it reliably.", "Experimental rules need positive, negative, and edge-case evidence before their scope can be trusted. Benign activity can match a pattern, and suspicious behavior can be missed.", "Review the event, check whether the source is trustworthy, compare related activity, and record what you learned. Veycord does not yet correlate multi-event sequences or automatically respond."] },
-];
 
 export function BlogPage() {
   return <PageFrame eyebrow="Field notes" title="Practical security, without the jargon." lead="Short guides to app events, safe connections, and what a finding can tell you.">
@@ -514,18 +503,30 @@ export function BlogPage() {
   </PageFrame>;
 }
 
+function ArticleBlock({ block }: { block: Block }) {
+  if ("heading" in block) return <h2>{block.heading}</h2>;
+  if ("text" in block) return <p>{block.text}</p>;
+  if ("list" in block) return <ul>{block.list.map((item) => <li key={item}>{item}</li>)}</ul>;
+  if ("steps" in block) return <ol>{block.steps.map((item) => <li key={item}>{item}</li>)}</ol>;
+  return <p><a href={block.href} target="_blank" rel="noreferrer">{block.link} <ExternalLink size={14} aria-hidden="true" /></a></p>;
+}
+
 export function BlogArticlePage() {
   const { slug } = useParams();
   const article = articles.find((item) => item.slug === slug);
-  if (!article) return <PageFrame eyebrow="Field notes" title="That article isn’t here." lead="Browse the current Veycord Sentinel field notes."><Link to="/blog">View all articles <ArrowRight size={15}/></Link></PageFrame>;
+  if (!article) return slug && retiredArticles.includes(slug) ? <Navigate to="/blog/security-events-without-the-jargon" replace /> : <NotFound />;
   return <PageFrame eyebrow={`Field notes · ${article.category}`} title={article.title} lead={article.summary}>
-    <article className="blog-article">{article.body.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}<div className="inline-links"><Link to="/blog">All field notes</Link><Link to="/docs">Documentation</Link></div></article>
+    <article className="blog-article">
+      <p className="blog-article__by">By <Link to="/company">Nathan Mabasa</Link>, developer of Veycord Sentinel. <time dateTime={article.published}>{new Date(article.published).toLocaleDateString("en-ZA", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}</time></p>
+      {article.body.map((block, index) => <ArticleBlock key={index} block={block} />)}
+      <div className="inline-links"><Link to="/blog">All field notes</Link><Link to="/docs">Documentation</Link></div>
+    </article>
   </PageFrame>;
 }
 
 export function CompanyPage() {
   return <PageFrame eyebrow="Company" title="Built in South Africa. Open to the world." lead="Veycord Sentinel is an open-source project making security activity easier for web app teams to understand." visual={<figure className="site-editorial-photo"><img src="/brand/veycord-company-story.jpg" alt="Two colleagues review a laptop together in a warmly lit studio."/></figure>}>
-    <div className="company-story company-story--editorial"><div><h2>Clarity belongs in the product.</h2><p>Choose what to send. See the evidence. Know what to check next.</p><p>We’re building a self-hostable security workspace from South Africa, with a plain-English path from an event to a useful review.</p><Link className="button button-primary" to="/product">Explore the product <ArrowRight size={15}/></Link></div><aside><span>How we work</span><b>Explain the evidence.</b><b>Keep data in your control.</b><b>Be clear about limits.</b></aside></div>
+    <div className="company-story company-story--editorial"><div><h2>Clarity belongs in the product.</h2><p>Choose what to send. See the evidence. Know what to check next.</p><p>Veycord Sentinel is built by Nathan Mabasa, a developer in South Africa. You can run it on your own server or use the hosted pilot.</p><Link className="button button-primary" to="/product">Explore the product <ArrowRight size={15}/></Link></div><aside><span>How we work</span><b>Explain the evidence.</b><b>Keep data in your control.</b><b>Be clear about limits.</b></aside></div>
     <div className="company-links"><Link to="/security">Security status <ArrowRight size={14}/></Link><Link to="/roadmap">What we’re building <ArrowRight size={14}/></Link><Link to="/community">Join the project <ArrowRight size={14}/></Link></div>
   </PageFrame>;
 }
@@ -575,32 +576,16 @@ export function DocsPage() {
 }
 export function RoadmapPage() {
   const phases = [
-    [
-      "Now",
-      "Product and learning prototype",
-      "Landing pages, synthetic investigation walkthrough, product research brain, framework decision.",
-    ],
-    [
-      "Next",
-      "Local end-to-end data path",
-      "Bounded event intake, normalization, local storage/search, one tested detection, alert evidence, case record.",
-    ],
-    [
-      "After that",
-      "Self-hosted small-team release",
-      "Containerized install, first supported sources, basic access control, audit and retention behaviors, backup and upgrade guidance.",
-    ],
-    [
-      "Now, as a pilot",
-      "Optional hosted workspaces",
-      "Free accounts with separate workspaces. An independent security review and a lawyer’s review of the terms come before any paid plan.",
-    ],
+    ["Works today", "The core workspace", "Events from your app or WordPress, findings, cases, reports, website uptime with email alerts, link checks, team roles and optional AI explanations."],
+    ["Being tested", "Computer monitoring", "Recording which programs start on enrolled Macs. It is off by default and not part of the hosted service yet."],
+    ["Next", "Fitting into your day", "Findings sent to where your team already works, a weekly summary and a simpler install for your own server."],
+    ["Before any paid plan", "Outside review", "An independent security test, and a lawyer’s review of the terms and privacy notice."],
   ];
   return (
     <PageFrame
       eyebrow="Roadmap"
-      title="A practical path, with gates."
-      lead="The roadmap prioritizes an end-to-end local workflow first. The hosted service stays a small, free pilot until security, privacy and cost evidence supports more."
+      title="What works, and what comes next."
+      lead="The hosted service stays a small, free pilot until an outside security test and a legal review are done."
     >
       <div className="roadmap-list">
         {phases.map(([when, title, body]) => (
@@ -616,10 +601,9 @@ export function RoadmapPage() {
       <div className="notice-block">
         <Shield />
         <p>
-          <b>Scope decision</b>
+          <b>Not planned</b>
           <br />
-          Firewall enforcement, silent automated response, SPL compatibility,
-          and multi-node scale are outside the initial product scope.
+          Blocking network traffic, changing your systems without asking, and running across many servers.
         </p>
       </div>
       <Link to="/integrations" className="button button-primary">
@@ -633,127 +617,53 @@ export function SecurityPage() {
     <PageFrame
       eyebrow="Security"
       title="Security work should be inspectable."
-      lead="Veycord Sentinel is a prototype, not a production security service. This page distinguishes current behavior from the controls still required."
+      lead="What protects your account and data today, what has not been checked by an outsider yet, and how to tell us about a problem."
     >
       <div className="status-table">
         <div>
-          <b>Application event collection</b>
-          <span>Private collector accepts bounded, source-bound event batches. Workspace admin must issue a credential.</span>
-          <em className="status-ready">Available for controlled pilot</em>
+          <b>Signing in</b>
+          <span>Confirmed email and an authenticator code are required before any workspace data is shown.</span>
+          <em className="status-ready">In place</em>
         </div>
         <div>
-          <b>Account access</b>
-          <span>Verified email, MFA, and server-side workspace membership and role checks protect account access.</span>
-          <em className="status-ready">Available</em>
+          <b>Separate workspaces</b>
+          <span>The server checks membership on every request, and the database refuses rows from another workspace. An automated test signs up two strangers and tries each one’s routes with the other’s details.</span>
+          <em className="status-ready">In place</em>
         </div>
         <div>
-          <b>Creating an account</b>
-          <span>Installations may enable self-service signup after email confirmation and Turnstile are configured. Otherwise, an administrator must invite new users.</span>
-          <em className="status-planned">Configuration-dependent</em>
+          <b>Incoming events</b>
+          <span>A key can only add events for its own app. It cannot read anything. Size and rate are limited.</span>
+          <em className="status-ready">In place</em>
         </div>
         <div>
-          <b>Code scanning and fixes</b>
-          <span>Sentinel does not scan repositories or deployed sites and does not make code changes.</span>
-          <em className="status-planned">Not available</em>
+          <b>AI explanations</b>
+          <span>Off until an administrator turns them on. The AI has no tools and no access to your workspace.</span>
+          <em className="status-ready">In place</em>
         </div>
         <div>
-          <b>Security verification</b>
-          <span>
-            ASVS-aligned control evidence and independent review remain future
-            gates.
-          </span>
-          <em className="status-planned">Planned</em>
+          <b>Backups</b>
+          <span>Encrypted copies are kept away from the server, and restoring one has been tested.</span>
+          <em className="status-ready">In place</em>
+        </div>
+        <div>
+          <b>Outside security test</b>
+          <span>No independent company has tested Veycord Sentinel yet.</span>
+          <em className="status-planned">Not done</em>
+        </div>
+        <div>
+          <b>Certification</b>
+          <span>We hold no security certificate and do not claim POPIA compliance.</span>
+          <em className="status-planned">None</em>
         </div>
       </div>
-      <p className="wide-copy">Report sensitive findings through <a href={`${appConfig.githubUrl}/security/advisories/new`} target="_blank" rel="noreferrer">GitHub private vulnerability reporting</a>. Do not include customer data or credentials.</p>
-      <h2 className="subheading">Before real telemetry is accepted</h2>
-      <ul className="security-list">
-        <li>
-          Independent verification of identity, workspace isolation, and server-side authorization.
-        </li>
-        <li>Input, query, retention, concurrency, and cost limits.</li>
-        <li>
-          Privacy inventory, deletion behavior, residency/subprocessor
-          disclosures, and POPIA review.
-        </li>
-        <li>
-          Cross-tenant, export, queued-work, and recovery testing; independent
-          security assessment.
-        </li>
-      </ul>
-      <h2 className="subheading">Cisco practices and certification</h2>
+      <h2 className="subheading">Found a problem?</h2>
+      <p className="wide-copy">Tell us privately through <a href={`${appConfig.githubUrl}/security/advisories/new`} target="_blank" rel="noreferrer">GitHub private vulnerability reporting</a>. Please leave out customer data and passwords, and test only on your own installation.</p>
+      <h2 className="subheading">How changes are checked</h2>
       <p className="wide-copy">
-        Sentinel is not Cisco certified. Cisco’s public development guidance is a
-        reference for our threat modeling, review, testing and vulnerability response.
-        Certification would require a defined assessment program, scope and successful
-        external evaluation. <a href={`${appConfig.githubUrl}/blob/main/docs/security/ASSURANCE-MATRIX.md`} target="_blank" rel="noreferrer">Read our current assurance evidence and open gaps.</a>
-      </p>
-      <h2 className="subheading">Security lifecycle we are building toward</h2>
-      <p className="wide-copy">
-        Cisco describes a lifecycle spanning planning, development, validation,
-        launch, operation, and monitoring, supported by threat modeling,
-        security requirements, vulnerability testing, and ongoing updates. We
-        are using those principles as a maturity reference and translating them
-        into evidence gates for this small open-source project; this is not
-        Cisco certification or equivalent assurance.
-      </p>
-      <div className="security-lifecycle">
-        {[
-          [
-            "Plan",
-            "Threat model, privacy review, abuse cases, security requirements, and explicit trust boundaries.",
-          ],
-          [
-            "Develop",
-            "Secure defaults, reviewed dependencies, secret handling, least privilege, and automated code analysis.",
-          ],
-          [
-            "Validate",
-            "Unit and integration tests, dependency/container scans, fuzzing of parsers, and authorization tests.",
-          ],
-          [
-            "Release",
-            "Signed builds, SBOM/provenance, reproducible release process, documented known issues, and rollback plan.",
-          ],
-          [
-            "Operate",
-            "Hardening guidance, supported versions, backup/restore, logging without sensitive payloads, and incident playbooks.",
-          ],
-          [
-            "Monitor",
-            "Coordinated vulnerability disclosure, patch targets, advisories, dependency updates, and end-of-life policy.",
-          ],
-        ].map(([phase, body]) => (
-          <article key={phase}>
-            <b>{phase}</b>
-            <p>{body}</p>
-          </article>
-        ))}
-      </div>
-      <p className="wide-copy">
-        The project does not claim POPIA compliance, government approval, or
-        production readiness.
-      </p>
-      <p className="source-links">
-        Reference:{" "}
-        <a
-          href="https://www.cisco.com/c/en/us/products/collateral/servers-unified-computing/compute-security-hardening-guide-standalone-wp.html"
-          target="_blank"
-          rel="noreferrer"
-        >
-          Cisco Secure Development Lifecycle overview
-        </a>{" "}
-        ·{" "}
-        <a
-          href="https://blogs.cisco.com/security/always-on-assurance"
-          target="_blank"
-          rel="noreferrer"
-        >
-          Cisco on continuous security assurance
-        </a>
+        Every change to the source runs the automated tests and a code scan before it is accepted. Automatic checks miss things, which is why the outside test is on the list above. <a href={`${appConfig.githubUrl}/blob/main/docs/security/ASSURANCE-MATRIX.md`} target="_blank" rel="noreferrer">Read the evidence and the open gaps</a>.
       </p>
       <Link to="/docs">
-        Review the setup and product limits <ArrowRight size={15} />
+        Read the setup guide and limits <ArrowRight size={15} />
       </Link>
     </PageFrame>
   );
@@ -762,8 +672,8 @@ export function CommunityPage() {
   return (
     <PageFrame
       eyebrow="Community"
-      title="Help shape the first release."
-      lead="Veycord Sentinel is early-stage. Contributions are most useful when they improve a real user workflow, strengthen a documented control, or make the project easier to run."
+      title="Built in the open."
+      lead="Read the code, report a bug or suggest a rule. Anyone can propose a change, and the developer reviews each one before it goes in."
     >
       <div className="community-grid">
         <article>
@@ -778,13 +688,12 @@ export function CommunityPage() {
         </article>
         <article>
           <BookOpen />
-          <h2>Read the project brain</h2>
+          <h2>Read the field notes</h2>
           <p>
-            The Obsidian-compatible product brain records research, architecture
-            proposals, security gates, and open decisions.
+            What we learned while building it, written so it helps even if you never use Veycord.
           </p>
-          <Link to="/product">
-            Review product direction <ArrowRight size={15} />
+          <Link to="/blog">
+            Read the notes <ArrowRight size={15} />
           </Link>
         </article>
         <article>

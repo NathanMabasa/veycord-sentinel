@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
-import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Landing, PageFrame, ProductPage, DocsPage, RoadmapPage, SecurityPage, CommunityPage, SolutionsPage, BlogPage, BlogArticlePage, CompanyPage, ThreatBriefingsPage, PlatformTopicPage } from "./features/site/SitePages";
 import WorkspacePage from "./features/workspace/WorkspacePage";
 import ApiExplorer from "./ApiExplorer";
 import { appConfig } from "./config";
+import NotFound from "./components/NotFound";
 import { GetStartedPage, ConnectionsPage, HttpSetupPage } from "./features/site/OnboardingPages";
 const AccountPage = lazy(() => import('./features/account/AccountPage'));
 const Console = lazy(() => import('./features/demo/Console'));
@@ -16,12 +17,10 @@ function RoutePosition() {
     previousPath.current = pathname;
     if (hash) {
       try { document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView({ block: "start" }); } catch { /* Invalid fragments do not block navigation. */ }
-    } else {
+    } else if (changed) {
       window.scrollTo(0, 0);
-      if (changed) {
-        const heading = document.querySelector<HTMLElement>("h1");
-        if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
-      }
+      const heading = document.querySelector<HTMLElement>("h1");
+      if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
     }
   }, [pathname, hash]);
   return null;
@@ -33,7 +32,11 @@ function ExternalLogin() {
 }
 
 function App() {
-  return <BrowserRouter><RoutePosition />{appConfig.publicDemo ? <Routes>
+  return <BrowserRouter><RoutePosition /><AppRoutes /></BrowserRouter>;
+}
+
+export function AppRoutes() {
+  return appConfig.publicDemo ? <Routes>
     <Route path="/" element={<Landing />} />
     <Route path="/product" element={<ProductPage />} />
     <Route path="/platform/data-pipelines" element={<PlatformTopicPage topic="data" />} />
@@ -60,13 +63,9 @@ function App() {
     <Route path="/" element={<Navigate to="/workspace" replace />} />
     <Route path="/login" element={<Navigate to="/account" replace />} />
     <Route path="/account" element={<Suspense fallback={<p role="status">Loading account access…</p>}><AccountPage/></Suspense>} />
-    <Route path="/integrations" element={<ConnectionsPage />} />
     <Route path="/workspace" element={<WorkspacePage />} />
-    <Route path="*" element={<Navigate to="/account" replace />} />
-  </Routes>}</BrowserRouter>;
+    <Route path="*" element={<NotFound />} />
+  </Routes>;
 }
 
-function NotFound() {
-  return <PageFrame eyebrow="NOT FOUND" title="That page isn’t here." lead="Use the navigation to return to the product, integrations, or sign-in."><Link className="button button-primary" to="/">Back to Veycord Sentinel</Link></PageFrame>;
-}
 export default App;

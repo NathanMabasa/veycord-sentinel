@@ -13,3 +13,6 @@ export function securityHeaders(options:{hsts:boolean}):MiddlewareHandler{
     if(options.hsts)c.header('Strict-Transport-Security','max-age=15552000')
   }
 }
+
+/** The addresses src/App.tsx has a page for. Anything else shows its "not found" page and must say so in the status. */
+export const isApplicationPage=(path:string)=>/^\/(?:login|account|workspace)?\/?$/.test(path)

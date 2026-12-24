@@ -1,0 +1,14 @@
+.lost { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; background: #08090c; color: #f4f5f7; font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color-scheme: dark; }
+.lost > header { padding: 20px clamp(20px, 5vw, 48px); }
+.lost__body { flex: 1; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; width: min(100% - 40px, 720px); margin-inline: auto; padding-block: 24px 96px; }
+.lost__dots { width: 100%; margin-bottom: 40px; fill: #22262e; }
+.lost__dots .is-lit { fill: #f4f5f7; }
+.lost__dots .is-zero { fill: #ff6a00; }
+.lost h1 { margin: 0 0 12px; color: inherit; font-size: clamp(30px, 5vw, 44px); font-weight: 500; line-height: 1.1; letter-spacing: -.02em; }
+.lost h1:focus { outline: none; }
+.lost p { margin: 0 0 28px; color: #a3a9b4; font-size: 17px; line-height: 1.6; }
+.lost nav { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+.lost nav a { display: inline-flex; align-items: center; min-height: 44px; color: #f4f5f7; font-size: 15px; text-underline-offset: 4px; }
+.lost nav .lost__main { padding: 0 20px; border-radius: 6px; background: #ff6a00; color: #08090c; font-weight: 600; text-decoration: none; }
+.lost nav .lost__main:hover { background: #ff7f24; }
+.lost a:focus-visible { outline: 2px solid #ff6a00; outline-offset: 3px; }

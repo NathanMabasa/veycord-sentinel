@@ -268,6 +268,9 @@
 .private-workspace__table td.is-mono,
 .private-workspace .is-mono,
 .private-workspace code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; }
+/* Values come from outside: one long host name must not push the other columns off the screen. */
+.private-workspace__table td { overflow-wrap: anywhere; }
+.private-workspace__table td:first-child, .private-workspace__table td:nth-last-child(-n+2):not([colspan]) { white-space: nowrap; overflow-wrap: normal; }
 .private-workspace__event-name { min-width: 260px; color: #e3e9f1 !important; font-weight: 560; }
 .private-workspace__severity {
   display: inline-flex;

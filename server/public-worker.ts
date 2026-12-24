@@ -12,6 +12,10 @@ const securityHeaders = {
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
 }
 
+// Same addresses as the _redirects file, which only static hosting reads.
+const moved: Record<string, string> = { '/blog/what-an-experimental-detection-means': '/blog/security-events-without-the-jargon' }
+const decode = (base64: string) => Uint8Array.from(atob(base64), character => character.charCodeAt(0))
+
 // Public website and synthetic fixture API only: deliberately no private gateway, PostgreSQL or env bindings.
 export default {
   async fetch(request: Request): Promise<Response> {
@@ -24,10 +28,16 @@ export default {
     } else if (!['GET', 'HEAD'].includes(request.method)) {
       response = new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } })
     } else {
-      const asset = assets[path] ?? (!path.startsWith('/assets/') && !/\.[^/]+$/.test(path) ? assets['/index.html'] : undefined)
-      if (!asset) response = new Response('Not found', { status: 404 })
-      else {
-        const body = request.method === 'HEAD' ? null : Uint8Array.from(atob(asset.base64), character => character.charCodeAt(0))
+      // Every page is its own file, so an unknown address is a real 404 and not the home page with a 200.
+      const asset = path === '/' ? assets['/index.html'] : path.endsWith('.html') ? undefined : assets[path] ?? assets[`${path}.html`]
+      const target = moved[path] ?? (path.length > 1 && path.endsWith('/') && assets[`${path.slice(0, -1)}.html`] ? path.slice(0, -1) : undefined)
+      if (target) {
+        response = new Response(null, { status: 301, headers: { Location: target, 'Cache-Control': 'no-cache' } })
+      } else if (!asset) {
+        const page = path.startsWith('/assets/') ? undefined : assets['/404.html']
+        response = new Response(page ? decode(page.base64) : 'Not found', { status: 404, headers: { 'Content-Type': page?.contentType ?? 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache' } })
+      } else {
+        const body = decode(asset.base64)
         const download = path === '/downloads/veycord-sentinel-wordpress-0.1.1.zip'
         response = new Response(body, { headers: {
           'Content-Type': asset.contentType,

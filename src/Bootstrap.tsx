@@ -4,14 +4,14 @@ import type { ComponentType, ReactNode } from 'react'
 function StartupScreen({ failed = false }: { failed?: boolean }) {
   return <div className="startup-screen" role={failed ? 'alert' : 'status'} aria-label={failed ? 'Application unavailable' : 'Loading Veycord Sentinel'}>
     <div className="startup-content">
-      <div className="startup-brand" aria-hidden="true"><img className="startup-mark" src="/brand/veycord-mark.svg" alt="" /><span><b>veycord</b><small>sentinel</small></span></div>
+      <img className="startup-logo" src="/brand/veycord-wordmark-v2.png" width="1240" height="300" alt="" />
       <p>{failed ? 'The application could not load.' : 'Loading Veycord Sentinel…'}</p>
       {failed ? <><span className="startup-help">Check your connection, then try again.</span><button type="button" onClick={() => window.location.reload()}>Reload application</button></> : <span className="startup-indicator" aria-hidden="true"><i /></span>}
     </div>
   </div>
 }
 
-class ApplicationBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+export class ApplicationBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
   static getDerivedStateFromError() { return { failed: true } }
   render() { return this.state.failed ? <StartupScreen failed /> : this.props.children }
