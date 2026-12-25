@@ -1,6 +1,6 @@
 # Veycord Sentinel hosted service: Terms of use
 
-**Version 2026-12-24.** These terms are written in plain language. [TO CONFIRM: lawyer's review]
+**Version 2026-12-24.** These terms are written in plain language.
 
 > **Please read section 9 before you sign up.** It limits what you can claim if the service fails or misses an attack.
 
