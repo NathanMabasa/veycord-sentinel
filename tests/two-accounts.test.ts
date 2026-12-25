@@ -381,6 +381,8 @@ test('two people who sign up separately can never read or change each other\'s d
       await admin.query("INSERT INTO sentinel_identity.bug_reports(user_id,workspace_id,page,summary,details) VALUES($1,$3,'other','from alice',''),($2,$3,'other','from bob','')", [alice.ids.person, bob.ids.person, alice.workspace])
       await admin.query('UPDATE public.cases SET assignee_id=$1 WHERE workspace_id=$2', [alice.ids.person, bob.workspace])
       const everything = async () => Promise.all([rows(alice.workspace), rows(bob.workspace)])
+      // Later steps raised another alert, and the server emails it by itself within seconds.
+      await admin.query("UPDATE public.finding_alerts SET email_state='skipped'")
       const before = await everything()
 
       await join('viewer')
