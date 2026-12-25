@@ -1,6 +1,6 @@
 # Veycord Sentinel hosted service: Privacy notice
 
-**Version 2026-12-24.** This notice explains how personal information is handled in the hosted Veycord Sentinel service at app.veycordsentinel.com, under the Protection of Personal Information Act 4 of 2013 (POPIA). [TO CONFIRM: lawyer's review]
+**Version 2026-12-24.** This notice explains how personal information is handled in the hosted Veycord Sentinel service at app.veycordsentinel.com, under the Protection of Personal Information Act 4 of 2013 (POPIA).
 
 The service is run by **Nathan Mabasa**, an individual software developer in South Africa ("I", "me"). It is not run by a company. If a company takes over the service, account holders will be told by email first.
 
