@@ -361,7 +361,7 @@ export function PageFrame({
   compact?: boolean;
   eyebrow: string;
   title: string;
-  lead: string;
+  lead?: string;
   children: React.ReactNode;
   visual?: React.ReactNode;
 }) {
@@ -387,7 +387,7 @@ export function PageFrame({
     <main className={`site-public site-app site-public--${routeClass}${compact ? " site-app--compact" : ""}`}>
       <AppHeader />
       <section className="vs-page-hero vs-page-hero--app">
-        <div className="vs-page-hero__copy"><h1>{title}</h1><p>{lead}</p></div>
+        <div className="vs-page-hero__copy"><h1>{title}</h1>{lead && <p>{lead}</p>}</div>
       </section>
       <div className={`vs-page-content vs-page-content--${routeClass}`}>{children}</div>
       <AppFooter />

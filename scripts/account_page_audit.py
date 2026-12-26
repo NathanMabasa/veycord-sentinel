@@ -1,5 +1,5 @@
 """Sign-in and sign-up page checks. The identity API and Turnstile are simulated; nothing leaves this machine."""
-import json, os
+import json, os, re
 from pathlib import Path
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright, expect
@@ -254,6 +254,74 @@ with sync_playwright() as p:
     panel.get_by_role('button', name='Remove Sipho', exact=True).click(); confirm('Remove person', 'Sipho was removed.')
     panel.get_by_role('button', name='Give access to Lerato', exact=True).click(); confirm('Give access', 'Lerato can view this workspace again.')
     panel.get_by_role('button', name='Cancel the invitation for guest@example.test').click(); confirm('Cancel invitation', 'was cancelled')
+    page.context.close()
+
+    # Ending a key names the app, and starting something else closes the question, so the wrong key is never ended.
+    page, state = open_page(browser, OPEN, session=signed_in)
+    keys = [{'id': str(number), 'source': name, 'createdAt': '2026-12-01T00:00:00.000Z', 'expiresAt': '2099-01-01T00:00:00.000Z', 'revokedAt': None} for number, name in enumerate(['shop-a', 'shop-b'])]
+    page.route('**/api/workspace/v1/**', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps({'data': {'enabled': True, 'sources': keys} if route.request.url.endswith('/sources') else {'members': [], 'invitations': []}})))
+    page.goto(origin + '/account', wait_until='networkidle')
+    row = lambda name: page.locator('.account-source-list li').filter(has_text=name)
+    question = page.get_by_role('heading', name=re.compile('^End the key'))
+    row('shop-a').get_by_role('button', name='End key').click()
+    expect(question).to_have_text('End the key for shop-a?')
+    row('shop-b').get_by_role('button', name='Replace').click()
+    check('replacing one key closes the question about another', question.count() == 0)
+    row('shop-b').get_by_role('button', name='End key').click()
+    expect(question).to_have_text('End the key for shop-b?')
+    check('a key without a replacement gets the permanent warning', page.get_by_text('This cannot be undone.').is_visible())
+    page.context.close()
+
+    # A link in an alert email still opens its page after signing in.
+    page, state = open_page(browser, OPEN)
+    page.route('**/api/workspace/v1/**', workspace)
+    page.route('**/api/auth/sign-in/email', lambda route: route.fulfill(status=200, content_type='application/json', body='{"twoFactorRedirect": true}'))
+    def second_step(route):
+        state['session'] = signed_in
+        route.fulfill(status=200, content_type='application/json', body='{}')
+    page.route('**/api/auth/two-factor/verify-totp', second_step)
+    page.goto(origin + '/workspace#findings', wait_until='networkidle')
+    page.get_by_label('Email address').fill('thandi@example.test'); page.get_by_label('Password', exact=True).fill(PASSWORD)
+    page.locator('.auth-form form button.button-primary, form button.button-primary').first.click()
+    page.locator('input[autocomplete=one-time-code]').fill('123456')
+    page.locator('form button.button-primary').first.click()
+    page.wait_for_url('**/workspace*')
+    check(f'signing in returns to the page that was asked for: {page.url}', page.url.endswith('/workspace#findings'))
+    page.context.close()
+
+    # One form changes the password: the code is checked first, then the change is sent.
+    refused = set()
+    page, state = open_page(browser, OPEN, session=signed_in, fail=refused)
+    page.route('**/api/workspace/v1/**', workspace)
+    page.goto(origin + '/account#security', wait_until='networkidle')
+    security = page.locator('#security')
+    check('a link from Settings opens the section it names', security.get_by_label('New password', exact=True).is_visible() and security.evaluate('box => box.getBoundingClientRect().top < innerHeight'))
+    security.get_by_label('Current authenticator code', exact=True).fill('123456')
+    security.get_by_label('Current password', exact=True).fill(PASSWORD)
+    security.get_by_label('New password', exact=True).fill(PASSWORD + ' new')
+    refused.add('/change-password')
+    security.get_by_role('button', name='Change password', exact=True).click()
+    expect(security.get_by_role('alert')).not_to_be_empty()
+    check('the code is confirmed before the password changes', [path for path, _ in state['posts'][-2:]] == ['/two-factor/verify-totp', '/change-password'])
+    check('a refused change keeps no password on the page', all(security.get_by_label(name, exact=True).input_value() == '' for name in ('Current password', 'New password')))
+    refused.clear()
+    security.get_by_label('Current password', exact=True).fill(PASSWORD)
+    security.get_by_label('New password', exact=True).fill(PASSWORD + ' new')
+    security.get_by_role('button', name='Change password', exact=True).click()
+    expect(security.get_by_text('Password changed.')).to_be_visible()
+    check('a mistyped password does not cost a second code', [path for path, _ in state['posts'][-3:]] == ['/two-factor/verify-totp', '/change-password', '/change-password'])
+    check('nothing typed stays in the form', all(security.get_by_label(name, exact=True).input_value() == '' for name in ('Current authenticator code', 'Current password', 'New password')))
+    security.get_by_label('Authenticator code, to sign out other browsers').fill('123456')
+    security.get_by_role('button', name='Sign out other sessions').click()
+    expect(security.get_by_text('Other browsers are signed out.', exact=True)).to_be_visible()
+    check('other sessions end', state['posts'][-1][0] == '/revoke-other-sessions')
+    page.get_by_role('button', name='Create a key', exact=True).click()
+    page.get_by_label('Name of the app').fill('My Shop')
+    check('an app name becomes a safe name the browser accepts', page.get_by_label('Name of the app').input_value() == 'my-shop' and page.get_by_label('Name of the app').evaluate('field => field.checkValidity() && !new RegExp("^(?:" + field.pattern + ")$", "v").test("a b")'))
+    page.locator('.source-create').get_by_role('button', name='Cancel').click()
+    for width in (1440, 390, 320):
+        page.set_viewport_size({'width': width, 'height': 900}); check(f'the account page fits {width}', fits(page, width))
+        page.screenshot(path=str(output / f'account-{width}.png'), full_page=True)
     page.context.close()
 
     page, state = open_page(browser, OPEN, session=signed_in)

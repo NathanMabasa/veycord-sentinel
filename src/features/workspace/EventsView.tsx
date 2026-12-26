@@ -78,7 +78,7 @@ export default function EventsView({ events, filters, wanted, range, sources, lo
       </div>
       {active.length > 0 && <ul className="wk-active" aria-label="Filters in use">{active.map(([label, patch]) => <li key={label}><button type="button" disabled={locked} onClick={() => change(patch)}><span className="sr-only">Remove filter: </span>{label}<span aria-hidden="true">×</span></button></li>)}</ul>}
 
-      <header className="wk-head"><h2>{known ? `${known.total.toLocaleString()} ${known.total === 1 ? 'event' : 'events'}` : counts === 'failed' ? 'Events' : 'Counting…'}</h2><p className="sr-only" role="status">{known && `${known.total.toLocaleString()} matching`}</p><span>{known && known.total > 0 && zoomable && 'Choose a bar to zoom in'}</span></header>
+      <header className="wk-head"><h2>{known ? `${known.total.toLocaleString()} ${known.total === 1 ? 'event' : 'events'}` : counts === 'failed' ? 'Events' : 'Counting…'}</h2><p className="sr-only" role="status">{known && `${known.total.toLocaleString()} matching`}</p></header>
       {known && known.total > 0 && <EventChart buckets={known.buckets} to={known.to} name="Matching events over time" onPick={zoomable ? (from, to) => { if (!locked) change({ range: { from, to } }) } : undefined} />}
       {counts === 'failed' && <p className="wk-empty">The chart could not be drawn. Try a shorter time range. The list below still works.</p>}
 
@@ -96,15 +96,13 @@ export default function EventsView({ events, filters, wanted, range, sources, lo
     {selected && <SidePanel rowId={selected.id} title={selected.event} onClose={() => onSelect(null)}>
       <p className="wk-panel__meta"><b className={`wk-severity is-${selected.severity}`}>{severityName(selected.severity)}</b>, {fullTime(selected.timestamp)}</p>
       {status}
-      <p className="wk-panel__hint">Choose a value to search for it.</p>
       <dl className="wk-fields">
         {([['App', 'source'], ['Host', 'host'], ['Person', 'user'], ['Address', 'srcIp']] as const).map(([name, field]) => selected[field] && <div key={name}><dt>{name}</dt><dd><button type="button" className="wk-link" disabled={locked} onClick={() => { onSelect(null); change({ q: original(selected)[field]!.slice(0, 120), range: undefined }) }}>{selected[field]}</button></dd></div>)}
         {selected.outcome && <div><dt>Outcome</dt><dd className={isBad(selected.outcome) ? 'wk-bad' : undefined}>{severityName(selected.outcome)}</dd></div>}
       </dl>
       {selected.attributes && Object.keys(selected.attributes).length > 0 && <><h3>More fields</h3><dl className="wk-fields">{Object.entries(selected.attributes).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{String(value)}</dd></div>)}</dl></>}
       {selected.raw && <><h3>Original record</h3><pre tabIndex={0} aria-label="Original record">{selected.raw}</pre></>}
-      <h3>Reference</h3>
-      <dl className="wk-fields"><div><dt>Event ID</dt><dd>{selected.eventId}</dd></div><div><dt>Record ID</dt><dd>{selected.id}</dd></div><div><dt>Received</dt><dd>{fullTime(selected.receivedAt)}</dd></div></dl>
+      <details className="wk-more"><summary>Reference</summary><dl className="wk-fields"><div><dt>Event ID</dt><dd>{selected.eventId}</dd></div><div><dt>Record ID</dt><dd>{selected.id}</dd></div><div><dt>Received</dt><dd>{fullTime(selected.receivedAt)}</dd></div></dl></details>
     </SidePanel>}
   </div>
 }

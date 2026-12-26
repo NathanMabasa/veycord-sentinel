@@ -46,9 +46,8 @@
   .alert-bell__button { width: 44px; height: 44px; }
   .alert-bell__list { position: fixed; top: 66px; right: 16px; max-height: calc(100dvh - 82px); }
 }
-/* The bell needs room in the phone top bar. The role stays on the Account page. */
+/* The bell needs room in the phone top bar. */
 @media (max-width: 480px) {
-  .workspace-app .workspace-app__identity > b { display: none; }
   .workspace-app .workspace-app__topbar, .workspace-app .workspace-app__mobile-brand { gap: 8px; }
   .workspace-app .workspace-app__topbar { padding-inline: 12px; }
   .workspace-app .workspace-app__identity { gap: 5px; }

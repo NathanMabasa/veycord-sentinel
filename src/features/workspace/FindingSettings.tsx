@@ -18,7 +18,7 @@ function FindingEmails({ workspaceId }: { workspaceId: string }) {
     setMessage(reply.ok ? 'Saved.' : reply.message); setPending(false)
   }
   return <div className="settings-row"><div><label htmlFor="settings-emails">Email administrators about findings</label>
-    <small>{saved && !saved.emailAlerts ? 'Email is not set up on this installation. Alerts still appear under the bell.' : 'Sent straight away, then not again for the same rule and app for six hours. At most 10 a day, and 6 for one app. Fewer for medium findings, to keep room for high ones.'}</small><small role="status">{message}</small></div>
+    <small>{saved && !saved.emailAlerts ? 'Email is not set up on this installation. Alerts still appear under the bell.' : 'At most 10 a day, fewer for one app. Repeats wait six hours.'}</small><small role="status">{message}</small></div>
     <select id="settings-emails" value={saved?.level ?? 'medium'} disabled={!saved?.emailAlerts || pending} onChange={event => void change(event.target.value as EmailLevel)}>
       {LEVELS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
 }
@@ -35,8 +35,8 @@ export default function FindingSettings({ workspaceId }: { workspaceId: string }
     setMessage(reply.ok ? 'Saved.' : reply.message); setPending(false)
   }
   return <section className="settings-card" aria-labelledby="settings-detection-title">
-    <header><h2 id="settings-detection-title">Findings</h2><p>Applies to everyone in this workspace.</p></header>
-    <div className="settings-row"><div><label htmlFor="settings-threshold">Failed sign-ins before a finding</label><small>Counted for each app within five minutes. Raise it if a busy app reports ordinary mistakes.</small><small role="status">{message}</small></div>
+    <header><h2 id="settings-detection-title">Findings</h2><p>For everyone in this workspace.</p></header>
+    <div className="settings-row"><div><label htmlFor="settings-threshold">Failed sign-ins before a finding</label><small>Per app, within five minutes.</small><small role="status">{message}</small></div>
       <select id="settings-threshold" value={saved ?? 5} disabled={saved === null || pending} onChange={event => void change(Number(event.target.value))}>
         {[...new Set([...CHOICES, ...(saved === null ? [] : [saved])])].sort((a, b) => a - b).map(value => <option key={value} value={value}>{value}</option>)}</select></div>
     <FindingEmails workspaceId={workspaceId} />

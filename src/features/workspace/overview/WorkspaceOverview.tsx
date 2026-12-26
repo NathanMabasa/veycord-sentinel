@@ -2,7 +2,6 @@ import { type ReactNode } from 'react'
 import type { SourceHealth, StoredFinding, StoreSummary, WorkspaceAnalytics } from '../../../../server/data-model'
 import type { AttackOrigins } from '../../../../server/attack-origins'
 import { ago, needsAttention, visible, type DeviceList } from '../devices'
-import { getFindingGuidance } from '../../../../server/finding-guidance'
 import { duration, isStale, lastThirtyDays, shortAddress, type Monitor, type Uptime } from '../uptime'
 import ShortTime from '../ShortTime'
 import { readable } from '../readable'
@@ -112,12 +111,33 @@ export default function WorkspaceOverview({ summary, findings, moreOpen, sourceH
     </section>
     {reminders}
 
-    <div className="wk-dash__charts">
-      <section className="is-wide" aria-labelledby="wk-day"><header className="wk-head"><h2 id="wk-day">The last 24 hours</h2>
-        <span>{Object.keys(marks).length > 0 && 'Coloured bars had findings. '}{outdated ? 'Update failed. Last updated' : 'Updated'} {when(updatedAt, now)} <button type="button" className="wk-link" disabled={refreshing} onClick={() => onRefresh()}>Refresh</button></span></header>
-        {analytics ? eventsToday ? <EventChart buckets={analytics.buckets} to={analytics.to} name="Events in the last 24 hours" marks={marks} onPick={onPick} /> : <p className="wk-empty">No events in the last 24 hours.</p>
-          : <p className="wk-empty" role={analyticsError ? 'alert' : 'status'}>{analyticsError ? 'Event activity could not be loaded. Refresh to try again.' : 'Loading event activity…'}</p>}
+    <div className="wk-dash__columns">
+      <section aria-labelledby="wk-review"><header className="wk-head"><h2 id="wk-review">To review</h2><button type="button" className="wk-link" onClick={() => onNavigate('findings')}>All findings</button></header>
+        {open.length ? <table className="wk-table is-findings"><caption className="sr-only">The most serious open findings</caption>
+          <thead className="sr-only"><tr><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col">Where</th><th scope="col">Time</th><th scope="col">Action</th></tr></thead>
+          <tbody>{open.slice(0, 4).map(item => <tr key={item.id} className="is-link" onClick={() => onFinding(item.id)}>
+            <td className={`wk-severity is-${item.severity}`}>{severityName(item.severity)}</td>
+            <td className="wk-main"><strong>{item.name}</strong></td>
+            <td className="wk-where">{item.host || item.source}</td><td className="wk-time"><ShortTime value={item.timestamp} /></td>
+            <td className="wk-act"><button type="button" className="wk-link" onClick={event => { event.stopPropagation(); onFinding(item.id) }}>Review <span className="sr-only">{item.name}</span></button></td></tr>)}</tbody></table>
+          : <p className="wk-empty">{findings.length ? 'Every loaded finding is resolved.' : 'No findings yet. They appear when events match a rule.'}</p>}
       </section>
+      <section aria-labelledby="wk-watch"><header className="wk-head"><h2 id="wk-watch">Websites and devices</h2>{things.some(item => item.site) && <span>30 days</span>}</header>
+        {things.length ? <ul className="wk-watch">{things.slice(0, SHOWN).map(item => <li key={item.key}><button type="button" onClick={() => onNavigate(item.open)}><strong>{item.name}</strong><em className={`is-${item.state}`}>{item.text}</em>
+          {item.site && <DayStrip site={item.site} now={now} />}</button></li>)}</ul>
+          : !uptime.problem && !devices.problem && <p className="wk-empty">{watching ? 'Loading…' : 'Nothing watched yet.'}{admin && !watching && <> <button type="button" className="wk-link" onClick={() => onNavigate('uptime')}>Watch a website</button></>}</p>}
+        {(uptime.problem || devices.problem) && <p className="wk-note" role="status">Your {[uptime.problem && 'websites', devices.problem && 'devices'].filter(Boolean).join(' and ')} could not be loaded. Refresh to try again.</p>}
+        {things.length > SHOWN && <p className="wk-watch__all">{(things.length - SHOWN).toLocaleString()} more in Uptime and Devices.</p>}
+        {briefing && <button type="button" className="wk-link wk-watch__all" onClick={() => onNavigate('ai')}>Read your AI briefing</button>}
+      </section>
+    </div>
+
+    <section aria-labelledby="wk-day"><header className="wk-head"><h2 id="wk-day">The last 24 hours</h2>
+      <span>{Object.keys(marks).length > 0 && 'Coloured bars had findings. '}{outdated ? 'Update failed. Last updated' : 'Updated'} {when(updatedAt, now)} <button type="button" className="wk-link" disabled={refreshing} onClick={() => onRefresh()}>Refresh</button></span></header>
+      {analytics ? eventsToday ? <EventChart buckets={analytics.buckets} to={analytics.to} name="Events in the last 24 hours" marks={marks} onPick={onPick} /> : <p className="wk-empty">No events in the last 24 hours.</p>
+        : <p className="wk-empty" role={analyticsError ? 'alert' : 'status'}>{analyticsError ? 'Event activity could not be loaded. Refresh to try again.' : 'Loading event activity…'}</p>}
+    </section>
+    <details className="wk-more wk-dash__more"><summary>More charts</summary><div className="wk-dash__charts">
       <section aria-labelledby="wk-open"><header className="wk-head"><h2 id="wk-open">Open findings</h2></header>
         <SeverityRing counts={levels} more={moreOpen} onOpen={() => onNavigate('findings')} />
       </section>
@@ -138,28 +158,7 @@ export default function WorkspaceOverview({ summary, findings, moreOpen, sourceH
           : <p className="wk-empty">{!origins ? 'Loading attempts…' : elsewhere ? `${elsewhere.toLocaleString()} in ${origins.windowDays} days, from places that are not known.` : `No attempts in ${origins.windowDays} days.`}</p>}
         {attempts.length > 0 && elsewhere > 0 && <p className="wk-note">{elsewhere.toLocaleString()} more from small or unknown places.</p>}
       </section>
-    </div>
-
-    <div className="wk-dash__columns">
-      <section aria-labelledby="wk-review"><header className="wk-head"><h2 id="wk-review">To review</h2><button type="button" className="wk-link" onClick={() => onNavigate('findings')}>All findings</button></header>
-        {open.length ? <table className="wk-table is-findings"><caption className="sr-only">The most serious open findings</caption>
-          <thead className="sr-only"><tr><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col">Where</th><th scope="col">Time</th><th scope="col">Action</th></tr></thead>
-          <tbody>{open.slice(0, 4).map(item => <tr key={item.id} className="is-link" onClick={() => onFinding(item.id)}>
-            <td className={`wk-severity is-${item.severity}`}>{severityName(item.severity)}</td>
-            <td className="wk-main"><strong>{item.name}</strong><p>{getFindingGuidance(item.ruleId)?.meaning ?? item.reason}</p></td>
-            <td className="wk-where">{item.host || item.source}</td><td className="wk-time"><ShortTime value={item.timestamp} /></td>
-            <td className="wk-act"><button type="button" className="wk-link" onClick={event => { event.stopPropagation(); onFinding(item.id) }}>Review <span className="sr-only">{item.name}</span></button></td></tr>)}</tbody></table>
-          : <p className="wk-empty">{findings.length ? 'Every loaded finding is resolved.' : 'No findings yet. They appear when events match a rule.'}</p>}
-      </section>
-      <section aria-labelledby="wk-watch"><header className="wk-head"><h2 id="wk-watch">Websites and devices</h2>{things.some(item => item.site) && <span>30 days</span>}</header>
-        {things.length ? <ul className="wk-watch">{things.slice(0, SHOWN).map(item => <li key={item.key}><button type="button" onClick={() => onNavigate(item.open)}><strong>{item.name}</strong><em className={`is-${item.state}`}>{item.text}</em>
-          {item.site && <DayStrip site={item.site} now={now} />}</button></li>)}</ul>
-          : !uptime.problem && !devices.problem && <p className="wk-empty">{watching ? 'Loading…' : 'Nothing watched yet.'}{admin && !watching && <> <button type="button" className="wk-link" onClick={() => onNavigate('uptime')}>Watch a website</button></>}</p>}
-        {(uptime.problem || devices.problem) && <p className="wk-note" role="status">Your {[uptime.problem && 'websites', devices.problem && 'devices'].filter(Boolean).join(' and ')} could not be loaded. Refresh to try again.</p>}
-        {things.length > SHOWN && <p className="wk-watch__all">{(things.length - SHOWN).toLocaleString()} more in Uptime and Devices.</p>}
-        {briefing && <button type="button" className="wk-link wk-watch__all" onClick={() => onNavigate('ai')}>Read your AI briefing</button>}
-      </section>
-    </div>
+    </div></details>
   </div>
 }
 

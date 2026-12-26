@@ -50,7 +50,6 @@
 .workspace-app__crumb svg { color: #556475; }
 .workspace-app__crumb b { color: #dce2e9; font-weight: 560; }
 .workspace-app__identity { color: #c3ccd6; font-size: 13px; }
-.workspace-app__identity > b { padding: 4px 8px; border: 1px solid #374556; border-radius: 99px; color: #b8c4d1; font-size: 11px; font-weight: 600; text-transform: capitalize; }
 .workspace-app__identity > a { min-height: 38px; margin-left: 5px; padding: 7px 10px; border: 1px solid #354355; border-radius: 5px; color: #d9e0e8; text-decoration: none; }
 .workspace-app__identity > a:hover { background: #151f2b; }
 .workspace-app__mobile-brand { display: none; }
@@ -64,9 +63,6 @@
 .workspace-app__content .private-workspace__section { border-color: #273545; border-radius: 7px; background: #0d151f; }
 .workspace-app__content .private-workspace__case { border-color: #2c3948; border-radius: 6px; background: #0d151f; }
 .workspace-app__content .url-review { max-width: none; margin: 0; border-color: #273545; border-radius: 7px; background: #0d151f; }
-.workspace-app__footer { display: flex; min-height: 55px; align-items: center; justify-content: space-between; gap: 16px; margin: 0 clamp(24px, 4vw, 58px); border-top: 1px solid var(--wa-line); color: #78879a; font-size: 11px; }
-.workspace-app__footer a { color: #aab8c7; text-decoration: none; }
-.workspace-app__footer a:hover { color: #ffb07e; text-decoration: underline; }
 .workspace-app__scrim { display: none; }
 
 .settings { display: grid; gap: 16px; max-width: 880px; }
@@ -77,9 +73,8 @@
 .settings-links a, .settings-links button { display: grid; width: 100%; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 12px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: #c3ccd7; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
 .settings-links a:hover, .settings-links button:hover { border-color: #2b3a4c; background: #0f161f; }
 .settings-links svg:first-child { color: #ff9a5e; }
-.settings-links span { display: grid; gap: 2px; }
 .settings-links strong { color: #f1f4f8; font-size: 14px; font-weight: 600; }
-.settings-links small, .settings-row small { color: #95a3b4; font-size: 12.5px; }
+.settings-row small { color: #95a3b4; font-size: 12.5px; }
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid rgba(148, 163, 184, .12); }
 .settings-row > div { display: grid; gap: 2px; color: #e5eaf0; font-size: 14px; }
 .settings-row select { min-height: 40px; padding: 6px 10px; border: 1px solid #354355; border-radius: 9px; background: #080d14; color: #f1f4f8; font: inherit; font-size: 14px; }
@@ -92,10 +87,7 @@
 .settings :where(a, button, select):focus-visible { outline: 3px solid #ff9a5e; outline-offset: 2px; }
 @media (max-width: 620px) { .settings-card { padding: 16px; } .settings-row { align-items: flex-start; } }
 @media (prefers-reduced-motion: reduce) { .settings-switch span { transition: none; } }
-@media (max-width: 420px) { .workspace-app__identity > b { display: none; } }
-.workspace-app__report { display: inline-flex; min-height: 38px; align-items: center; gap: 7px; padding: 7px 11px; border: 1px solid #354355; border-radius: 4px; background: rgba(255, 255, 255, .03); color: #d9e0e8; font: inherit; font-size: 13px; font-weight: 560; cursor: pointer; }
-.workspace-app__report:hover { border-color: #4a5a6e; background: #151f2b; }
-.workspace-app__report:focus-visible, .bug-report :where(button, input, select, textarea):focus-visible, .bug-reports :where(button, input):focus-visible { outline: 3px solid #ff9a5e; outline-offset: 2px; }
+.bug-report :where(button, input, select, textarea):focus-visible, .bug-reports :where(button, input):focus-visible { outline: 3px solid #ff9a5e; outline-offset: 2px; }
 .bug-report { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid #2f3e50; border-radius: 16px; background: #0d151f; color: #f1f4f8; box-shadow: 0 30px 80px -20px #000c; }
 .bug-report::backdrop { background: rgba(3, 6, 9, .72); backdrop-filter: blur(3px); }
 .bug-report form { display: grid; gap: 8px; padding: 22px; }
@@ -141,7 +133,6 @@
   .workspace-app { grid-template-columns: 220px minmax(0, 1fr); }
   .workspace-app__content { padding-inline: 24px; }
   .workspace-app__topbar, .workspace-app__page-heading { padding-inline: 24px; }
-  .workspace-app__footer { margin-inline: 24px; }
 }
 @media (max-width: 760px) {
   .workspace-app { display: block; }
@@ -161,22 +152,17 @@
   .workspace-app__identity > span { display: none; }
   .workspace-app__identity > a { min-height: 38px; margin: 0; padding: 6px 8px; font-size: 12px; }
   .workspace-app__identity > a svg { display: none; }
-  .workspace-app__report span { display: none; }
-  .workspace-app__report { min-height: 38px; padding: 7px 9px; }
   .bug-reports__unlock { flex-direction: column; }
   .workspace-app__page-heading { align-items: flex-start; flex-direction: column; padding: 28px 18px 22px; }
   .workspace-app__page-heading h1 { font-size: 32px; }
   .workspace-app__page-heading p { font-size: 14px; }
   .workspace-app__content { padding: 0 16px 28px; }
   .workspace-app__content .private-workspace__connect { grid-template-columns: minmax(0, 1fr); padding: 16px; }
-  .workspace-app__footer { align-items: flex-start; flex-direction: column; justify-content: center; gap: 5px; margin-inline: 16px; padding: 12px 0; }
 }
-/* The menu button, wordmark, bug report and Account link share a 320px top bar; the role stays visible on the Account page. */
+/* The menu button, wordmark, and Account link share a 320px top bar. */
 @media (max-width: 380px) {
-  .workspace-app__identity > b { display: none; }
   .workspace-app__topbar { gap: 8px; padding-inline: 10px; }
   .workspace-app__identity > a { padding-inline: 6px; }
-  .workspace-app__report { padding-inline: 7px; }
   .workspace-app__mobile-brand { gap: 8px; }
   .workspace-app__mobile-brand .brand-wordmark b { font-size: 19px; }
   .workspace-app__identity { gap: 5px; }
@@ -189,4 +175,3 @@
 .workspace-app__nav button, .workspace-app__sidebar-footer > a, .workspace-app__settings { border-radius: 4px; }
 .workspace-app__nav button:hover { border-color: transparent; }
 .workspace-app__nav button[aria-current="page"], .workspace-app__settings[aria-current="page"] { border-color: transparent; background: #16212d; color: #fff; }
-.workspace-app__identity > b { border-radius: 3px; }

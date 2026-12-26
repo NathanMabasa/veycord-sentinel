@@ -134,7 +134,7 @@ The interactive workspace API selects the configured workspace by default or acc
 
 `/api/workspace/v1` uses verified cookies, selected-workspace membership checks, and role checks. `/api/private/v1` retains the explicit configured-workspace operator-service key, served only when `SENTINEL_OPERATOR_API_ENABLED=true` (a missing setting keeps it off and returns 404); the accounts API never falls back to that key. The browser never accepts or sends that key: people sign in, and only scripts use the operator API. Case/event mutation audit records actor `user` with identity ID in details using request-local server context; earlier service/maintenance entries retain their provenance.
 
-Under Account security, verify a current TOTP code before sensitive changes. Password changes revoke other sessions. Sign-out revokes the current session. Server-backed sessions have an8-hour absolute limit and30-minute inactivity limit; metadata and user-driven API activity count as activity. Cookie session caching and trusted-device bypass are disabled. Production cookie/TLS behavior still requires verification on the actual deployment.
+Under **Password and sign-in**, each change asks for a current TOTP code in the same form. Password changes revoke other sessions. Sign-out revokes the current session. Server-backed sessions have an8-hour absolute limit and30-minute inactivity limit; metadata and user-driven API activity count as activity. Cookie session caching and trusted-device bypass are disabled. Production cookie/TLS behavior still requires verification on the actual deployment.
 
 ### Self-service password reset
 

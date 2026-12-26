@@ -67,7 +67,7 @@ try:
         # A new, empty workspace opens on Get started. Keys and practice need real accounts, which this disposable
         # database does not have, so they are answered with invented data here. tests/two-accounts.test.ts covers the real ones.
         expect(page.get_by_role('heading',level=1,name='Get started',exact=True)).to_be_visible()
-        check('a closed installation says so',page.get_by_text('This installation is not receiving events yet.').count()==1)
+        check('a closed installation says so',page.get_by_text('Connecting apps is switched off on this installation.').count()==1)
         finding={'id':'00000000-0000-4000-8000-0000000000aa','ruleId':'VC-008','source':'test-shop','severity':'medium','name':'Repeated failed sign-ins','timestamp':datetime.now().astimezone().isoformat(),'status':'new'}
         arrived={'sources':[],'findings':[]}
         invent(context,'source-health',lambda:{'enabled':True,'windowHours':24,'sources':arrived['sources']})
@@ -130,7 +130,7 @@ try:
         expect(page.locator('.private-workspace__message.is-success')).to_contain_text('8 accepted')
         expect(page.get_by_role('heading',name='8 events',exact=True)).to_be_visible()
         page.get_by_role('button',name='Details').first.click()
-        expect(page.get_by_role('dialog').get_by_role('heading',name='Reference',exact=True)).to_be_visible()
+        expect(page.get_by_role('dialog').get_by_text('Reference',exact=True)).to_be_visible()
         page.get_by_role('button',name='Close details').click()
         def search(text):
             read_budget(page,4)
@@ -179,6 +179,7 @@ try:
         expect(cards).to_have_count(5)
         for index in range(5):
             cards.nth(index).get_by_role('button').click()
+            if index==0: page.get_by_role('dialog').get_by_text('More details',exact=True).click()  # Stays open for the next one.
             expect(page.get_by_role('dialog').get_by_text('v1.0.0',exact=False)).to_be_visible()
         check('all five stored findings display evaluated rule revision',True)
         cards.first.get_by_role('button').click()
@@ -268,6 +269,7 @@ try:
             go(page,'Findings')
             page.get_by_role('table',name='Findings',exact=True).locator('tbody tr').first.get_by_role('button').click()
             panel=page.get_by_role('dialog')
+            panel.get_by_text('More details',exact=True).click()
             expect(panel.get_by_text('v1.0.0',exact=False)).to_be_visible()
             check(f'{width}px finding details stay inside their panel',panel.evaluate("(box)=>[...box.querySelectorAll('dd')].every(e=>e.getBoundingClientRect().right<=box.getBoundingClientRect().right && e.scrollWidth<=e.clientWidth+1)"))
             if width==320:
@@ -286,7 +288,7 @@ try:
             first=rows.first
             check(f'{width}px event row keeps time, name, host and severity visible',all(first.locator(part).is_visible() for part in ['.wk-time','.wk-main','.wk-where','.wk-severity']))
             first.get_by_role('button',name='Details').click()
-            expect(page.get_by_role('dialog').get_by_role('heading',name='Reference',exact=True)).to_be_visible()
+            expect(page.get_by_role('dialog').get_by_text('Reference',exact=True)).to_be_visible()
             page.keyboard.press('Escape')
             expect(page.get_by_role('dialog')).to_have_count(0)
             if width in (390,320):

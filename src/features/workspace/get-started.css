@@ -16,12 +16,6 @@
 .start-stage__foot { display: flex; justify-content: space-between; gap: 12px; padding: 16px 0; border-top: 1px solid var(--line); }
 .start-stage fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .start-stage legend { padding: 0; }
-.start-split { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) minmax(220px, 300px); gap: 48px; }
-.start-aside { padding-left: 28px; border-left: 1px solid var(--line); color: #aab5c3; }
-.start-aside h3 { margin: 0; color: #e7ecf2; font-size: 14px; font-weight: 600; }
-.start-aside h3:not(:first-child) { margin-top: 20px; }
-.start-aside ul { margin: 6px 0 0; padding-left: 17px; }
-.start-aside li + li { margin-top: 6px; }
 .start-choices { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 24px 0 0; padding: 0; list-style: none; }
 .start-choices li { display: grid; }
 .start-choices label { position: relative; display: flex; min-height: 136px; flex-direction: column; padding: 18px; border: 1px solid #2b3948; border-radius: 4px; color: #aab5c3; cursor: pointer; }
@@ -75,8 +69,6 @@
   .start-stepper__text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .start-stage__body { padding: 22px 0; }
   .start-stage__foot { padding: 14px 0; }
-  .start-split { grid-template-columns: minmax(0, 1fr); gap: 24px; }
-  .start-aside { padding: 20px 0 0; border-top: 1px solid var(--line); border-left: 0; }
   .start-choices { grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 18px; }
   .start-choices label { display: grid; min-height: 60px; align-items: center; grid-template-columns: 22px 1fr; column-gap: 14px; padding: 10px 46px 10px 14px; }
   .start-choices svg { grid-row: span 2; }
@@ -85,3 +77,6 @@
   .start-practice { display: grid; gap: 14px; }
   .start .devices-button, .start .devices-more { min-height: 44px; }
 }
+.start-help { margin-top: 18px; color: #aab5c3; font-size: 14px; }
+.start-help summary { width: fit-content; min-height: 32px; padding: 5px 0; cursor: pointer; }
+.start-help ul { margin: 6px 0 0; padding-left: 17px; }
