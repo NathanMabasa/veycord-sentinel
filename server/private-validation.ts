@@ -36,6 +36,15 @@ export function isEmail(value: unknown): value is string {
   return typeof value === "string" && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) && !/\p{C}/u.test(value);
 }
 
+/**
+ * Stricter, for addresses strangers type at sign-up. Forms such as `<name@site.com>` or `name@site.com.` would be stored as
+ * one address while a mail service delivers them to another, so only the plain form is accepted.
+ */
+export function isPlainEmail(value: unknown): value is string {
+  // The same characters as Better Auth accepts, so an address cannot pass here, use up a daily place and then be refused.
+  return isEmail(value) && /^[a-z0-9_'+-]+(?:\.[a-z0-9_'+-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(value) && !/'@/.test(value) && value.indexOf('@') <= 64;
+}
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

@@ -221,7 +221,8 @@ p.wk-watch__all { color: var(--wk-muted); }
   .workspace-app__nav-label { padding-bottom: 2px; }
 }
 .workspace-app__page-heading { max-width: 1580px; padding-bottom: 26px; }
-.workspace-app__page-heading h1 { margin: 0 0 6px; font-size: 32px; letter-spacing: -.025em; line-height: 1.15; }
+.workspace-app__page-heading h1, .workspace-app .devices-heading h1 { margin: 0 0 6px; font-size: 32px; font-weight: 620; letter-spacing: -.025em; line-height: 1.15; }
+.workspace-app .devices-heading p { margin: 0; line-height: 1.6; }
 
 /* Pages from before use the same plain rows. */
 .workspace-app .private-workspace__message { margin: 14px 0; padding: 0; border: 0; background: none; }
@@ -239,7 +240,7 @@ p.wk-watch__all { color: var(--wk-muted); }
 .workspace-app .settings-links svg:first-child { color: #8593a4; }
 .workspace-app :is(.settings-row select, .settings-button) { border-radius: 3px; }
 .workspace-app .private-workspace__operation-grid { gap: 0 32px; }
-.workspace-app .private-workspace__operation-grid > div, .workspace-app .private-workspace__audit-list li { padding: 12px 0; border: 0; border-bottom: 1px solid var(--wk-line); border-radius: 0; background: none; }
+.workspace-app .private-workspace__operation-grid > div, .workspace-app .private-workspace__audit-list li { align-items: baseline; padding: 12px 0; border: 0; border-bottom: 1px solid var(--wk-line); border-radius: 0; background: none; }
 .workspace-app .private-workspace__audit-list { gap: 0; }
 .workspace-app .overview { gap: 36px; }
 .workspace-app :is(.overview-card, .siem-panel) { padding: 0; border: 0; border-radius: 0; background: none; }
@@ -264,7 +265,8 @@ p.wk-watch__all { color: var(--wk-muted); }
   .wk-chart__plot { height: 120px; }
   .wk-chart__slot { padding-inline: .5px; }
   .wk-chart__axis span:nth-child(even) { display: none; }
-    .workspace-app__page-heading h1 { font-size: 28px; }
+    .workspace-app__page-heading { padding-inline: 16px; }
+    .workspace-app__page-heading h1, .workspace-app .devices-heading h1 { font-size: 28px; }
   .wk-link { min-height: 32px; }
   .wk-tabs button, .wk-primary, .wk-button { min-height: 44px; }
 }

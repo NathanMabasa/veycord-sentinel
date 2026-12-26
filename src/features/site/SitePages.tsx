@@ -1,3 +1,4 @@
+import { questions } from './questions'
 import { useEffect, useRef } from "react";
 import React from "react";
 import { ArrowRight, Database, BookOpen, Download, ExternalLink, Github, Globe2, HardDrive, LayoutDashboard, LockKeyhole, Menu, Shield, ShieldAlert, RadioTower } from "lucide-react";
@@ -253,7 +254,7 @@ export function Landing() {
       </section>
       <section className="vs-section vs-story" aria-labelledby="story-title">
         <figure className="vs-story__photo">
-          <img src="/brand/veycord-company-story.jpg" alt="Two colleagues review a laptop together in a warmly lit studio." />
+          <img src="/brand/veycord-company-story.webp" width={1536} height={1024} alt="Two colleagues review a laptop together in a warmly lit studio." />
         </figure>
         <div className="vs-story__copy">
           <h2 id="story-title" className="vs-heading"><b>Built in South Africa.</b> Security that speaks plainly, with its limits stated up front.</h2>
@@ -425,6 +426,12 @@ export function ProductPage() {
           It does not scan your code, block traffic or change anything on your systems. Computer monitoring is still being tested and is not part of the hosted service.
         </p>
       </div>
+      <section aria-labelledby="questions-title">
+        <h2 id="questions-title" className="subheading">Common questions</h2>
+        <div className="page-feature-grid">
+          {questions.map(item => <article key={item.question}><h3>{item.question}</h3><p>{item.answer}</p></article>)}
+        </div>
+      </section>
       <div className="inline-links">
         <Link to="/roadmap">See the roadmap</Link>
         <Link to="/security">See security requirements</Link>
@@ -486,7 +493,7 @@ export function PlatformTopicPage({topic}:{topic:keyof typeof platformTopics}) {
 }
 
 export function SolutionsPage() {
-  return <PageFrame eyebrow="Who it’s for" title="Security work for the people behind the app." lead="Start with the activity you choose to share. Review the signal with enough context to decide what to check next." visual={<figure className="site-editorial-photo"><img src="/brand/veycord-company-story.jpg" alt="Two colleagues review a laptop together in a warmly lit studio."/></figure>}>
+  return <PageFrame eyebrow="Who it’s for" title="Security work for the people behind the app." lead="Start with the activity you choose to share. Review the signal with enough context to decide what to check next." visual={<figure className="site-editorial-photo"><img src="/brand/veycord-company-story.webp" width={1536} height={1024} alt="Two colleagues review a laptop together in a warmly lit studio."/></figure>}>
     <section className="solution-paths" aria-label="Ways to use Veycord Sentinel">
       <article><span>Web app teams</span><h2>Review sign-in and security activity.</h2><Link to="/connections/http">Connect with HTTP <ArrowRight size={15}/></Link></article>
       <article><span>WordPress operators</span><h2>Keep a local history or send selected events.</h2><Link to="/integrations#wordpress">Explore the connector <ArrowRight size={15}/></Link></article>
@@ -525,7 +532,7 @@ export function BlogArticlePage() {
 }
 
 export function CompanyPage() {
-  return <PageFrame eyebrow="Company" title="Built in South Africa. Open to the world." lead="Veycord Sentinel is an open-source project making security activity easier for web app teams to understand." visual={<figure className="site-editorial-photo"><img src="/brand/veycord-company-story.jpg" alt="Two colleagues review a laptop together in a warmly lit studio."/></figure>}>
+  return <PageFrame eyebrow="Company" title="Built in South Africa. Open to the world." lead="Veycord Sentinel is an open-source project making security activity easier for web app teams to understand." visual={<figure className="site-editorial-photo"><img src="/brand/veycord-company-story.webp" width={1536} height={1024} alt="Two colleagues review a laptop together in a warmly lit studio."/></figure>}>
     <div className="company-story company-story--editorial"><div><h2>Clarity belongs in the product.</h2><p>Choose what to send. See the evidence. Know what to check next.</p><p>Veycord Sentinel is built by Nathan Mabasa, a developer in South Africa. You can run it on your own server or use the hosted pilot.</p><Link className="button button-primary" to="/product">Explore the product <ArrowRight size={15}/></Link></div><aside><span>How we work</span><b>Explain the evidence.</b><b>Keep data in your control.</b><b>Be clear about limits.</b></aside></div>
     <div className="company-links"><Link to="/security">Security status <ArrowRight size={14}/></Link><Link to="/roadmap">What we’re building <ArrowRight size={14}/></Link><Link to="/community">Join the project <ArrowRight size={14}/></Link></div>
   </PageFrame>;
@@ -562,7 +569,7 @@ export function DocsPage() {
           <section id="wordpress">
             <h2>Connect WordPress</h2>
             <p>Install the plugin ZIP, set the private collector URL and credential in wp-config.php, then enable delivery in WordPress settings. Events stay local until the site administrator explicitly enables sending.</p>
-            <a className="button button-primary" href="/downloads/veycord-sentinel-wordpress-0.1.1.zip" download>Download the WordPress plugin <Download size={16}/></a>
+            <a className="button button-primary" href="/downloads/veycord-sentinel-wordpress-1.0.0.zip" download>Download the WordPress plugin <Download size={16}/></a>
           </section>
           <section id="limits">
             <h2>Know the current limits</h2>

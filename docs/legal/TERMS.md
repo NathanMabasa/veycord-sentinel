@@ -50,7 +50,7 @@ Each self-service workspace has quotas on events, storage, cases and audit entri
 
 ## 7. Ending your use
 
-You may stop at any time. To have your account deleted, write to the email address above from the address on your account. A workspace that only you use is deleted with it; one that other people use stays with them. This cannot be undone.
+You may stop at any time. You can delete your account on the account page, or write to the email address above from the address on your account. A workspace that only you use is deleted with it; one that other people use stays with them. This cannot be undone.
 
 I may suspend or close an account that breaks these terms or puts the service or other customers at risk; where it is safe to do so I will tell you first. If the hosted service is withdrawn, I will give account holders at least 30 days' notice by email, unless a security problem makes that impossible.
 

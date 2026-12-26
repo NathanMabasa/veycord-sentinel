@@ -1,3 +1,4 @@
+import { createEmailVerificationToken } from 'better-auth/api'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
@@ -50,9 +51,9 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       await admin.query('DROP FUNCTION IF EXISTS sentinel_identity.signup_invite_valid(text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.issue_signup_invite(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.reserve_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_reserved_signup_invite(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_open_signup_slot(integer);DROP FUNCTION IF EXISTS sentinel_identity.release_open_signup_slot();DROP FUNCTION IF EXISTS sentinel_identity.release_unconfirmed_open_signup(text);DROP FUNCTION IF EXISTS sentinel_identity.open_signup_confirmation_allowed(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_verification_send(text);DROP FUNCTION IF EXISTS sentinel_identity.claim_password_reset_send(text);DROP FUNCTION IF EXISTS sentinel_identity.record_open_signup(text,text,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.provision_open_signup_workspace(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_expired_open_signups();DROP FUNCTION IF EXISTS sentinel_identity.claim_existing_account_notice(text);DROP TABLE IF EXISTS sentinel_identity.open_signups,sentinel_identity.open_signup_daily,sentinel_identity.existing_account_notices,sentinel_identity.verification_sends,sentinel_identity.password_reset_sends,sentinel_identity.totp_codes_used;DROP FUNCTION IF EXISTS sentinel_identity.claim_totp_code(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_identity_retention();DROP FUNCTION IF EXISTS sentinel_identity.record_auth_failure(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.workspace_auth_failure_origins(text,uuid,integer);DROP FUNCTION IF EXISTS sentinel_identity.installation_auth_failure_origins(integer);DROP FUNCTION IF EXISTS sentinel_identity.submit_bug_report(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.list_bug_reports(integer);DROP FUNCTION IF EXISTS sentinel_identity.purge_dashboard_retention();DROP TABLE IF EXISTS sentinel_identity.auth_failure_origins,sentinel_identity.bug_reports;DROP TABLE IF EXISTS sentinel_identity.signup_invites CASCADE;DROP TABLE IF EXISTS sentinel_identity.workspace_directory CASCADE;DROP TABLE sentinel_identity.workspace_budget');await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version>1')
       await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)
       await fixture.setup();await fixture.setup()
-      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8,9,10,11,12,13,14])
-      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (15)')
-      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=15')}
+      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16])
+      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (17)')
+      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=17')}
     })
     await t.test('anonymous, alternative routes, origin, content type and body bounds fail closed',async()=>{
       const client=new Client();assert.equal((await client.request('/api/workspace/v1/summary')).status,401)
@@ -340,7 +341,9 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       const settle=()=>new Promise(resolve=>setTimeout(resolve,150))
       const mailTo=(address:string,subject:RegExp)=>mail.filter(item=>item.to===address&&subject.test(item.subject))
       const waitForMail=async(address:string,subject:RegExp)=>{for(let attempt=0;attempt<50;attempt++){const message=mailTo(address,subject).at(-1);if(message)return message;await new Promise(resolve=>setTimeout(resolve,20))}throw new Error('Expected email was not sent')}
-      const confirmationToken=async(address:string)=>new URLSearchParams(new URL((await waitForMail(address,/^Confirm/)).text.match(/https?:\/\/\S+/)![0]).hash.slice(1)).get('confirm-email')!
+      const confirmationCode=async(address:string)=>(await waitForMail(address,/^Confirm/)).text.match(/code is (\d{8})/)![1]
+      const confirm=(client:Client,email:string,code:unknown,extra:Record<string,string>={})=>client.request('/api/auth/confirm-email',{email,code},extra)
+      const triesUsed=(id:string)=>count('SELECT attempts AS count FROM sentinel_identity.signup_codes WHERE user_id=$1',[id])
       const count=async(sql:string,params:unknown[]=[])=>Number((await admin.query(sql,params)).rows[0].count)
       const userId=async(address:string)=>(await admin.query('SELECT id FROM sentinel_identity."user" WHERE email=$1',[address])).rows[0]?.id as string|undefined
       const workspaceCount=()=>count('SELECT count(*) FROM public.workspaces')
@@ -372,13 +375,16 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         assert.equal(await workspaceCount(),workspacesBefore,'no workspace before the address is confirmed')
         assert.equal(await count('SELECT count(*) FROM sentinel_identity.memberships WHERE user_id=$1',[founderId]),0)
         assert.equal((await admin.query('SELECT terms_version FROM sentinel_identity.open_signups WHERE user_id=$1',[founderId])).rows[0].terms_version,terms.termsVersion,'terms acceptance is recorded')
-        const token=await confirmationToken('founder@open.example.test')
+        const code=await confirmationCode('founder@open.example.test')
         assert.ok(!(await waitForMail('founder@open.example.test',/^Confirm/)).text.includes('Synthetic founder'),'the typed name is not echoed into mail')
-        // A link opened in any other browser is refused with the same response as an invalid link.
-        const otherBrowser=await new Client(open).request('/api/auth/confirm-email',{token})
-        assert.equal(otherBrowser.status,400);assert.equal((await otherBrowser.json()).error.code,'EMAIL_CONFIRMATION_INVALID')
+        assert.ok(!(await waitForMail('founder@open.example.test',/^Confirm/)).text.includes('confirm-email='),'no link confirms a self-service account')
+        // The code typed in any other browser is refused like a wrong code, and uses up no try.
+        const otherBrowser=await confirm(new Client(open),'founder@open.example.test',code)
+        assert.equal(await triesUsed(founderId),0)
+        assert.equal(otherBrowser.status,400);assert.equal((await otherBrowser.json()).error.code,'EMAIL_CODE_INVALID')
         assert.equal(await count('SELECT count(*) FROM sentinel_identity."user" WHERE id=$1 AND "emailVerified"',[founderId]),0)
-        assert.equal((await founder.request('/api/auth/confirm-email',{token})).status,200)
+        assert.equal((await confirm(founder,'Founder@Open.example.test',code)).status,200)
+        assert.equal((await confirm(founder,'founder@open.example.test',code)).status,400,'a code works once')
         const membership=(await admin.query('SELECT m.workspace_id,m.role,d.name FROM sentinel_identity.memberships m JOIN sentinel_identity.workspace_directory d USING(workspace_id) WHERE m.user_id=$1',[founderId])).rows
         assert.equal(membership.length,1);assert.equal(membership[0].role,'admin');assert.equal(membership[0].name,'Synthetic Security Team')
         const workspace=membership[0].workspace_id as string
@@ -410,34 +416,33 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         const squatter=new Client(open),owner=new Client(open)
         assert.equal((await signup(squatter,'owner@open.example.test',{password:'squatter-chosen-password'})).status,200)
         const squatterId=await userId('owner@open.example.test')
-        const ownerLink=await confirmationToken('owner@open.example.test')
+        const ownerCode=await confirmationCode('owner@open.example.test')
         assert.equal((await signup(owner,'owner@open.example.test',{password:'owner-chosen-password-1'})).status,200)
         assert.notEqual(await userId('owner@open.example.test'),squatterId,'the unconfirmed squatter account was replaced')
         await settle()
         assert.equal(mailTo('owner@open.example.test',/^Confirm/).length,1,'confirmation mail to one address is throttled')
-        assert.equal((await squatter.request('/api/auth/confirm-email',{token:ownerLink})).status,400,'the replaced browser cannot confirm')
-        // Better Auth binds a confirmation link to the account it was issued for, so a link sent before the replacement
-        // confirms nothing, even in the owner's browser. The owner gets a working link once the send throttle allows one.
-        assert.equal((await owner.request('/api/auth/confirm-email',{token:ownerLink})).status,400,'a link for the replaced account is dead')
+        assert.equal((await confirm(squatter,'owner@open.example.test',ownerCode)).status,400,'the replaced browser cannot confirm')
+        // A code belongs to the account it was issued for, so one sent before the replacement confirms nothing, even in the
+        // owner's browser. The owner gets a working code once the send throttle allows one.
+        assert.equal((await confirm(owner,'owner@open.example.test',ownerCode)).status,400,'a code for the replaced account is dead')
         await admin.query("UPDATE sentinel_identity.verification_sends SET last_sent_at=last_sent_at-interval '6 minutes'")
         await resetBudgets()
         assert.equal((await signup(owner,'owner@open.example.test',{password:'owner-chosen-password-1'})).status,200)
         await settle()
         assert.equal(mailTo('owner@open.example.test',/^Confirm/).length,2)
-        const freshLink=await confirmationToken('owner@open.example.test')
-        assert.notEqual(freshLink,ownerLink)
-        assert.equal((await squatter.request('/api/auth/confirm-email',{token:freshLink})).status,400,'the replaced browser cannot use the fresh link either')
-        assert.equal((await owner.request('/api/auth/confirm-email',{token:freshLink})).status,200)
+        const freshCode=await confirmationCode('owner@open.example.test')
+        assert.equal((await confirm(squatter,'owner@open.example.test',freshCode)).status,400,'the replaced browser cannot use the fresh code either')
+        assert.equal((await confirm(owner,'owner@open.example.test',freshCode)).status,200)
         // A duplicated sign-up cookie is treated as no cookie, even when both copies carry the right value.
         await resetBudgets();await admin.query('TRUNCATE sentinel_identity.open_signup_daily')
         const doubled=new Client(open)
         assert.equal((await signup(doubled,'doubled@open.example.test')).status,200)
-        const doubledLink=await confirmationToken('doubled@open.example.test')
+        const doubledCode=await confirmationCode('doubled@open.example.test')
         const [cookieName,cookieValue]=[...doubled.cookies].find(([name])=>/veycord_signup$/.test(name))!
-        const duplicated=await new Client(open).request('/api/auth/confirm-email',{token:doubledLink},{cookie:`${cookieName}=${cookieValue}; ${cookieName}=${cookieValue}`})
-        assert.equal(duplicated.status,400);assert.equal((await duplicated.json()).error.code,'EMAIL_CONFIRMATION_INVALID')
+        const duplicated=await confirm(new Client(open),'doubled@open.example.test',doubledCode,{cookie:`${cookieName}=${cookieValue}; ${cookieName}=${cookieValue}`})
+        assert.equal(duplicated.status,400);assert.equal((await duplicated.json()).error.code,'EMAIL_CODE_INVALID')
         assert.equal(await count('SELECT count(*) FROM sentinel_identity."user" WHERE email=$1 AND "emailVerified"',['doubled@open.example.test']),0)
-        assert.equal((await doubled.request('/api/auth/confirm-email',{token:doubledLink})).status,200)
+        assert.equal((await confirm(doubled,'doubled@open.example.test',doubledCode)).status,200)
         await resetBudgets()
         assert.equal((await new Client(open).request('/api/auth/sign-in/email',{email:'owner@open.example.test',password:'squatter-chosen-password'})).status,401)
         assert.equal((await new Client(open).request('/api/auth/sign-in/email',{email:'owner@open.example.test',password:'owner-chosen-password-1'})).status,200)
@@ -460,8 +465,10 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         // A self-service account has no invitation, so declining must neither confirm nor remove it.
         await resetBudgets();await admin.query('TRUNCATE sentinel_identity.open_signup_daily')
         const undecided=new Client(open);assert.equal((await signup(undecided,'undecided@open.example.test')).status,200)
-        const undecidedLink=await confirmationToken('undecided@open.example.test')
-        assert.equal((await undecided.request('/api/auth/confirm-email',{token:undecidedLink,decline:true})).status,400)
+        await confirmationCode('undecided@open.example.test')
+        // A correctly signed link, which is never sent to a self-service account, must not get round the code.
+        const signed=await createEmailVerificationToken(env.SENTINEL_AUTH_SECRET!,'undecided@open.example.test')
+        for(const extra of [{},{decline:true},{newPassword:'someone-elses-password'}])assert.equal((await undecided.request('/api/auth/confirm-email',{token:signed,...extra})).status,400)
         assert.equal(await count('SELECT count(*) FROM sentinel_identity."user" WHERE email=$1 AND NOT "emailVerified"',['undecided@open.example.test']),1)
         // The same address again takes no second place in the day, and one network cannot take them all.
         for(let i=0;i<6;i++){await resetBudgets();assert.equal((await signup(new Client(open),'undecided@open.example.test')).status,200)}
@@ -472,6 +479,60 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         for(let i=0;i<11;i++)answers.push(await claim(1000,`n${i}@open.example.test`,[home,street]))
         assert.deepEqual(answers,[...Array(10).fill('ok'),'network']);assert.equal(await claim(1000,'elsewhere@open.example.test',['c'.repeat(64),street]),'ok')
         assert.equal(await count('SELECT sum(attempts) AS count FROM sentinel_identity.open_signup_daily'),12,'a refused network takes no place')
+        // A short code can be guessed, so a code allows five tries, also when they arrive together, and then even the right one fails.
+        await resetBudgets();await admin.query('TRUNCATE sentinel_identity.open_signup_daily,sentinel_identity.verification_sends')
+        const guessed='guessed@open.example.test',guesser=new Client(open);assert.equal((await signup(guesser,guessed)).status,200)
+        const guessedId=(await userId(guessed))!,right=await confirmationCode(guessed),wrong=String((Number(right)+1)%100_000_000).padStart(8,'0')
+        const stored=(await admin.query('SELECT code_hash FROM sentinel_identity.signup_codes WHERE user_id=$1',[guessedId])).rows[0].code_hash
+        assert.ok(stored!==right&&stored!==createHash('sha256').update(right).digest('hex'),'only a keyed hash is stored')
+        for(const odd of ['',right.slice(1),`${right}0`,Number(right),[right],null,{}])assert.equal((await confirm(guesser,guessed,odd)).status,400)
+        assert.equal(await triesUsed(guessedId),0)
+        const refusals=await Promise.all(Array.from({length:8},()=>confirm(guesser,guessed,wrong)))
+        const bodies=await Promise.all(refusals.map(response=>response.text()))
+        assert.ok(refusals.every(response=>response.status===400));assert.equal(new Set(bodies).size,1)
+        assert.equal(await triesUsed(guessedId),5)
+        const spent=await confirm(guesser,guessed,right);assert.equal(spent.status,400);assert.equal(await spent.text(),bodies[0],'running out of tries looks like a wrong code')
+        // An address that already has an account gives the same answer.
+        await resetBudgets();const prober=new Client(open);await signup(prober,'founder@open.example.test')
+        const probe=await confirm(prober,'founder@open.example.test',wrong);assert.equal(probe.status,400);assert.equal(await probe.text(),bodies[0])
+        // Asking again brings a new code with new tries, but only as often as the email limit allows.
+        const resend=()=>guesser.request('/api/auth/send-verification-email',{email:guessed,turnstileToken:'synthetic-pass'})
+        assert.equal((await resend()).status,200);await settle()
+        assert.equal(await triesUsed(guessedId),5,'asking again too soon gives no new tries')
+        await admin.query("UPDATE sentinel_identity.verification_sends SET last_sent_at=last_sent_at-interval '6 minutes'")
+        assert.equal((await resend()).status,200);await settle()
+        assert.equal(mailTo(guessed,/^Confirm/).length,2);assert.equal(await triesUsed(guessedId),0)
+        const renewed=await confirmationCode(guessed)
+        await admin.query("UPDATE sentinel_identity.signup_codes SET expires_at=now()-interval '1 second' WHERE user_id=$1",[guessedId])
+        assert.equal((await confirm(guesser,guessed,renewed)).status,400,'an expired code is refused')
+        await admin.query("UPDATE sentinel_identity.signup_codes SET expires_at=now()+interval '1 minute' WHERE user_id=$1",[guessedId])
+        const both=await Promise.all([confirm(guesser,guessed,renewed),confirm(guesser,guessed,renewed)])
+        assert.deepEqual(both.map(response=>response.status).sort(),[200,400],'one code confirms once')
+        assert.equal(await count('SELECT count(*) FROM sentinel_identity.memberships WHERE user_id=$1',[guessedId]),1)
+        // The first code must survive a slow commit: the email step may not run before the new account is visible.
+        await resetBudgets()
+        await admin.query(`CREATE FUNCTION public.test_slow_commit() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(0.4); RETURN NULL; END';
+          CREATE CONSTRAINT TRIGGER test_slow_commit AFTER INSERT ON sentinel_identity."user" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.test_slow_commit()`)
+        try{
+          const slow=new Client(open),started=await signup(slow,'slow@open.example.test');assert.equal(started.status,200)
+          assert.match(started.headers.get('set-cookie')??'',/Max-Age=86400/,'the browser stays bound for as long as the account waits')
+          assert.equal((await confirm(slow,'slow@open.example.test',await confirmationCode('slow@open.example.test'))).status,200)
+        }finally{await admin.query('DROP TRIGGER test_slow_commit ON sentinel_identity."user";DROP FUNCTION public.test_slow_commit()')}
+        // Confirming while the same address signs up again must settle one way or the other, without a database deadlock.
+        for(let round=0;round<4;round++){
+          await resetBudgets();await admin.query('TRUNCATE sentinel_identity.open_signup_daily');const address=`overlap${round}@open.example.test`,first=new Client(open),second=new Client(open)
+          assert.equal((await signup(first,address)).status,200);const overlapCode=await confirmationCode(address)
+          const [confirmed,again]=await Promise.all([confirm(first,address,overlapCode),signup(second,address)])
+          assert.ok([200,400].includes(confirmed.status),`confirming answered ${confirmed.status}`);assert.equal(again.status,200)
+          assert.equal(await count('SELECT count(*) FROM sentinel_identity.memberships m JOIN sentinel_identity."user" u ON u.id=m.user_id WHERE u.email=$1',[address]),confirmed.status===200?1:0)
+        }
+        // Signing in to a waiting account sends a code too, never a link.
+        await resetBudgets();const later=new Client(open);assert.equal((await signup(later,'later@open.example.test')).status,200);await confirmationCode('later@open.example.test')
+        await admin.query("UPDATE sentinel_identity.verification_sends SET last_sent_at=last_sent_at-interval '6 minutes'")
+        assert.equal((await later.request('/api/auth/sign-in/email',{email:'later@open.example.test',password:'synthetic-open-signup-password'})).status,401);await settle()
+        const laterMail=mailTo('later@open.example.test',/^Confirm/);assert.equal(laterMail.length,2);assert.ok(laterMail.every(message=>/code is \d{8}/.test(message.text)&&!message.text.includes('confirm-email=')))
+        const runtime=new Pool(identityPoolOptions(env.SENTINEL_AUTH_DATABASE_URL,true))
+        try{for(const sql of ['SELECT * FROM sentinel_identity.signup_codes','UPDATE sentinel_identity.signup_codes SET attempts=0'])await assert.rejects(runtime.query(sql),{code:'42501'},'the runtime role cannot read codes or reset tries')}finally{await runtime.end()}
         // The founder completes MFA and reaches only their own workspace.
         await resetBudgets()
         const login=await founder.request('/api/auth/sign-in/email',{email:'founder@open.example.test',password:'synthetic-open-signup-password'})
@@ -513,7 +574,7 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         await admin.query('TRUNCATE sentinel_identity.open_signup_daily,sentinel_identity.verification_sends,sentinel_identity.password_reset_sends')
         const founder=new Client(open)
         assert.equal((await founder.request('/api/auth/sign-up/email',{email:address,name:'Synthetic reset user',password:oldPassword,workspaceName:'Synthetic Reset Team',acceptedTerms:terms.termsVersion,turnstileToken:'synthetic-pass'})).status,200)
-        assert.equal((await founder.request('/api/auth/confirm-email',{token:linkParam(await waitForMail(address,/^Confirm/),'confirm-email')})).status,200)
+        assert.equal((await founder.request('/api/auth/confirm-email',{email:address,code:(await waitForMail(address,/^Confirm/)).text.match(/code is (\d{8})/)![1]})).status,200)
         assert.equal((await founder.request('/api/auth/confirm-email',{token:'synthetic.invalid.token'})).status,400)
         assert.ok((await admin.query(`SELECT 1 FROM sentinel_identity.security_audit WHERE action='email.confirmed' AND success=false`)).rowCount,'refused confirmation links are audited')
         await resetBudgets()
@@ -961,6 +1022,8 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         const attacker=new Client(geoGateway)
         for(let i=0;i<3;i++){await resetBudgets();assert.equal((await attacker.request('/api/auth/sign-in/email',{email:users.viewer.email,password:'wrong-password-for-test'},{'cf-connecting-ip':'192.0.2.10'})).status,401)}
         for(let i=0;i<2;i++){await resetBudgets();assert.equal((await attacker.request('/api/auth/sign-in/email',{email:`unknown-${i}@example.test`,password:'wrong-password-for-test'},{'cf-connecting-ip':'198.51.100.7'})).status,401)}
+        // The counts are written after the answer is sent.
+        for(let attempt=0;attempt<100&&Number((await admin.query('SELECT COALESCE(sum(failures),0) AS total FROM sentinel_identity.auth_failure_origins')).rows[0].total)<3;attempt++)await new Promise(resolve=>setTimeout(resolve,20))
         await admin.query("INSERT INTO sentinel_identity.auth_failure_origins(day,workspace_id,country,failures) VALUES (current_date,$1,'BR',50)",[other])
         assert.deepEqual((await admin.query("SELECT column_name FROM information_schema.columns WHERE table_schema='sentinel_identity' AND table_name='auth_failure_origins' ORDER BY ordinal_position")).rows.map(row=>row.column_name),['day','workspace_id','country','failures'],'no address column exists')
         assert.deepEqual((await admin.query("SELECT workspace_id,country,failures FROM sentinel_identity.auth_failure_origins WHERE workspace_id IS DISTINCT FROM $1 ORDER BY country",[other])).rows,[{workspace_id:fixture.workspaceId,country:'ZA',failures:3}],'attempts against unknown accounts belong to no workspace and are not stored')
@@ -1070,8 +1133,11 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       const victim=await new Client(trusted).request('/api/auth/sign-in/email',{email:users.viewer.email,password:users.viewer.password},{'cf-connecting-ip':'198.51.100.77'})
       assert.equal(victim.status,200,'guessing from another network does not lock the account owner out')
       await resetBudgets();await freshMinute()
-      for(let i=0;i<60;i++)assert.equal((await attempt(`10.${Math.floor(i/250)}.${i%250}.9`,users.analyst.email)).status,401)
+      await admin.query('TRUNCATE sentinel_identity.password_failures')
+      // The daily limit is lower than the limit for a minute, so it is cleared once to reach the second one.
+      for(let i=0;i<60;i++){if(i===40)await admin.query('TRUNCATE sentinel_identity.password_failures');assert.equal((await attempt(`10.${Math.floor(i/250)}.${i%250}.9`,users.analyst.email)).status,401)}
       assert.equal((await attempt('10.9.9.9',users.analyst.email)).status,429,'distributed guessing against one account is capped')
+      await admin.query('TRUNCATE sentinel_identity.password_failures')
       await resetBudgets();await freshMinute()
       const forged=(ip:string)=>new Client().request('/api/auth/sign-in/email',{email:`forged-${ip}@example.test`,password:'not-the-password-123'},{'cf-connecting-ip':ip})
       for(let i=0;i<30;i++)assert.equal((await forged(`192.0.2.${i+1}`)).status,401)

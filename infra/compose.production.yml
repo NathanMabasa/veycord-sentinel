@@ -20,6 +20,8 @@ services:
       - /var/run/postgresql:mode=1777
       - /tmp:mode=1777,noexec,nosuid,size=64m
     shm_size: 256mb
+    security_opt:
+      - no-new-privileges:true
     # Every service has a memory ceiling, so one that misbehaves is restarted instead of taking the whole server down.
     mem_limit: 1024m
     pids_limit: 200

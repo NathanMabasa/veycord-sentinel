@@ -30,7 +30,7 @@ export function PasswordField({ id, value, onChange, autoComplete, minLength, de
   </div>
 }
 
-export type AuthStep = 'login' | 'signup' | 'email' | 'authenticator' | 'reset'
+export type AuthStep = 'login' | 'signup' | 'email' | 'link' | 'authenticator' | 'reset'
 
 const PICTURES: Record<AuthStep, { title: string; caption: string; dots: string[] }> = {
   login: { title: 'Sign in', caption: 'Your password opens the first lock. Your authenticator opens the second.', dots: [
@@ -39,7 +39,10 @@ const PICTURES: Record<AuthStep, { title: string; caption: string; dots: string[
   signup: { title: 'Create your account', caption: 'One workspace for your team, closed to everyone else.', dots: [
     '...####......', '..#....#.....', '..#....#.....', '..#....#.....', '...####......', '..........#..', '..........#..',
     '..#####.#####', '.#.....#..#..', '#.........#..', '#............', '#.......#....', '#########....'] },
-  email: { title: 'Confirm your email', caption: 'The link proves the address is yours. It works for one hour.', dots: [
+  email: { title: 'Confirm your email', caption: 'The code proves the address is yours. It works for 15 minutes.', dots: [
+    '.............', '#############', '##.........##', '#.#.......#.#', '#..#.....#..#', '#...#...#...#', '#....#.#....#',
+    '#.....#.....#', '#...........#', '#...........#', '#############', '.............', '.............'] },
+  link: { title: 'Confirm your email', caption: 'The link proves the address is yours. It works for one hour.', dots: [
     '.............', '#############', '##.........##', '#.#.......#.#', '#..#.....#..#', '#...#...#...#', '#....#.#....#',
     '#.....#.....#', '#...........#', '#...........#', '#############', '.............', '.............'] },
   authenticator: { title: 'Authenticator', caption: 'The code changes every 30 seconds, so a stolen password is not enough.', dots: [

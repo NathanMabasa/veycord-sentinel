@@ -93,7 +93,7 @@
 @media (max-width: 620px) { .settings-card { padding: 16px; } .settings-row { align-items: flex-start; } }
 @media (prefers-reduced-motion: reduce) { .settings-switch span { transition: none; } }
 @media (max-width: 420px) { .workspace-app__identity > b { display: none; } }
-.workspace-app__report { display: inline-flex; min-height: 38px; align-items: center; gap: 7px; padding: 7px 11px; border: 1px solid #354355; border-radius: 8px; background: rgba(255, 255, 255, .03); color: #d9e0e8; font: inherit; font-size: 13px; font-weight: 560; cursor: pointer; }
+.workspace-app__report { display: inline-flex; min-height: 38px; align-items: center; gap: 7px; padding: 7px 11px; border: 1px solid #354355; border-radius: 4px; background: rgba(255, 255, 255, .03); color: #d9e0e8; font: inherit; font-size: 13px; font-weight: 560; cursor: pointer; }
 .workspace-app__report:hover { border-color: #4a5a6e; background: #151f2b; }
 .workspace-app__report:focus-visible, .bug-report :where(button, input, select, textarea):focus-visible, .bug-reports :where(button, input):focus-visible { outline: 3px solid #ff9a5e; outline-offset: 2px; }
 .bug-report { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid #2f3e50; border-radius: 16px; background: #0d151f; color: #f1f4f8; box-shadow: 0 30px 80px -20px #000c; }

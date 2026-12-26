@@ -159,7 +159,7 @@ BEGIN
       FOREACH fn_name IN ARRAY ARRAY[
         'sentinel_identity.signup_invite_valid(text,text)', 'sentinel_identity.issue_signup_invite(text,uuid,text,text,text)',
         'sentinel_identity.reserve_signup_invite(text,text,text)', 'sentinel_identity.redeem_reserved_signup_invite(text,text)',
-        'sentinel_identity.claim_open_signup(integer,text,text[])', 'sentinel_identity.claim_invited_signup(text)', 'sentinel_identity.pending_invitation(text)', 'sentinel_identity.remove_unconfirmed_invitee(text)',
+        'sentinel_identity.claim_open_signup(integer,text,text[])', 'sentinel_identity.claim_invited_signup(text)', 'sentinel_identity.pending_invitation(text)', 'sentinel_identity.remove_unconfirmed_invitee(text)', 'sentinel_identity.issue_signup_code(text,text)', 'sentinel_identity.confirm_signup_code(text,text,text)', 'sentinel_identity.preview_own_account_deletion(text,text,uuid)', 'sentinel_identity.delete_own_account(text,text,uuid,uuid[])',
         'sentinel_identity.claim_open_signup_slot(integer)', 'sentinel_identity.release_open_signup_slot()',
         'sentinel_identity.release_unconfirmed_open_signup(text)', 'sentinel_identity.open_signup_confirmation_allowed(text,text)',
         'sentinel_identity.claim_verification_send(text)', 'sentinel_identity.claim_password_reset_send(text)', 'sentinel_identity.claim_totp_code(text,text)', 'sentinel_identity.purge_identity_retention()', 'sentinel_identity.record_open_signup(text,text,text,text,text)',

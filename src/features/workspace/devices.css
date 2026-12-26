@@ -25,7 +25,7 @@
 .devices-panel-foot { border-top: 1px solid var(--line); }
 .devices-panel-head > span, .devices-panel-foot > span, .devices-muted, .devices-empty { color: #95a3b4; }
 .devices-panel-head select { min-height: 36px; padding: 0 10px; border: 1px solid #354355; border-radius: 4px; background: #080d14; color: #e7ecf2; font: inherit; font-size: 13.5px; }
-.devices-status { display: inline-flex; align-items: center; gap: 8px; font-weight: 560; }
+.devices-status { display: inline-flex; align-items: center; gap: 8px; font-weight: 560; vertical-align: top; }
 .devices-status::before { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 1px; background: currentColor; content: ""; }
 .devices-status.is-ok { color: #6ee7b7; } .devices-status.is-warn, .devices-mask { color: #fcd571; } .devices-status.is-new { color: #93c5fd; } .devices-status.is-gone { color: #95a3b4; }
 .devices-attention { margin: 0; padding: 0; list-style: none; }

@@ -62,7 +62,7 @@ with sync_playwright() as p:
         check('setup returns recovery codes',len(page.locator('.account-recovery code').all_text_contents())>0)
         check('setup requires saved-code acknowledgement',page.get_by_role('button',name='Verify authenticator',exact=True).is_disabled())
         page.get_by_label('I have saved these recovery codes privately').check()
-        page.get_by_label('Current authentication code',exact=True).fill(otp(secret))
+        page.get_by_label('Current authenticator code',exact=True).fill(otp(secret))
         page.get_by_role('button',name='Verify authenticator',exact=True).click()
         expect(page.get_by_role('heading',level=1,name='Dashboard',exact=True)).to_be_visible()
         go(page,'Findings')
