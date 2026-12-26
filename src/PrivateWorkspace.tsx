@@ -747,7 +747,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
                 <div><dt>Older than that</dt><dd>{operations.retention.eligibleEvents.toLocaleString()} events</dd></div>
                 <div><dt>Kept for a case</dt><dd>{operations.retention.heldEvents.toLocaleString()} events</dd></div>
               </dl>
-              <p className="private-workspace__operation-caveat">Events from before {isoDate(operations.retention.cutoff)} are removed by the next clean-up. Events that belong to a case stay for as long as the case.</p>
+              <p className="private-workspace__operation-caveat">Events from before {isoDate(operations.retention.cutoff)} are removed by the next clean-up. Events that belong to a case stay for as long as the case. If the space runs out first, the oldest failed sign-ins make room, except those that led to a finding or are in a case.</p>
             </> : <p className="private-workspace__operation-caveat">Operations status is not available yet.</p>}
           </section>}
 
@@ -798,7 +798,8 @@ function personName(id: unknown, members: { id: string; name: string }[] | null)
 }
 
 function activityText(entry: AuditEntry): string {
-  const { findingEmails, failedSignInThreshold } = entry.details;
+  const { findingEmails, failedSignInThreshold, madeRoom } = entry.details;
+  if (madeRoom) return "Oldest failed sign-ins removed to make room";
   if (findingEmails === "off") return "Finding emails turned off";
   if (findingEmails) return `Finding emails set to ${findingEmails === "high" ? "high only" : "medium and above"}`;
   if (failedSignInThreshold) return `Failed sign-ins before a finding set to ${failedSignInThreshold}`;

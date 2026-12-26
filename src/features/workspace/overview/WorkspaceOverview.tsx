@@ -13,7 +13,7 @@ import EventChart, { type Marks } from './EventChart'
 import { busiestApps, findingsByDay } from './series'
 import '../uptime.css'
 
-export type OverviewTarget = 'events' | 'findings' | 'cases' | 'sources' | 'uptime' | 'devices' | 'start' | 'coverage' | 'ai'
+export type OverviewTarget = 'events' | 'findings' | 'cases' | 'sources' | 'uptime' | 'devices' | 'start' | 'coverage' | 'ai' | 'operations'
 type SourceState = { enabled: boolean; windowHours: number; sources: SourceHealth[] } | null
 type Watched = { key: string; name: string; text: string; state: 'bad' | 'warn' | 'ok'; open: 'uptime' | 'devices'; site?: Monitor }
 
@@ -75,7 +75,7 @@ export default function WorkspaceOverview({ summary, findings, moreOpen, sourceH
     loading: [...(uptime.data || uptime.problem ? [] : ['websites']), ...(devices.state === 'loading' ? ['devices'] : [])],
     failed: [...(sourceHealthError ? ['apps'] : []), ...(uptime.problem || (uptime.data?.enabled && uptime.data.monitors.some(item => isStale(item, now))) ? ['websites'] : []), ...(devices.problem ? ['devices'] : [])],
     quietApps: sources.filter(item => !item.eventsLast24Hours && (item.credentialStatus === 'active' || item.credentialStatus === 'expired')).map(item => item.source), outdated,
-    eventsToday, latestEventAt: summary?.latestEventAt ?? null, now,
+    eventsToday, latestEventAt: summary?.latestEventAt ?? null, storage: summary?.storage ?? null, now,
   })
   const things = watched(uptime, devices, now)
   const days = analytics && findingsByDay(analytics.findingTimes, now)
@@ -95,7 +95,7 @@ export default function WorkspaceOverview({ summary, findings, moreOpen, sourceH
     marks[index] = { count: (current?.count ?? 0) + 1, worst: current && RANK[current.worst] >= RANK[finding.severity] ? current.worst : finding.severity }
   }
 
-  const action = brief.action && (brief.action.open !== 'start' || admin) ? brief.action : null
+  const action = brief.action && (!['start', 'operations'].includes(brief.action.open) || admin) ? brief.action : null
   const facts: [string, string, OverviewTarget][] = [
     [eventsToday === null ? 'Unknown' : eventsToday.toLocaleString(), 'events in 24 hours', 'events'],
     [`${open.length.toLocaleString()}${moreOpen ? '+' : ''}`, open.length === 1 ? 'finding open' : 'findings open', 'findings'],

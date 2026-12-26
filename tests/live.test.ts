@@ -64,7 +64,7 @@ test('the live route needs a verified person, and says nothing but that somethin
 test('the alert setting takes three values and nothing else', async () => {
   const saved: string[] = [], told: string[] = []
   const store: FindingAlertStore = { findingAlerts: async () => ({ level: 'medium', alerts: [], unread: 0 }), setFindingEmailLevel: async level => { saved.push(level); return level !== 'off' }, readFindingAlerts: async until => until < '2027' }
-  const app = createPrivateApi({ store: {} as DataStore, token: 'A'.repeat(43), prefix: '/api/workspace/v1', authenticate: async (_c, next) => { await next() }, consumeBudget: async () => ({ allowed: true, retryAfterSeconds: 1 }), findingAlerts: { store, emailAlerts: true, reductions: { allowed: () => told.length < 2, tell: (_workspace, level) => { told.push(level) } } } } as Parameters<typeof createPrivateApi>[0])
+  const app = createPrivateApi({ store: {} as DataStore, token: 'A'.repeat(43), prefix: '/api/workspace/v1', authenticate: async (_c, next) => { await next() }, consumeBudget: async () => ({ allowed: true, retryAfterSeconds: 1 }), findingAlerts: { store, emailAlerts: true, tellReduced: (_workspace, level) => { told.push(level) } } } as Parameters<typeof createPrivateApi>[0])
   const call = (method: string, path: string, body: unknown, headers = {}) => app.request(`/api/workspace/v1/finding-alerts${path}`, { method, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
   assert.equal((await call('PATCH', '', { level: 'high' })).status, 200)
   assert.equal((await call('PATCH', '', { level: 'off' })).status, 409, 'a refusal by the database is not shown as saved')
@@ -73,9 +73,6 @@ test('the alert setting takes three values and nothing else', async () => {
   assert.deepEqual(saved, ['high', 'off'])
   assert.equal((await call('PATCH', '', { level: 'medium' })).status, 200)
   assert.deepEqual(told, ['high'], 'administrators hear about fewer emails, not about a refusal or no change')
-  await call('PATCH', '', { level: 'high' })
-  assert.equal((await call('PATCH', '', { level: 'high' })).status, 409, 'a reduction nobody would hear about is refused')
-  assert.equal((await call('PATCH', '', { level: 'medium' })).status, 200, 'turning emails up is never refused')
   assert.equal((await call('POST', '/read', { until: '2026-12-24T14:05:09.123Z' })).status, 200)
   assert.equal((await call('POST', '/read', { until: '2027-12-24T14:05:09.123Z' })).status, 403)
   for (const until of ['x', '2026-12-24', '2026-99-99T14:05:09.123Z', null, 5, 'infinity']) assert.equal((await call('POST', '/read', { until })).status, 400, String(until))
@@ -128,16 +125,11 @@ test('the screen counts what is new, also across a restart of the server', () =>
   assert.deepEqual([retryAfterFailure(1, 0), retryAfterFailure(2, 0), retryAfterFailure(50, 0)], [5_000, 10_000, 60_000])
 })
 
-test('administrators are told when finding emails are reduced, but cannot be flooded', async () => {
-  let clock = 0
+test('administrators are told when finding emails are reduced', async () => {
   const sent: string[] = [], alerts: string[] = []
-  const notice = createLevelNotice(async (workspace, message) => { sent.push(message.subject); return workspace === A ? { sent: 1, failed: 0 } : { sent: 0, failed: 1 } }, event => { alerts.push(event) }, () => clock)
-  for (let index = 0; index < 5; index++) { assert.equal(notice.allowed(A), true); notice.tell(A, index % 2 ? 'high' : 'off') }
-  assert.deepEqual([notice.allowed(A), notice.allowed(B)], [false, true], 'one workspace does not use up the allowance of another')
-  assert.deepEqual(sent.slice(0, 2), ['Finding emails were turned off', 'Finding emails were reduced'])
-  notice.tell(B, 'off')
+  const notice = createLevelNotice(async (workspace, message) => { sent.push(message.subject); return workspace === A ? { sent: 1, failed: 0 } : { sent: 0, failed: 1 } }, event => { alerts.push(event) })
+  notice(A, 'off'); notice(A, 'high'); notice(B, 'off')
   await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(sent, ['Finding emails were turned off', 'Finding emails were reduced', 'Finding emails were turned off'])
   assert.deepEqual(alerts, ['findings.notice_failed'], 'operators hear when nobody could be told')
-  clock = 3_600_000
-  assert.equal(notice.allowed(A), true)
 })

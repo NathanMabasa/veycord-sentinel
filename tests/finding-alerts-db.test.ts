@@ -117,6 +117,16 @@ test('findings raise few alerts, in one workspace, and never repeat what an even
     await admin.query('UPDATE workspaces SET max_audit_entries=200000 WHERE id=$1', [workspaceId])
   })
 
+  await t.test('emails can be reduced five times in 24 hours, also after a restart, and always turned up', async () => {
+    await admin.query("DELETE FROM audit_entries WHERE details ? 'findingEmails'")
+    const set = (level: 'off' | 'medium') => as('owner-a', workspaceId, () => store.setFindingEmailLevel(level))
+    for (let index = 0; index < 5; index++) assert.deepEqual([await set('off'), await set('medium')], [true, true])
+    assert.equal(await set('off'), false)
+    assert.equal((await alerts()).level, 'medium')
+    await admin.query("UPDATE audit_entries SET occurred_at=occurred_at-interval '25 hours' WHERE details ? 'findingEmails'")
+    assert.deepEqual([await set('off'), await set('medium')], [true, true])
+  })
+
   await t.test('emails are retried three times, never sent late, and capped', async () => {
     await clear(); await send('one'); await send('two')
     const [first, second] = await store.claimFindingEmails(20)

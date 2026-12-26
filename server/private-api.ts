@@ -129,7 +129,7 @@ export function createPrivateApi({
   /** Without a desk, AI is not connected on this installation and nothing can be sent anywhere. */
   ai?: { store: Pick<AiStore, 'aiOverview' | 'setAiEnabled'>; desk: AiDesk | null }
   uptime?: { store: UptimeStore; check: ((url: string, trial: boolean, workspaceId?: string) => Promise<CheckResult | null>) | null; emailAlerts: boolean }
-  findingAlerts?: { store: FindingAlertStore; emailAlerts: boolean; reductions?: { allowed: (workspaceId: string) => boolean; tell: (workspaceId: string, level: FindingEmailLevel) => void } }
+  findingAlerts?: { store: FindingAlertStore; emailAlerts: boolean; tellReduced?: (workspaceId: string, level: FindingEmailLevel) => void }
   live?: LiveSignals
   /** Refused sign-in attempts by country for the request's verified workspace (or installation, for the owner). */
   signInOrigins?: (request: Request) => Promise<{ scope: 'workspace'; countries: { country: string; failures: number }[] }>
@@ -555,11 +555,10 @@ export function createPrivateApi({
       const before = await withStore(c, () => findingAlerts.store.findingAlerts())
       if (before instanceof Response) return before
       const workspace = c.get('workspaceId') ?? '', reduced = isLower(level, before.level)
-      if (reduced && findingAlerts.reductions?.allowed(workspace) === false) return errorResponse(c, 409, 'NOT_CHANGED', 'Finding emails were reduced several times in the last hour. Try again later.')
       const result = await withStore(c, () => findingAlerts.store.setFindingEmailLevel(level))
       if (result instanceof Response) return result
-      if (result && reduced) findingAlerts.reductions?.tell(workspace, level)
-      return result ? c.json({ data: { level } }) : errorResponse(c, 409, 'NOT_CHANGED', 'The setting was not changed. Check your administrator access and audit storage.')
+      if (result && reduced) findingAlerts.tellReduced?.(workspace, level)
+      return result ? c.json({ data: { level } }) : errorResponse(c, 409, 'NOT_CHANGED', reduced ? 'The setting was not changed. Emails can be reduced five times in 24 hours, by an administrator, while the activity log has room.' : 'The setting was not changed. Check your administrator access.')
     })
     app.post(`${PREFIX}/finding-alerts/read`, sameOriginMutation, rateLimit('read'), validateContentLength, bodyLimitMiddleware, async c => {
       if (new URL(c.req.url).search) throw new ValidationError()

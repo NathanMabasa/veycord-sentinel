@@ -6,8 +6,8 @@ import { BodyLimitError, BodyTimeoutError, SLOTS_FULL, createFailedTokenGuard, r
 import { ENDPOINT_PREFIX, MAX_ENROL_BYTES, MAX_LOG_BYTES, deviceKeyHash, newDeviceKey, parseEnrolment, parseLogBatch } from './contract.js'
 import type { EndpointReceiverStore } from './store.js'
 
-/** At most 12 x 4 MiB of log bodies in memory. No single workspace can hold them all by sending slowly. */
-export const LOG_BODY_READS = 12
+/** At most 16 x 4 MiB of log bodies in memory. No single workspace can hold them all by sending slowly. */
+export const LOG_BODY_READS = 16
 export const LOG_BODY_READS_PER_WORKSPACE = 4
 /** Separate from log slots: enrolment needs no key, so stalled enrolments must not be able to stop enrolled devices. */
 export const ENROL_BODY_READS = 4

@@ -87,7 +87,7 @@ class FakeStore implements DataStore {
       eventCount: 8,
       findingCount: 2,
       openCaseCount: 1,
-      latestEventAt: validEvent.timestamp,
+      latestEventAt: validEvent.timestamp, storage: { percent: 0, refusedAt: null },
     };
   }
   async analytics(): Promise<WorkspaceAnalytics> {
