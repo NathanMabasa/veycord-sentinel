@@ -198,6 +198,8 @@ with sync_playwright() as play:
         expect(page.get_by_role('heading', name=re.compile('^Two things need you today'))).to_be_visible()
         counts = page.get_by_role('list', name='Workspace counts')
         check('the counts match the data', counts.inner_text().replace('\n', ' ') == '973 events in 24 hours 3 findings open 1 website down 1 case in progress')
+        check('other charts wait behind one click', not page.get_by_role('list', name='Findings per day').is_visible())
+        page.get_by_text('More charts', exact=True).click()
         check('the severity ring adds up', page.get_by_role('list', name='Open findings by severity').inner_text().split() == ['High', '1', 'Medium', '1', 'Low', '1'])
         check('findings per day in words', page.get_by_role('list', name='Findings per day').locator('.sr-only').all_inner_texts()[-1].endswith('1 high, 1 medium, 1 low'))
         check('a quiet app is named beside the busy ones', page.get_by_role('list', name='Events per app in the last 24 hours').inner_text().split('\n') == ['online-shop', '804', 'office-login', '169', 'old-website', 'Key expired'])
@@ -264,6 +266,7 @@ with sync_playwright() as play:
         go(page, 'Attack map')
         inspect(page, 'coverage', width)
         go(page, 'Reports')
+        check('the report names the workspace', page.locator('.report__head').inner_text().count('Synthetic workspace') == 1)
         inspect(page, 'reports', width)
         menu = page.get_by_role('button', name='Open navigation')
         if menu.is_visible():
@@ -294,12 +297,66 @@ with sync_playwright() as play:
 
     server = Server()
     context, page = visit(browser, server)
+    page.get_by_text('More charts', exact=True).click()
     page.get_by_role('button', name='office-login', exact=True).click()
     expect(page.get_by_role('heading', level=1, name='Events')).to_be_visible()
     expect(page.get_by_role('heading', name='2 events', exact=True)).to_be_visible()
     check('choosing an app shows only its events', server.queries[-1][1].get('source') == 'office-login')
     menu = page.get_by_role('navigation', name='Main navigation')
     check('every page is one click away', [' '.join(name.split()) for name in menu.get_by_role('button').all_inner_texts()] == ['Dashboard', 'Attack map', 'Events', 'Devices', 'Uptime 1 down', 'Sources', 'Findings', 'Cases', 'Review a URL', 'Reports', 'Veycord AI', 'AI Firewall', 'Operations'])
+    context.close()
+
+    # Every page has its own address: reload, Back, Forward and a link from an email all work.
+    context, page = visit(browser, Server())
+    title = lambda name: expect(page.get_by_role('heading', level=1, name=name, exact=True)).to_be_visible(timeout=20000)
+    go(page, 'Events'); title('Events')
+    go(page, 'Attack map'); title('Attack map')
+    page.reload(); title('Attack map')
+    check('the open page shows in the menu after a reload', page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Attack map').get_attribute('aria-current') == 'page')
+    page.go_back(); title('Events')
+    page.go_back(); title('Dashboard')
+    page.go_forward(); title('Events')
+    page.goto(BASE + '/workspace#findings'); title('Findings')
+    page.goto(BASE + '/workspace#no-such-page'); title('Dashboard')
+    context.close()
+    context, page = visit(browser, Server(), 'viewer')
+    page.goto(BASE + '/workspace#operations')
+    expect(page.get_by_role('heading', level=1, name='Dashboard', exact=True)).to_be_visible(timeout=20000)
+    check('an address does not open a page the role may not see', page.get_by_role('heading', name='Capacity').count() == 0)
+    context.close()
+
+    # Leaving through a link asks first while a note is unsaved.
+    context, page = visit(browser, Server())
+    go(page, 'Cases')
+    page.get_by_role('button', name='Open Review: Repeated failed sign-ins').click()
+    page.get_by_label('Investigation notes').press_sequentially('Not saved')
+    asked = []
+    page.once('dialog', lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
+    page.get_by_role('link', name='Account settings').click(no_wait_after=True)
+    page.wait_for_timeout(500)
+    check(f'an unsaved note is not lost without a question: {asked}', asked == ['Leave without saving your case notes?'] and page.url.endswith('/workspace#cases') and 'Not saved' in page.get_by_label('Investigation notes').input_value())
+    context.close()
+
+    # Back out of the workspace asks too, and staying keeps the page, its address and the note.
+    context, page = visit(browser, Server())
+    page.goto(BASE + '/no-such-page')
+    page.get_by_role('link', name='Open your workspace').click()
+    go(page, 'Cases')
+    page.get_by_role('button', name='Open Review: Repeated failed sign-ins').click()
+    page.get_by_label('Investigation notes').press_sequentially('Not saved')
+    page.go_back()
+    expect(page.get_by_role('heading', level=1, name='Dashboard', exact=True)).to_be_visible()
+    asked = []
+    page.once('dialog', lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
+    page.go_back()
+    page.wait_for_timeout(300)
+    check(f'Back asks before a note is lost: {asked}', asked == ['Leave without saving your case notes?'] and page.url.endswith('/workspace'))
+    go(page, 'Cases')
+    page.get_by_role('button', name='Open Review: Repeated failed sign-ins').click()
+    check('staying keeps the note', 'Not saved' in page.get_by_label('Investigation notes').input_value())
+    page.once('dialog', lambda dialog: dialog.accept())
+    page.go_back(); page.go_back()
+    expect(page.get_by_role('link', name='Open your workspace')).to_be_visible()
     context.close()
 
     # Quick choices add up, typed text counts, and a number on the dashboard opens the events it counted.
@@ -357,6 +414,7 @@ with sync_playwright() as play:
     expect(page.get_by_role('heading', name=re.compile('^Nothing needs you in what could be checked. Your apps'))).to_be_visible()
     server.broken = {'/analytics', '/endpoints'}
     page.get_by_role('button', name='Refresh').click()
+    page.get_by_text('More charts', exact=True).click()
     expect(page.get_by_text('Findings could not be counted. Refresh to try again.')).to_be_visible()
     check('a failed count is never drawn as zero', page.get_by_text('No findings in the last 7 days.').count() == 0)
     server.broken = {'/event-counts'}
@@ -386,7 +444,8 @@ with sync_playwright() as play:
     page.wait_for_timeout(500)
     go(page, 'Findings')
     expect(page.get_by_role('table', name='Findings').locator('strong').get_by_text('Unusual script on a computer')).to_be_visible()
-    check('a list that stops early says so', page.get_by_text('Showing 4 of 44 findings').is_visible())
+    expect(page.get_by_text('Showing 4 of 44 findings')).to_be_visible()
+    check('a list that stops early says so', True)
     server.signed_out = True
     go(page, 'Uptime')
     page.wait_for_timeout(500)

@@ -19,7 +19,7 @@ export default function AiView({ workspaceId, admin, status, problem, refresh, o
     await refresh(); setSaving(false)
   }
   return <div className="devices">
-    <header className="devices-heading"><div><h1>Veycord AI</h1><p>Explains findings in everyday words, sums up cases and writes a short morning briefing. It is off, and nothing is sent to an AI service while it is off.</p></div></header>
+    <header className="devices-heading"><div><h1>Veycord AI</h1><p>Explains findings, sums up cases and writes a morning briefing. It is off, so nothing is sent to an AI service.</p></div></header>
     <section className="devices-panel" aria-labelledby="ai-send-title">
       <div className="devices-panel-head"><h2 id="ai-send-title">See exactly what the AI gets</h2><span>Made-up example</span></div>
       <div className="ai-send">

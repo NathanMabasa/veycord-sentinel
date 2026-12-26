@@ -41,7 +41,7 @@ function AddWebsite({ workspaceId, onClose, onAdded }: { workspaceId: string; on
   return <Dialog title="Add a website" action="Add website" pending={pending} problem={problem} onSubmit={() => void submit()} onClose={onClose}>
     <label htmlFor="uptime-address">Website address</label>
     <input id="uptime-address" className="uptime-address" autoFocus required maxLength={500} inputMode="url" autoComplete="url" autoCapitalize="none" spellCheck={false} placeholder="https://example.com" value={address} onChange={event => setAddress(event.target.value)} aria-describedby="uptime-address-hint" />
-    <p id="uptime-address-hint" className="devices-hint">It is visited every 5 minutes. Everyone in this workspace can see the address, so leave out passwords and private links.</p>
+    <p id="uptime-address-hint" className="devices-hint">Everyone in this workspace can see it, so leave out passwords and private links.</p>
   </Dialog>
 }
 
@@ -101,16 +101,16 @@ export default function UptimeView({ uptime, role, workspaceId }: { uptime: Upti
   const past = monitors.flatMap(monitor => monitor.outages.filter(outage => outage.endedAt).map(outage => ({ monitor, outage }))).sort((a, b) => b.outage.startedAt.localeCompare(a.outage.startedAt)).slice(0, 8)
   const add = admin && data?.enabled && <button type="button" className="devices-button is-go" onClick={() => setAdding(true)}>Add a website</button>
   return <div className="devices uptime">
-    <header className="devices-heading"><div><h1>Uptime</h1><p>Your websites, checked every 5 minutes. You hear about it when one stops working and again when it is back.</p></div>{add && monitors.length > 0 && <div className="devices-tools">{add}</div>}</header>
+    <header className="devices-heading"><div><h1>Uptime</h1><p>Your websites, checked every 5 minutes.</p></div>{add && monitors.length > 0 && <div className="devices-tools">{add}</div>}</header>
     <p className="devices-problem" role="status">{problem ? data ? `${problem} This list is from ${moment(new Date(loadedAt).toISOString(), now)}.` : problem : data ? '' : 'Loading websites…'}</p>
     {data && !data.enabled && <section className="devices-panel is-padded"><h2>Website checks are off</h2><p>{monitors.length ? 'The websites below are not being checked. ' : ''}The person who runs this installation can switch checks on. They run in a separate, locked-down program on the server.</p><div className="devices-tools"><a className="devices-button" href={SETUP} target="_blank" rel="noreferrer">Read the setup guide</a></div></section>}
     {data?.enabled && !monitors.length && <section className="devices-panel is-padded"><h2>No websites yet</h2><p>{admin ? 'Add the address of a website you run. The first check happens straight away.' : 'An administrator can add the websites you run.'}</p>{add && <div className="devices-tools">{add}</div>}</section>}
     {data?.enabled && monitors.filter(monitor => monitor.state === 'down').map(monitor => <Down key={monitor.id} monitor={monitor} alerts={data.alerts} now={now} />)}
     {monitors.length > 0 && <section className="devices-panel" aria-label="Websites"><ul className="uptime-list">{monitors.map(monitor => <Website key={monitor.id} monitor={monitor} now={now} onRemove={admin ? () => setRemoving(monitor) : undefined} />)}</ul>
-      <div className="devices-panel-foot"><span>Bars show the last 30 days. Red means an outage, dark means not checked.</span></div></section>}
+      <div className="devices-panel-foot"><span>Last 30 days. Red is an outage, dark is not checked.</span></div></section>}
     {past.length > 0 && <section className="devices-panel" aria-labelledby="uptime-past"><div className="devices-panel-head"><h2 id="uptime-past">Past outages</h2></div>
       <ul className="uptime-past">{past.map(({ monitor, outage }) => <li key={`${monitor.id}-${outage.startedAt}`}><time dateTime={outage.startedAt}>{moment(outage.startedAt, now)}</time><strong>{shortAddress(monitor)}</strong><span>{duration(outage.startedAt, Date.parse(outage.endedAt!))}</span><p>{why(outage)}</p></li>)}</ul></section>}
-    {data?.enabled && monitors.length > 0 && <p className="devices-note">{data.emailAlerts ? 'Alerts appear under the bell and are emailed to this workspace’s administrators.' : 'Alerts appear under the bell. Email is not set up on this installation.'} Checks run from the same server as this app, so an outage of that server is not reported here.</p>}
+    {data?.enabled && monitors.length > 0 && <p className="devices-note">{data.emailAlerts ? 'Alerts are emailed to administrators.' : 'Alerts appear under the bell. Email is not set up on this installation.'} An outage of the Veycord server itself is not reported here.</p>}
     {adding && <AddWebsite workspaceId={workspaceId} onClose={() => setAdding(false)} onAdded={() => void refresh()} />}
     {removing && <RemoveWebsite monitor={removing} workspaceId={workspaceId} onClose={() => setRemoving(null)} onRemoved={() => void refresh()} />}
   </div>

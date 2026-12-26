@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Bug, X } from 'lucide-react'
+import { X } from 'lucide-react'
 
 export type BugReportPage = 'overview' | 'url' | 'sources' | 'events' | 'findings' | 'cases' | 'operations' | 'account' | 'other'
 const PAGES: [BugReportPage, string][] = [['overview', 'Dashboard'], ['url', 'Review a URL'], ['sources', 'Sources'], ['events', 'Events'], ['findings', 'Findings'], ['cases', 'Cases'], ['operations', 'Operations'], ['account', 'Account'], ['other', 'Something else']]
@@ -8,11 +8,10 @@ const PAGES: [BugReportPage, string][] = [['overview', 'Dashboard'], ['url', 'Re
  * Sends only the three fields the person typed or chose. No address, query string, token, storage or console
  * output is attached, and the server refuses text that looks like a credential.
  */
-export default function BugReportDialog({ page, workspaceId, openRequest = 0 }: { page: BugReportPage; workspaceId?: string | null; openRequest?: number }) {
+export default function BugReportDialog({ workspaceId, openRequest = 0 }: { workspaceId?: string | null; openRequest?: number }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
-  const [selected, setSelected] = useState<BugReportPage>(page)
+  const [selected, setSelected] = useState<BugReportPage>('other')
   const [summary, setSummary] = useState('')
   const [details, setDetails] = useState('')
   const [pending, setPending] = useState(false)
@@ -29,15 +28,8 @@ export default function BugReportDialog({ page, workspaceId, openRequest = 0 }: 
     if (openRequest > 0) { setStatus(null); setOpen(true) }
   }, [openRequest])
 
-  function show() {
-    setSelected(page)
-    setStatus(null)
-    setOpen(true)
-  }
-  function close() {
-    setOpen(false)
-    trigger.current?.focus()
-  }
+  // Closing gives the focus back to the button that opened it.
+  const close = () => setOpen(false)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -54,7 +46,7 @@ export default function BugReportDialog({ page, workspaceId, openRequest = 0 }: 
       if (!response.ok) throw new Error(result?.error?.message ?? 'The report could not be sent. Try again later.')
       setSummary('')
       setDetails('')
-      setStatus({ kind: 'sent', text: 'Thank you. Your report was sent to the installation owner.' })
+      setStatus({ kind: 'sent', text: 'Thank you. Your report was sent.' })
     } catch (error) {
       setStatus({ kind: 'error', text: error instanceof Error && error.name !== 'TimeoutError' ? error.message : 'The report could not be sent. Try again later.' })
     } finally {
@@ -62,12 +54,10 @@ export default function BugReportDialog({ page, workspaceId, openRequest = 0 }: 
     }
   }
 
-  return <>
-    <button ref={trigger} type="button" className="workspace-app__report" onClick={show} aria-haspopup="dialog" aria-label="Report a bug"><Bug size={15} aria-hidden="true" /><span>Report a bug</span></button>
-    <dialog ref={dialog} className="bug-report" aria-labelledby="bug-report-title" onClose={() => setOpen(false)} onCancel={event => { event.preventDefault(); close() }}>
+  return <dialog ref={dialog} className="bug-report" aria-labelledby="bug-report-title" onClose={() => setOpen(false)} onCancel={event => { event.preventDefault(); close() }}>
       <form onSubmit={submit}>
         <header>
-          <div><h2 id="bug-report-title">Report a bug</h2><p>Tell us what went wrong. The installation owner reads these reports.</p></div>
+          <div><h2 id="bug-report-title">Report a bug</h2><p>The person who runs Veycord reads this.</p></div>
           <button type="button" className="bug-report__close" aria-label="Close bug report" onClick={close}><X size={18} /></button>
         </header>
         <label htmlFor="bug-report-page">Where did it happen?</label>
@@ -78,7 +68,7 @@ export default function BugReportDialog({ page, workspaceId, openRequest = 0 }: 
         <input id="bug-report-summary" value={summary} onChange={event => setSummary(event.target.value)} minLength={3} maxLength={120} required autoComplete="off" />
         <label htmlFor="bug-report-details">What happened, and what did you expect? <span>(optional)</span></label>
         <textarea id="bug-report-details" value={details} onChange={event => setDetails(event.target.value)} maxLength={2000} rows={6} aria-describedby="bug-report-hint" />
-        <p id="bug-report-hint" className="bug-report__hint">{details.length.toLocaleString()} of 2,000 characters. Do not include passwords, keys, tokens or other people’s personal information.</p>
+        <p id="bug-report-hint" className="bug-report__hint">{details.length.toLocaleString()} of 2,000 characters. Leave out passwords, keys and personal details.</p>
         <p className="bug-report__status" role="status" aria-live="polite">{status && <span className={`is-${status.kind}`}>{status.text}</span>}</p>
         <footer>
           <button type="button" className="bug-report__secondary" onClick={close}>{status?.kind === 'sent' ? 'Close' : 'Cancel'}</button>
@@ -86,5 +76,4 @@ export default function BugReportDialog({ page, workspaceId, openRequest = 0 }: 
         </footer>
       </form>
     </dialog>
-  </>
 }

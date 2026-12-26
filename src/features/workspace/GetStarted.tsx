@@ -59,12 +59,12 @@ function Stepper({ step, finished, details }: { step: Step; finished: boolean; d
   })}</ol>
 }
 
-function Heading({ title, children }: { title: string; children: ReactNode }) {
+function Heading({ title, children }: { title: string; children?: ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null)
   const previous = useRef(title)
   // Only when the page changes under the reader, so opening it does not steal focus from the menu.
   useEffect(() => { if (previous.current !== title) { previous.current = title; heading.current?.focus(); window.scrollTo({ top: 0, behavior: 'instant' }) } }, [title])
-  return <header className="devices-heading"><div><h1 ref={heading} tabIndex={-1}>{title}</h1><p>{children}</p></div></header>
+  return <header className="devices-heading"><div><h1 ref={heading} tabIndex={-1}>{title}</h1>{children && <p>{children}</p>}</div></header>
 }
 
 function Code({ kind, connection }: { kind: AppKind; connection: Connection }) {
@@ -159,61 +159,59 @@ export default function GetStarted({ workspaceId, onOpen }: { workspaceId: strin
   }
 
   if (practice) return <div className="devices start">
-    <Heading title="This is what a finding looks like">Veycord made up a few failed sign-ins and ran them through the real check. Nothing was saved.</Heading>
-    <div className="devices-add"><FindingCard finding={practice} practice><button type="button" className="devices-button is-go" onClick={() => setPractice(null)}>Connect my app</button></FindingCard>
-      <aside className="start-side"><section className="devices-panel is-padded"><h2>About practice</h2><p>It is not in your findings, reports or alerts, and no website was contacted.</p></section></aside></div>
+    <Heading title="This is what a finding looks like">A made-up example. Nothing was saved.</Heading>
+    <div className="devices-add"><FindingCard finding={practice} practice><button type="button" className="devices-button is-go" onClick={() => setPractice(null)}>Connect my app</button></FindingCard></div>
   </div>
 
   if (connection && arrivals.finding) return <div className="devices start">
-    <Heading title={`${connection.app} is connected`}>Your events are arriving, and Veycord found something worth checking.</Heading>
+    <Heading title={`${connection.app} is connected`}>Veycord found something worth checking.</Heading>
     <div className="devices-add"><FindingCard finding={arrivals.finding}>
       {!expected && <button type="button" className="devices-button is-go" disabled={pending !== ''} onClick={() => void resolve(arrivals.finding!)}>{pending === 'resolve' ? 'Saving…' : 'This was me testing'}</button>}
       <button type="button" className="devices-button" onClick={() => onOpen('findings')}>Open findings</button>
       <p role="status" className="start-copied">{problem || (expected ? 'Marked as resolved. A later attack will still raise a new finding.' : '')}</p>
     </FindingCard>
-      <aside className="start-side"><section className="devices-panel is-padded"><h2>Next</h2><p>Have Veycord check that your website is up, or invite a colleague from Account.</p><button type="button" className="devices-button" onClick={() => onOpen('uptime')}>Watch a website</button></section></aside></div>
+      <aside className="start-side"><section className="devices-panel is-padded"><h2>Next</h2><p>Get told when your website goes down.</p><button type="button" className="devices-button" onClick={() => onOpen('uptime')}>Watch a website</button></section></aside></div>
   </div>
 
   return <div className="devices start">
-    <Heading title="Get started">Connect an app and see what Veycord tells you about it. It should take about ten minutes.</Heading>
-    {enabled === false && <p className="devices-problem" role="status">This installation is not receiving events yet. The person who runs it must switch that on before you can connect an app. You can still run a practice attack.</p>}
+    <Heading title="Get started" />
+    {enabled === false && <p className="devices-problem" role="status">Connecting apps is switched off on this installation. You can still run a practice attack.</p>}
     <Stepper step={step} finished={arrivals.first !== null} details={[step > 1 ? chosen.name : '', connection?.app ?? '']} />
     <section className="devices-panel start-stage" aria-labelledby="start-stage-title">
       {step === 1 && <form onSubmit={event => { event.preventDefault(); setStep(2) }}>
         <div className="start-stage__body"><fieldset><legend><h2 id="start-stage-title" ref={stageTitle} tabIndex={-1}>What do you want to connect?</h2></legend>
-          <p>Choose what your app is built with. You get code that is ready to paste.</p>
           <ul className="start-choices">{APP_KINDS.map(item => { const Icon = ICONS[item.id]; return <li key={item.id}><label className={item.id === kind ? 'is-on' : undefined}><input type="radio" name="app-kind" checked={item.id === kind} onChange={() => setKind(item.id)} /><Icon size={22} strokeWidth={1.6} aria-hidden="true" /><strong>{item.name}</strong><span>{item.effort}</span></label></li> })}</ul></fieldset></div>
         <div className="start-stage__foot"><span /><button type="submit" className="devices-button is-go" disabled={enabled === false}>Continue</button></div>
       </form>}
       {step === 2 && <form onSubmit={createKey}>
-        <div className="start-stage__body start-split"><div className="start-key"><h2 id="start-stage-title">Create a key for your {chosen.id === 'other' ? '' : `${chosen.name} `}app</h2>
+        <div className="start-stage__body"><div className="start-key"><h2 id="start-stage-title">Create a key for your {chosen.id === 'other' ? '' : `${chosen.name} `}app</h2>
           <label htmlFor="start-app">Name of the app</label>
           <input ref={nameField} id="start-app" value={app} onChange={event => setApp(event.target.value.toLowerCase().replace(/\s+/g, '-'))} required maxLength={80} pattern="[a-z][a-z0-9._\-]*" title="Start with a letter. Use letters, numbers, dots and dashes." placeholder="shop-production" autoComplete="off" autoCapitalize="none" spellCheck={false} />
           <label htmlFor="start-code">Current authenticator code</label>
           <input id="start-code" className="start-code-input" value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ''))} required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" />
-          <p role="alert" className="devices-problem">{problem}</p></div>
-          <div className="start-aside"><h3>What the key can do</h3><p>It lets this one app send events to your workspace. It cannot read anything.</p><h3>How long it lasts</h3><p>90 days. Veycord reminds you in the last week.</p></div></div>
+          <p className="devices-hint">The key can only send events. It lasts 90 days.</p>
+          <p role="alert" className="devices-problem">{problem}</p></div></div>
         <div className="start-stage__foot"><button type="button" className="devices-button" disabled={pending !== ''} onClick={() => setStep(1)}>Back</button><button type="submit" className="devices-button is-go" disabled={pending !== ''}>{pending === 'key' ? 'Creating…' : 'Create key'}</button></div>
       </form>}
       {connection && <div hidden={step !== 3}>
         <div className="start-stage__body"><h2 id={step === 3 ? 'start-stage-title' : undefined} ref={step === 3 ? stageTitle : undefined} tabIndex={-1}>Add the code to {connection.app}</h2>
           <Code kind={kind} connection={connection} />
-          <p className="start-sent">Your app reports that a sign-in failed, when, and in which app. It never sends passwords, names or email addresses. The key works until {day(connection.expiresAt)}.</p></div>
+          <p className="start-sent">It reports failed sign-ins only, never passwords, names or email addresses. The key works until {day(connection.expiresAt)}.</p></div>
         <div className="start-stage__foot"><span /><button type="button" className="devices-button is-go" onClick={() => setStep(4)}>I’ve added the code</button></div>
       </div>}
       {connection && step === 4 && <>
-        <div className="start-stage__body start-split"><div><h2 id="start-stage-title" ref={stageTitle} tabIndex={-1}>{arrivals.first ? 'Your first event arrived' : 'Try a wrong password'}</h2>
+        <div className="start-stage__body"><div><h2 id="start-stage-title" ref={stageTitle} tabIndex={-1}>{arrivals.first ? 'Your first event arrived' : 'Try a wrong password'}</h2>
           <p>{arrivals.first ? 'Now sign in with a wrong password five times within five minutes. Veycord groups them into one finding.' : 'Start your app and sign in once with a wrong password.'}</p>
           <div className="start-wait" role="status"><span className="start-dots" aria-hidden="true"><b /><b /><b /></span><strong>{arrivals.first ? 'Connected. Waiting for a finding' : 'Waiting for your first event'}</strong></div>
           {arrivals.problem && <p className="devices-problem start-retry">{arrivals.problem} Trying again by itself.</p>}</div>
-          <div className="start-aside"><h3>Nothing arriving?</h3><ul><li>Restart your app after changing its settings.</li><li>Check that the code runs on your server, not in the browser.</li><li>Look in your app’s log for a line that mentions Veycord.</li></ul></div></div>
+          <details className="start-help"><summary>Nothing arriving?</summary><ul><li>Restart your app after changing its settings.</li><li>Check that the code runs on your server, not in the browser.</li><li>Look in your app’s log for a line that mentions Veycord.</li></ul></details></div>
         <div className="start-stage__foot"><button type="button" className="devices-button" onClick={() => setStep(3)}>Back to the code</button>{arrivals.first && <button type="button" className="devices-button" onClick={() => onOpen('overview')}>Go to the dashboard</button>}</div>
       </>}
     </section>
-    {!connection && <section className="start-practice" aria-labelledby="start-practice-title"><div><h2 id="start-practice-title">Rather look around first?</h2><p>Veycord makes up a few failed sign-ins and shows you the finding. Nothing is saved, and no website is contacted.</p>
+    {step === 1 && <section className="start-practice" aria-labelledby="start-practice-title"><div><h2 id="start-practice-title">Just looking?</h2><p>See a made-up finding. Nothing is saved.</p>
       <p role="alert" className="devices-problem">{practiceProblem}</p></div>
       <button type="button" className="devices-button" disabled={pending !== ''} onClick={() => void runPractice()}>{pending === 'practice' ? 'Running…' : 'Run a practice attack'}</button></section>}
-    {!connection && <section className="start-practice" aria-labelledby="start-website-title"><div><h2 id="start-website-title">Only have a website, and no code to change?</h2><p>Give Veycord its address. It checks every 5 minutes and tells you when the website stops working.</p></div>
+    {step === 1 && <section className="start-practice" aria-labelledby="start-website-title"><div><h2 id="start-website-title">Only have a website?</h2><p>Get told when it goes down. No code needed.</p></div>
       <button type="button" className="devices-button" onClick={() => onOpen('uptime')}>Watch a website</button></section>}
   </div>
 }

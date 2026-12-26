@@ -32,8 +32,7 @@ export default function TeamPanel({ workspaceId, refresh }: { workspaceId: strin
     setPending(false)
   }
 
-  return <section className="account-panel team" aria-labelledby="team-title"><h2 id="team-title">People in this workspace</h2>
-    <p>Everyone here can see this workspace’s events. Removing someone takes effect on their next click.</p>
+  return <section className="account-panel team" aria-labelledby="team-title"><h2 id="team-title">Team</h2>
     {team && <ul className="team__list">{team.members.map(person => <li key={person.id}>
       <div><strong>{person.name}{person.you && ' (you)'}</strong><span>{person.email}</span></div>
       {person.role === 'removed' ? <><span>No access</span><button type="button" disabled={pending} aria-label={`Give access to ${person.name}`} onClick={() => ask({ question: `Give ${person.name} access again, as a viewer?`, button: 'Give access', path: 'members', body: { memberId: person.id, role: 'viewer' }, done: `${person.name} can view this workspace again.` })}>Give access</button></> : person.you ? <span>{ROLES[person.role]}</span> : <>

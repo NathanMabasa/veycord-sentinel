@@ -8,7 +8,7 @@ import FindingsView from "./features/workspace/FindingsView";
 import CoverageView from "./features/workspace/overview/CoverageView";
 import type { Uptime } from "./features/workspace/uptime";
 import ShortTime from "./features/workspace/ShortTime";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Check, CircleAlert, Database, Plus, RefreshCw, X } from "lucide-react";
 import type {
   StoredCase,
@@ -29,6 +29,7 @@ import { clearRecentSearches, readPreferences, rememberSearch, usePreferences } 
 import { eventsKey, isAhead, newEvents, usePaced, workKey, type Live } from "./features/workspace/live";
 import type { AttackOrigins } from "../server/attack-origins";
 import { original, readable } from "./features/workspace/readable";
+import { guardBack } from "./features/workspace/leave";
 import KeyReminders from "./features/workspace/KeyReminders";
 import type { RuleSummary } from "./features/workspace/overview/mitre";
 import { lastHours } from "./features/workspace/time-range";
@@ -69,21 +70,21 @@ function messageFor(error: unknown) {
       return error.retryAfterSeconds ? `Request limit reached. Wait ${error.retryAfterSeconds} ${error.retryAfterSeconds === 1 ? "second" : "seconds"}, then try again.` : "Request limit reached. Wait a minute, then try again.";
     }
     if (error.status === 404) {
-      return "The private workspace API is not available at this address. Start the local service or check its configuration.";
+      return "This part of Veycord is not available right now. Try again in a minute.";
     }
     if (error.code === "CASE_CONFLICT") return "Someone else changed this case first, so nothing was saved. Check their version, then save again.";
     if (error.status === 409) {
-      return "The workspace reached a configured storage limit. Review Operations for current usage and retention eligibility, then ask the local operator to adjust limits or retention before retrying.";
+      return "This workspace has reached its storage limit. An administrator can see what is used under Operations.";
     }
     if (error.status === 503) {
-      return "The private workspace service is temporarily unavailable. Check that its database is configured and reachable.";
+      return "Veycord is unavailable for a moment. Try again in a minute.";
     }
     if (error.status === 400 || error.status === 422) {
-      return "The service rejected this request. Review the values and try again.";
+      return "That was not accepted. Check what you entered and try again.";
     }
-    return "The private workspace request could not be completed. Try again or check the local service.";
+    return "Something went wrong. Try again in a minute.";
   }
-  return "Could not reach the private workspace service. Check that it is running.";
+  return "Could not reach Veycord. Check your connection and try again.";
 }
 
 const READ_TIMEOUT_MS = 15_000;
@@ -145,7 +146,7 @@ function isoDate(value: string | null) {
 type WorkspaceView = "overview" | "coverage" | "sources" | "events" | "findings" | "cases" | "reporting" | "operations";
 type WorkspaceNavigate = (view: WorkspaceView | OverviewTarget) => void;
 
-export default function PrivateWorkspace({ sessionAccess, view, active, onNavigate, uptime, devices, live, refreshRequest = 0, onExplain }: { active: boolean; live: Live; uptime: Uptime; devices: DeviceList; sessionAccess: { name: string; role: 'admin' | 'analyst' | 'viewer'; workspaceId?: string }; view: WorkspaceView; onNavigate: WorkspaceNavigate; refreshRequest?: number; onExplain?: (subject: Subject) => void }) {
+export default function PrivateWorkspace({ sessionAccess, view, active, onNavigate, uptime, devices, live, refreshRequest = 0, onExplain }: { active: boolean; live: Live; uptime: Uptime; devices: DeviceList; sessionAccess: { name: string; role: 'admin' | 'analyst' | 'viewer'; workspaceId?: string; workspaceName?: string }; view: WorkspaceView; onNavigate: WorkspaceNavigate; refreshRequest?: number; onExplain?: (subject: Subject) => void }) {
   const administrator = sessionAccess.role === 'admin';
   const canWrite = sessionAccess.role !== 'viewer';
   const requestJson = useCallback(<T,>(path:string,signal:AbortSignal,init?:RequestInit) => fetchWorkspace<T>(path,signal,init,sessionAccess.workspaceId),[sessionAccess.workspaceId]);
@@ -393,13 +394,32 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
     requestJson<ApiData<{ id: string; name: string }[]>>("/members", controller.signal).then((result) => setMembers(result.data), () => {});
     return () => controller.abort();
   }, [showsActivity, updatedAt, requestJson]);
+  const place = useLocation().key;
   const unsaved = cases.some((item) => caseDrafts[item.id] !== undefined && caseDrafts[item.id].note !== item.note);
   useEffect(() => {
     if (!unsaved) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    // Moving to another page of the app gets no browser warning, and iPhones never show one, so the app asks by itself.
+    const mayLeave = () => window.confirm("Leave without saving your case notes?");
+    const leave = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest("a") : null;
+      if (!link || link.target || link.origin !== window.location.origin || link.pathname === window.location.pathname || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (mayLeave()) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    // After Back the address has already changed, so staying puts it back.
+    const here = { href: window.location.href, path: window.location.pathname, state: window.history.state };
+    const back = (event: PopStateEvent) => {
+      if (window.location.pathname === here.path || mayLeave()) return;
+      event.stopImmediatePropagation();
+      window.history.pushState(here.state, "", here.href);
+    };
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [unsaved]);
+    const release = guardBack(back);
+    document.addEventListener("click", leave, true);
+    return () => { window.removeEventListener("beforeunload", warn); release(); document.removeEventListener("click", leave, true); };
+  }, [unsaved, place]);
 
   function reportFailure(caught: unknown) {
     if (caught instanceof PrivateApiError && (caught.status === 401 || caught.status === 403)) {
@@ -677,8 +697,8 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
         <section className="private-workspace__empty" aria-labelledby="private-data-state-title">
           <div className="private-workspace__empty-symbol"><Database size={27} /></div>
           <h2 id="private-data-state-title">{workspaceState === "loading" ? "Loading your workspace" : sessionEnded ? "Sign in again" : "Workspace data is unavailable"}</h2>
-          <p>{workspaceState === "loading" ? "Checking the workspace service and loading your security activity." : sessionEnded ? "You were signed out to keep this workspace private. Your saved work is still here." : "Your account is signed in, but Sentinel could not load workspace data. Try again in a moment."}</p>
-          {workspaceState === "error" && (sessionEnded ? <Link className="private-workspace__button is-primary" to="/account">Sign in</Link> : <button className="private-workspace__button is-secondary" type="button" onClick={()=>void refreshWorkspace()} disabled={pending!==null}><RefreshCw size={16}/>Try again</button>)}
+          <p>{workspaceState === "loading" ? "This takes a few seconds." : sessionEnded ? "You were signed out to keep this workspace private. Your saved work is still here." : "Try again in a moment."}</p>
+          {workspaceState === "error" && (sessionEnded ? <Link className="private-workspace__button is-primary" to="/account" state={{ page: window.location.hash }}>Sign in</Link> : <button className="private-workspace__button is-secondary" type="button" onClick={()=>void refreshWorkspace()} disabled={pending!==null}><RefreshCw size={16}/>Try again</button>)}
         </section>
       ) : (
         <div className="private-workspace__content">
@@ -687,7 +707,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
 
           {view === "coverage" && <CoverageView rules={rules} findings={findings} origins={origins} originsError={originsError} onFindings={() => onNavigate("findings")} />}
 
-          {view === "reporting" && workspaceState === "ready" && <section className="private-workspace__section" aria-label="Report"><ReportView workspaceName="This workspace" generatedBy={sessionAccess.name} summary={summary} findings={findings} moreOpen={moreOpen} cases={cases} sources={sourceHealth?.enabled ? sourceHealth.sources : null} analytics={analytics} origins={origins} rules={rules} /></section>}
+          {view === "reporting" && workspaceState === "ready" && <section className="private-workspace__section" aria-label="Report"><ReportView workspaceName={sessionAccess.workspaceName ?? "This workspace"} generatedBy={sessionAccess.name} summary={summary} findings={findings} moreOpen={moreOpen} cases={cases} sources={sourceHealth?.enabled ? sourceHealth.sources : null} analytics={analytics} origins={origins} rules={rules} /></section>}
 
           {view === "sources" && administrator && <KeyReminders sources={sourceHealth?.sources ?? []} />}
 

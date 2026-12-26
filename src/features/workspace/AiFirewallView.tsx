@@ -33,7 +33,7 @@ export default function AiFirewallView({ workspaceId, admin, status, problem, re
           <table className="devices-table ai-checks"><thead><tr><th scope="col">Request</th><th scope="col">Result</th><th scope="col" className="is-number">Hidden</th><th scope="col" className="is-number">Removed</th><th scope="col">Time</th></tr></thead>
             <tbody>{status.recent.map(item => { const [tone, label] = STATES[item.state]; return <tr key={item.id}><td>{KINDS[item.kind]}</td><td><span className={`devices-status ${tone}`}>{label}</span>{item.reason && <small>{REASONS[item.reason]}</small>}</td><td className="is-number" data-label="hidden">{item.hidden}</td><td className="is-number" data-label="removed">{item.removed}</td><td><time dateTime={item.at}>{moment(item.at, now)}</time></td></tr> })}</tbody></table>}
       </section>
-      <section className="devices-panel is-padded"><h2>What AI is not allowed to do</h2><ul className="devices-points"><li><b>Change anything.</b> It cannot edit a finding, a case, a device or a setting.</li><li><b>Read by itself.</b> It gets one small set of facts per request, and has no access to your events or the internet.</li><li><b>Set the rating.</b> Severity and techniques come from Veycord rules.</li></ul></section>
+      <section className="devices-panel is-padded"><h2>What AI is not allowed to do</h2><ul className="devices-points"><li>Change anything in Veycord.</li><li>Read your events or the internet by itself.</li><li>Decide how serious a finding is.</li></ul></section>
     </>}
   </div>
 }

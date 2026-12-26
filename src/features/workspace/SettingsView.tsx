@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { appConfig } from '../../config'
-import { ArrowRight, BookOpen, Bug, KeyRound, PlugZap, UserRound, Users } from 'lucide-react'
+import { ArrowRight, BookOpen, Bug, KeyRound, PlugZap, ShieldCheck, Users } from 'lucide-react'
 import FindingSettings from './FindingSettings'
 import { usePreferences, type WorkspacePreferences } from './preferences'
 
@@ -9,35 +9,34 @@ const RANGES: [WorkspacePreferences['defaultHours'], string][] = [[1, 'Last hour
 export default function SettingsView({ role, workspaceId, onReportBug }: { workspaceId: string; role: 'admin' | 'analyst' | 'viewer' | null; onReportBug?: () => void }) {
   const [preferences, update] = usePreferences()
   const links = [
-    { to: '/account', icon: UserRound, title: 'Profile and sign-in', text: 'Your name, email address and password.' },
-    { to: '/account', icon: KeyRound, title: 'Two-step verification', text: 'Your authenticator app and recovery codes.' },
-    { to: '/account#connections', icon: PlugZap, title: 'Connections', text: 'Connect a source and manage the keys that send events.' },
-    ...(role === 'admin' ? [{ to: '/account', icon: Users, title: 'Team and invitations', text: 'Invite a colleague, change access or remove someone.' }] : []),
+    { to: '/account#connections', icon: PlugZap, title: 'App keys' },
+    ...(role === 'admin' ? [{ to: '/account#team', icon: Users, title: 'Team' }] : []),
+    { to: '/account#security', icon: KeyRound, title: 'Password and sign-in' },
   ]
   return <div className="settings">
     <section className="settings-card" aria-labelledby="settings-account-title">
       <header><h2 id="settings-account-title">Account</h2></header>
       <ul className="settings-links">
-        {links.map(({ to, icon: Icon, title, text }) => <li key={title}><Link to={to}><Icon size={18} aria-hidden="true" /><span><strong>{title}</strong><small>{text}</small></span><ArrowRight size={16} aria-hidden="true" /></Link></li>)}
+        {links.map(({ to, icon: Icon, title }) => <li key={title}><Link to={to}><Icon size={18} aria-hidden="true" /><strong>{title}</strong><ArrowRight size={16} aria-hidden="true" /></Link></li>)}
       </ul>
     </section>
 
     {role === 'admin' && <FindingSettings workspaceId={workspaceId} />}
 
     <section className="settings-card" aria-labelledby="settings-display-title">
-      <header><h2 id="settings-display-title">This browser</h2><p>Saved on this device only.</p></header>
+      <header><h2 id="settings-display-title">This browser</h2></header>
       <div className="settings-row">
-        <div><label htmlFor="settings-range">Default event time range</label><small>Used when Events first loads.</small></div>
+        <div><label htmlFor="settings-range">Events shown at first</label></div>
         <select id="settings-range" value={preferences.defaultHours} onChange={event => update({ defaultHours: Number(event.target.value) as WorkspacePreferences['defaultHours'] })}>
           {RANGES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </div>
       <div className="settings-row">
-        <div><span id="settings-live-label">Live updates</span><small>New findings, cases and figures appear by themselves. Alerts under the bell always do.</small></div>
+        <div><span id="settings-live-label">Live updates</span></div>
         <button type="button" role="switch" className="settings-switch" aria-checked={preferences.liveUpdates} aria-labelledby="settings-live-label" onClick={() => update({ liveUpdates: !preferences.liveUpdates })}><span /></button>
       </div>
       <div className="settings-row">
-        <div><span id="settings-motion-label">Reduce animation</span><small>Turns off the entrance on the attack map. Your device’s reduced motion setting is always respected.</small></div>
+        <div><span id="settings-motion-label">Reduce animation</span></div>
         <button type="button" role="switch" className="settings-switch" aria-checked={preferences.reduceMotion} aria-labelledby="settings-motion-label" onClick={() => update({ reduceMotion: !preferences.reduceMotion })}><span /></button>
       </div>
       <div className="settings-row">
@@ -49,8 +48,9 @@ export default function SettingsView({ role, workspaceId, onReportBug }: { works
     <section className="settings-card" aria-labelledby="settings-help-title">
       <header><h2 id="settings-help-title">Help</h2></header>
       <ul className="settings-links">
-        <li><a href={`${appConfig.websiteUrl}/docs`}><BookOpen size={18} aria-hidden="true" /><span><strong>Documentation</strong><small>Connect sources, read findings and manage cases.</small></span><ArrowRight size={16} aria-hidden="true" /></a></li>
-        {onReportBug && <li><button type="button" onClick={onReportBug}><Bug size={18} aria-hidden="true" /><span><strong>Report a bug</strong><small>Goes to the installation owner. Do not include passwords or keys.</small></span><ArrowRight size={16} aria-hidden="true" /></button></li>}
+        <li><a href={`${appConfig.websiteUrl}/docs`}><BookOpen size={18} aria-hidden="true" /><strong>Documentation</strong><ArrowRight size={16} aria-hidden="true" /></a></li>
+        <li><a href={`${appConfig.websiteUrl}/security`}><ShieldCheck size={18} aria-hidden="true" /><strong>Security and limitations</strong><ArrowRight size={16} aria-hidden="true" /></a></li>
+        {onReportBug && <li><button type="button" onClick={onReportBug}><Bug size={18} aria-hidden="true" /><strong>Report a bug</strong><ArrowRight size={16} aria-hidden="true" /></button></li>}
       </ul>
     </section>
   </div>

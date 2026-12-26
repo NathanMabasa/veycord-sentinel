@@ -32,7 +32,7 @@ function ExternalLogin() {
 }
 
 function App() {
-  return <BrowserRouter><RoutePosition /><AppRoutes /></BrowserRouter>;
+  return <BrowserRouter useTransitions={false}><RoutePosition /><AppRoutes /></BrowserRouter>;
 }
 
 export function AppRoutes() {

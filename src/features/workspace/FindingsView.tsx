@@ -45,7 +45,7 @@ export default function FindingsView({ findings, moreOpen, total, selected, onSe
         <thead><tr><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col">Where</th><th scope="col">Status</th><th scope="col">Time</th><th scope="col"><span className="sr-only">Action</span></th></tr></thead>
         <tbody>{rows.map(item => <tr key={item.id} className={`is-link${selected?.id === item.id ? ' is-selected' : ''}`} onClick={() => onSelect(item.id)}>
           <td className={`wk-severity is-${item.severity}`}>{severityName(item.severity)}</td>
-          <td className="wk-main"><strong>{item.name}</strong><p>{getFindingGuidance(item.ruleId)?.meaning ?? item.reason}</p></td>
+          <td className="wk-main"><strong>{item.name}</strong></td>
           <td className="wk-where">{item.host || item.source}</td><td className="wk-state">{STATUS[item.status]}</td><td className="wk-time"><ShortTime value={item.timestamp} /></td>
           <td className="wk-act"><button type="button" className="wk-link" data-row={item.id} aria-current={selected?.id === item.id || undefined} onClick={event => { event.stopPropagation(); onSelect(item.id) }}>Review <span className="sr-only">{item.name}</span></button></td></tr>)}</tbody></table>
         : <p className="wk-empty">{inView.length ? 'No findings with this severity.' : !findings.length ? 'No findings yet. They appear when events match a rule.' : show === 'open' ? 'Nothing is waiting. Every loaded finding is resolved.' : cut ? 'Resolved findings are not loaded, because the open ones fill the list.' : 'No resolved findings yet.'}</p>}
@@ -71,10 +71,10 @@ function Details({ finding, onClose, busy, canWrite, status, onTriage, onCreateC
     <h3>What happened</h3>
     {guide && <><p>{guide.meaning}</p><p>{guide.whyItMatters}</p></>}
     <p>{finding.reason}</p>
-    {guide && <><h3>What to check next</h3><ol>{guide.nextSteps.map(step => <li key={step}>{step}</li>)}</ol>
-      <h3>It could also be</h3><ul>{guide.benignReasons.map(reason => <li key={reason}>{reason}</li>)}</ul></>}
+    {guide && <><h3>What to check next</h3><ol>{guide.nextSteps.map(step => <li key={step}>{step}</li>)}</ol></>}
     {finding.evidence?.length > 0 && <><h3>Evidence</h3><ul>{finding.evidence.slice(0, 20).map((item, index) => <li key={index}>{item}</li>)}</ul></>}
-    <h3>Details</h3>
+    <details className="wk-more"><summary>More details</summary>
+    {guide && <><h3>It could also be</h3><ul>{guide.benignReasons.map(reason => <li key={reason}>{reason}</li>)}</ul></>}
     <dl className="wk-fields">
       <div><dt>Host</dt><dd>{finding.host ? <button type="button" className="wk-link" title="Search events for this host" onClick={() => onSearch(original(finding).host)}>{finding.host}</button> : 'Unknown'}</dd></div>
       <div><dt>App</dt><dd>{finding.source}</dd></div>
@@ -83,5 +83,6 @@ function Details({ finding, onClose, busy, canWrite, status, onTriage, onCreateC
       <div><dt>Event</dt><dd>{finding.eventId}</dd></div>
     </dl>
     {finding.ruleId === 'VC-007' && <p><a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noreferrer">CISA list of exploited weaknesses</a></p>}
+    </details>
   </SidePanel>
 }

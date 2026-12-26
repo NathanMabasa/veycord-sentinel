@@ -144,7 +144,7 @@ function DeviceDetail({ device, role, workspaceId, now, onBack, onRevoke, onAppr
     {device.condition === 'no_records' && <Cause device={device} />}
     <section className="devices-panel" aria-label="Device facts"><dl className="devices-facts">{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl></section>
     {device.condition !== 'waiting' && (role === 'viewer' ? <section className="devices-panel is-padded"><h2>Program activity</h2><p>Commands can contain personal details, so only analysts and administrators can read them.</p></section> : <Activity device={device} workspaceId={workspaceId} />)}
-    <p className="devices-note">Starting a program is not a sign of an attack on its own. Veycord does not raise findings from device activity yet.</p>
+    <p className="devices-note">Veycord does not raise findings from device activity yet.</p>
   </>
 }
 
@@ -226,7 +226,7 @@ export default function DevicesView({ list, refresh, role, workspaceId }: { list
   return <div className="devices" aria-busy={busy}>
     {selected ? <DeviceDetail key={selected.id} device={selected} role={role} workspaceId={workspaceId} now={clock} notice={notice} onBack={() => open({ name: 'list', returned: true })} onApprove={() => approve(selected)} onRevoke={() => revoke(selected)} />
       : screen.name === 'add' ? <AddDevice devices={devices} now={clock} notice={notice} onBack={() => open({ name: 'list', returned: true })} onOpen={id => open({ name: 'device', id })} startChange={startChange} approve={approve} />
-      : <><Heading title="Devices" focus={screen.name === 'list' && screen.returned === true} lead={devices.length ? `Computers that record which programs start. ${attention.length ? `${attention.length} of ${devices.length} ${attention.length === 1 ? 'needs' : 'need'} ${admin ? 'you' : 'an administrator'}.` : 'None need attention right now.'}` : 'Record which programs start on your computers, and look back when something seems wrong.'}
+      : <><Heading title="Devices" focus={screen.name === 'list' && screen.returned === true} lead={devices.length ? `${attention.length ? `${attention.length} of ${devices.length} ${attention.length === 1 ? 'needs' : 'need'} ${admin ? 'you' : 'an administrator'}.` : 'None need attention right now.'}` : 'See which programs start on your computers.'}
           actions={admin && list.enabled && <button type="button" className="devices-button is-go" onClick={() => open({ name: 'add' })}>Add a device</button>} />
         {notice}
         {list.state === 'loading' && <p role="status" className="devices-note">Loading devices…</p>}
@@ -238,7 +238,7 @@ export default function DevicesView({ list, refresh, role, workspaceId }: { list
             : <button type="button" className="devices-button is-small" aria-label={`${device.condition === 'no_records' ? device.cause === 'daily_limit' ? 'Show why for' : 'Show the fix for' : 'Open'} ${name}`} onClick={() => open({ name: 'device', id: device.id })}>{device.condition === 'no_records' ? device.cause === 'daily_limit' ? 'Show why' : 'Show the fix' : 'Open'}</button>}</div></li> })}</ul></section>}
         {others.length > 0 && <section className="devices-panel" aria-labelledby="devices-others"><div className="devices-panel-head"><h2 id="devices-others">{attention.length ? 'Other devices' : 'All devices'}</h2><span>{others.length} of {devices.length}</span></div>
           <table className="devices-table"><thead><tr><th scope="col">Device</th><th scope="col">System</th><th scope="col">Status</th><th scope="col">Last record</th><th scope="col" className="is-number">Records, 24 h</th></tr></thead><tbody>{others.map(device => <tr key={device.id}><td><button type="button" className="devices-link" onClick={() => open({ name: 'device', id: device.id })}>{visible(device.hostName)}</button></td><td>{system(device)}</td><td><Status device={device} /></td><td className="devices-muted">{ago(device.lastRecordAt, clock)}</td><td className="is-number">{recordCount(device)}</td></tr>)}</tbody></table></section>}
-        {devices.length > 0 && <p className="devices-note">A device reports about itself, so treat its records as evidence to check. Veycord cannot run anything on it.</p>}</>}
+        {devices.length > 0 && <p className="devices-note">Devices report about themselves, so check what they say. Veycord cannot run anything on them.</p>}</>}
     {dialog && <ChangeDialog {...dialog} workspaceId={workspaceId} onClose={() => setDialog(null)} />}
   </div>
 }
