@@ -175,7 +175,7 @@ test('every email links where it should and reports a failed delivery', async ()
   const up = uptimeMessage({ ...email, kind: 'up', outage: { ...outage, endedAt: '2026-12-23T16:03:00.000Z' } })!
   const certificate = uptimeMessage({ ...email, kind: 'certificate', outage: null, certificateExpiresAt: '2027-01-01T00:00:00.000Z' })!
   const cases: [() => Promise<void>, string, boolean][] = [
-    [() => mailer.send(to, confirm), confirm, true], [() => mailer.sendPasswordReset(to, 'A'.repeat(24)), reset, true],
+    [() => mailer.send(to, confirm), confirm, true], [() => mailer.sendCode(to, '01234567'), `${origin}/account`, false], [() => mailer.sendPasswordReset(to, 'A'.repeat(24)), reset, true],
     [() => mailer.sendPasswordChanged(to), `${origin}/account`, false], [() => mailer.sendExistingAccount(to), `${origin}/account`, false],
     [() => mailer.sendFindingAlert(to, findingMessage({ workspaceId: ID, id: ID, ruleId: 'VC-008', name: 'Repeated failed sign-ins', severity: 'high', source: 'shop', firstSeenAt: outage.startedAt, count: 2 })), `${origin}/workspace#findings`, false],
     [() => mailer.sendUptimeAlert(to, up), `${origin}/workspace`, false], [() => mailer.sendUptimeAlert(to, certificate), `${origin}/workspace`, false],

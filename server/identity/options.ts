@@ -5,45 +5,52 @@ import { twoFactor } from 'better-auth/plugins/two-factor'
 import type { Pool } from 'pg'
 import type { IdentityConfig } from './config.js'
 import type { createVerificationMailer } from './email.js'
+import { clearPasswordFailures } from './password-limit.js'
+import { sendSignupCode } from './signup-code.js'
 
 type VerificationMailer = NonNullable<ReturnType<typeof createVerificationMailer>>
-export type IdentityOptions = { allowSignup?: boolean; requireEmailVerification?: boolean; mailer?: VerificationMailer | null; onExistingUser?: (user: { id: string; email: string; name: string }) => Promise<void>; confirmation?: { password?: string; nonceHash: string | null; reached: boolean; decline?: boolean; declined?: boolean; invitation?: { workspace: string; invitedBy: string | null } } }
+export type IdentityOptions = { allowSignup?: boolean; requireEmailVerification?: boolean; selfService?: boolean; mailer?: VerificationMailer | null; onExistingUser?: (user: { id: string; email: string; name: string }) => Promise<void>; confirmation?: { password?: string; reached: boolean; decline?: boolean; declined?: boolean; invitation?: { workspace: string; invitedBy: string | null } } }
 
 /** Shared with the offline schema/bootstrap tool. Signup policy is explicit at each call site. */
 export function makeIdentity(config: IdentityConfig, pool: Pool, options: IdentityOptions = {}) {
   const verify = options.requireEmailVerification ?? true
+  // Without a nonce, "allowed" is false only for a self-service account that is still waiting for confirmation.
+  const isWaitingSelfService = async (email: string) => (await pool.query<{ waiting: boolean }>('SELECT NOT sentinel_identity.open_signup_confirmation_allowed($1,NULL) AS waiting', [email])).rows[0].waiting
   const emailVerification = options.mailer ? {
-    sendOnSignUp: true,
+    // Better Auth calls this before it commits the new account, so a code could not be stored yet. The service sends the
+    // first code itself, once the account is recorded.
+    sendOnSignUp: !options.selfService,
     // Safe to keep on: every send, from any path, goes through the per-address throttle below.
     sendOnSignIn: true,
     expiresIn: 60 * 60,
     autoSignInAfterVerification: false,
-    sendVerificationEmail: async ({ user, url: verificationURL }: { user: { id: string; email: string; name: string }; url: string }) => {
+    sendVerificationEmail: async ({ user, url: verificationURL }: { user: { id: string; email: string; name: string; createdAt: Date }; url: string }) => {
+      // Only invited people get a link: they may open it on another device, and choose their password there.
+      if (await isWaitingSelfService(user.email)) return void sendSignupCode(pool, config.secret, options.mailer!, user)
+      // A resend can arrive in the moment between saving an account and recording what kind it is. The sign-up in progress
+      // sends the first message itself, so a new account with no invitation and no workspace gets nothing here.
+      if (!options.allowSignup && Date.now() - new Date(user.createdAt).getTime() < 10_000
+        && !(await pool.query('SELECT 1 FROM sentinel_identity.pending_invitation($1) UNION ALL SELECT 1 FROM sentinel_identity.memberships WHERE user_id=$1', [user.id])).rowCount) return
+      // Resends cannot flood an inbox: one every 5 minutes and 5 a day per account.
+      if (!(await pool.query<{ ok: boolean }>('SELECT sentinel_identity.claim_verification_send($1) AS ok', [user.email])).rows[0]?.ok) return
       const token = new URL(verificationURL).searchParams.get('token')
       if (!token) throw new Error('Verification link could not be created')
       const url = new URL('/account', config.origin)
       url.hash = new URLSearchParams({ 'confirm-email': token }).toString()
-      // Resends cannot flood an inbox: one every 5 minutes and 5 a day per account.
-      if (!(await pool.query<{ ok: boolean }>('SELECT sentinel_identity.claim_verification_send($1) AS ok', [user.email])).rows[0]?.ok) return
       // Not awaited: a slow or failing mail service would otherwise answer differently for an address that has a sign-up
       // waiting, which reveals it. The failure is recorded for the operator instead.
       void options.mailer!.send(user.email, url.toString()).catch(() => pool.query('INSERT INTO sentinel_identity.security_audit(action,user_id,success) VALUES($1,$2,false)', ['sign-up.confirmation_email', user.id])).catch(() => undefined)
     },
-    // Runs once the link's signature is valid and before the address is marked confirmed. Only a pending self-service
-    // account, whose confirmation is bound to the browser that signed up, keeps its sign-up password. For any other
-    // account the person who received the email sets the password, because someone else may have filled in the form.
+    // Runs once the link's signature is valid and before the address is marked confirmed. The person who received the
+    // email sets the password, because someone else may have filled in the form.
     beforeEmailVerification: async (user: { id: string; email: string }) => {
       if (options.confirmation) options.confirmation.reached = true
-      // Without a nonce, "allowed" is false only for a pending self-service account. The nonce is checked again here
-      // because that record may have been written after the service's own check.
-      const { self_service: selfService, allowed } = (await pool.query<{ self_service: boolean; allowed: boolean }>('SELECT NOT sentinel_identity.open_signup_confirmation_allowed($1,NULL) AS self_service, sentinel_identity.open_signup_confirmation_allowed($1,$2) AS allowed', [user.email, options.confirmation?.nonceHash ?? null])).rows[0]
-      if (!allowed) throw new APIError('BAD_REQUEST', { message: 'Confirmation is not allowed from this browser' })
-      // Before the next line: a self-service account has no invitation, and declining must never confirm it.
+      // Never sent a link, and a link would skip the check that the same browser signed up.
+      if (await isWaitingSelfService(user.email)) throw new APIError('BAD_REQUEST', { message: 'This account is confirmed with a code' })
       if (options.confirmation?.decline) {
         options.confirmation.declined = (await pool.query<{ ok: boolean }>('SELECT sentinel_identity.remove_unconfirmed_invitee($1) AS ok', [user.id])).rows[0]?.ok === true
         throw new APIError('BAD_REQUEST', { message: 'The invitation was declined' })
       }
-      if (selfService) return
       if (options.confirmation && !options.confirmation.password) {
         const invitation = (await pool.query<{ workspace_name: string; invited_by: string | null }>('SELECT workspace_name,invited_by FROM sentinel_identity.pending_invitation($1)', [user.id])).rows[0]
         if (invitation) options.confirmation.invitation = { workspace: invitation.workspace_name, invitedBy: invitation.invited_by }
@@ -75,6 +82,8 @@ export function makeIdentity(config: IdentityConfig, pool: Pool, options: Identi
         },
         onPasswordReset: async ({ user }: { user: { id: string; email: string } }) => {
           await pool.query('DELETE FROM sentinel_identity.session WHERE "userId"=$1', [user.id])
+          // Whoever received the email owns the account, so wrong guesses by others no longer hold them back.
+          try { await clearPasswordFailures(pool, config.secret, user.email) } catch { /* the count ends by itself within a day */ }
           // The password is already changed here, so the owner is told first and a full audit table only raises an alert.
           try { await options.mailer!.sendPasswordChanged(user.email) } catch { /* password changes must not be reverted if notification delivery fails */ }
           try { await pool.query('INSERT INTO sentinel_identity.security_audit(action,user_id,success) VALUES($1,$2,true)', ['password.reset', user.id]) }

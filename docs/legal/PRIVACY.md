@@ -30,7 +30,8 @@ The lawful basis is performing the agreement with you, and the legitimate intere
 
 - Sessions do not store your IP address.
 - Failed sign-ins are counted by day and country. The network address is used to look up the country and is not stored with the count.
-- Rate limits use one-way hashes of client network and email address, and delete them within about 10 minutes. While sign-up is open, a hash of the network made with a secret key is kept for the rest of the day, so one network cannot use up everyone's sign-ups.
+- Rate limits use one-way hashes of client network and email address, and delete them within about 10 minutes. While sign-up is open, a hash of the network made with a secret key is kept for the rest of the day, so one network cannot use up everyone's sign-ups. Wrong passwords are counted for about a day under a hash of the email address made with a secret key.
+- After you sign in with your authenticator, a cookie lasting 90 days marks the browser as one you have used. It cannot sign anyone in. It keeps you from being locked out when someone else guesses at your password.
 - Passwords are stored only as hashes. They cannot be read back.
 
 ## 4. Who processes data for the service
@@ -69,7 +70,7 @@ Veycord AI is off until an administrator of your workspace turns it on. While it
 
 ## 6. Your rights
 
-You may ask for access to, correction of or deletion of your personal information, and object to processing, by writing to the email address at the top of this notice from the address on your account.
+You can delete your account yourself on the account page. You may also ask for access to, correction of or deletion of your personal information, and object to processing, by writing to the email address at the top of this notice from the address on your account.
 
 When your account is deleted, any workspace that only you use is deleted with it. A workspace that other people still use stays with them, including cases and notes you wrote there, which then show a random account number instead of your name. If you are its only administrator, you will be asked to choose another one first.
 

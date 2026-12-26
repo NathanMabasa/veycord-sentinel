@@ -85,7 +85,7 @@ test('security policy covers pages, assets and API errors; no inline script allo
 })
 
 test('plugin ZIP download has a safe content contract', async () => {
-  const response = await request('/downloads/veycord-sentinel-wordpress-0.1.1.zip')
+  const response = await request('/downloads/veycord-sentinel-wordpress-1.0.0.zip')
   assert.equal(response.status, 200)
   assert.match(response.headers.get('content-type'), /application\/zip/)
   assert.match(response.headers.get('content-disposition'), /attachment/)
@@ -123,4 +123,37 @@ test('a trailing slash and a retired article lead to the page, never to another 
   assert.equal(slash.headers.get('location'), '/product')
   assert.equal((await request('/blog/what-an-experimental-detection-means')).headers.get('location'), '/blog/security-events-without-the-jargon')
   assert.equal((await request('//example.org/')).status, 404)
+})
+
+test('search engines and AI assistants get the same facts as readers', async () => {
+  const data = async path => JSON.parse((await (await request(path)).text()).match(/<script type="application\/ld\+json">(.*?)<\/script>/)[1])['@graph']
+  const home = await data('/')
+  assert.deepEqual(home.map(item => item['@type']), ['Organization', 'WebSite', 'SoftwareApplication'])
+  const product = await data('/product'), visible = (await (await request('/product')).text()).replace(/<script[\s\S]*?<\/script>/g, '')
+  const answers = product.find(item => item['@type'] === 'FAQPage').mainEntity
+  assert.ok(answers.length >= 5)
+  for (const item of answers) assert.ok(visible.includes(item.name) && visible.includes(item.acceptedAnswer.text), `${item.name} is shown on the page`)
+  const article = await data('/blog/stopping-attackers-from-tricking-our-ai')
+  assert.deepEqual(article.find(item => item['@type'] === 'BreadcrumbList').itemListElement.map(item => item.item), ['', '/blog', '/blog/stopping-attackers-from-tricking-our-ai'].map((path, index) => `https://veycordsentinel.com${index ? path : '/'}`))
+  const guide = await request('/llms.txt')
+  assert.match(guide.headers.get('content-type'), /text\/plain/)
+  const text = await guide.text()
+  assert.match(text, /^# Veycord Sentinel\n/); assert.doesNotMatch(text, /demo\)|\/account/)
+  for (const [, link] of text.matchAll(/\]\(https:\/\/veycordsentinel\.com([^)]*)\)/g)) assert.equal((await request(link)).status, 200, link)
+})
+
+test('nothing private is published', async () => {
+  for (const path of ['/.git/config', '/.git/HEAD', '/.env.local', '/.env.runtime', '/package.json', '/_headers', '/_redirects', '/manifest.json', '/server/public-worker.ts', '/assets/', '/docs/legal/TERMS.md', '/docs/brain/README.md', '/%2e%2e/%2e%2e/etc/passwd', '/..%2f.env', '//evil.example', '/admin', '/metrics']) {
+    const response = await request(path)
+    assert.ok([400, 404].includes(response.status), `${path} answered ${response.status}`)
+  }
+  for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'PROPFIND']) assert.equal((await request('/', { method })).status, 405, method)
+  const page = await request('/?q=<script>alert(1)</script>')
+  assert.doesNotMatch(await page.text(), /alert\(1\)/)
+  for (const [header, value] of [['content-security-policy', /frame-ancestors 'none'/], ['x-content-type-options', /nosniff/], ['strict-transport-security', /max-age=/], ['x-frame-options', /DENY/]]) assert.match(page.headers.get(header), value)
+  for (const path of ['/', '/product', '/docs']) {
+    const html = await (await request(path)).text()
+    for (const script of html.matchAll(/<script(?![^>]*application\/ld\+json)([^>]*)>/g)) assert.match(script[1], / src="\/assets\//, 'only our own scripts')
+    assert.doesNotMatch(html, /sourceMappingURL|sk-[A-Za-z0-9]{16}|BEGIN [A-Z ]*PRIVATE KEY|102\.201\./)
+  }
 })

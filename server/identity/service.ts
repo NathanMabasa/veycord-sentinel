@@ -8,12 +8,15 @@ import { createVerificationMailer } from './email.js'
 import { verifySignupChallenge } from './turnstile.js'
 import { budgetBuckets, clientNetworks, type Budget } from './request-budget.js'
 import { TERMS_VERSION } from './terms.js'
+import { hashSignupCode, sendSignupCode } from './signup-code.js'
+import { deleteOwnAccount, DeletionOutcomeUnknown, deletionRefusal, previewOwnDeletion } from './account-deletion.js'
+import { claimPasswordAttempt, knownBrowserCookie, purgePasswordFailures, returnPasswordAttempt, signedInBucket, signInBucket } from './password-limit.js'
 import type { CountryOf } from '../geo/country-lookup.js'
 import { parseBugReport } from './bug-report.js'
 import type { FindingEmail, UptimeEmail } from '../data-model.js'
 import { findingMessage, type FindingMessage } from '../finding-alerts.js'
 import { uptimeMessage } from '../uptime/message.js'
-import { isEmail, ValidationError } from '../private-validation.js'
+import { isEmail, isPlainEmail, ValidationError } from '../private-validation.js'
 import { BodyLimitError, BodyTimeoutError, readBoundedJson } from '../receiver-guard.js'
 
 const AI_FINDING = /^\/ai\/findings\/[0-9a-f-]{36}$/i
@@ -23,9 +26,11 @@ const CASE_ITEM = /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 const ENDPOINT_PROCESSES = /^\/endpoints\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/processes$/i
 const FINDING_ITEM = /^\/findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const BODY_TIMEOUT_MS = 5000
-const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/request-password-reset','/reset-password','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions'])
+const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/request-password-reset','/reset-password','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions','/delete-account/preview','/delete-account'])
 export type WorkspaceRole = 'admin' | 'analyst' | 'viewer'
-const CONFIRMATION_INVALID='This confirmation link is invalid or expired, or it was opened in a different browser from the one used to sign up. Sign up again from this browser to get a new link.'
+const CONFIRMATION_INVALID='This confirmation link is invalid or expired. Ask for a new link, or sign in if you already confirmed your email.'
+const CODE_INVALID='That code was not accepted. Use the newest code we sent, in the browser you signed up with. Codes stop working after 15 minutes or five wrong tries. If you already confirmed your email, sign in.'
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const CONTROL_CHARACTERS=/[\u0000-\u001f\u007f]/
 // __Host- needs Secure, so plain-HTTP local development keeps the unprefixed name.
 export function signupCookieName(origin:string){return origin.startsWith('https:')?'__Host-veycord_signup':'veycord_signup'}
@@ -96,6 +101,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         const deleted=await pool.query(`DELETE FROM sentinel_identity.request_budget WHERE ctid IN (SELECT ctid FROM sentinel_identity.request_budget WHERE started_at<now()-interval '10 minutes' LIMIT 5000 FOR UPDATE SKIP LOCKED)`)
         if((deleted.rowCount??0)<5000)break
       }
+      await purgePasswordFailures(pool)
       await pool.query('SELECT sentinel_identity.purge_expired_open_signups()')
       await pool.query('SELECT sentinel_identity.purge_identity_retention()')
       await pool.query('SELECT sentinel_identity.purge_dashboard_retention()')
@@ -207,22 +213,50 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         if(path==='/change-password')body.revokeOtherSessions=true
       }
       if(path!=='/request-password-reset'&&await budgetExceeded(body.email))return identityError(429,'RATE_LIMITED','Too many authentication requests. Wait a minute and try again.')
+      if(path==='/delete-account/preview'||path==='/delete-account'){
+        const current=await session(request)
+        if(!current?.mfa||!current.verifiedAt||Date.now()-current.verifiedAt.getTime()>300000)return identityError(403,'FRESH_MFA_REQUIRED','Verify an authenticator code first. It counts for five minutes.')
+        if(current.installationOwner)return identityError(409,'DELETION_REFUSED','This account runs the installation, so it cannot be deleted here. Use the command on the server.')
+        const own={userId:current.userId,sessionId:current.sessionId,installation:config.workspaceId}
+        try {
+          if(path==='/delete-account/preview')return Response.json({data:{workspaces:await previewOwnDeletion(pool,own)}},{headers:{'Cache-Control':'no-store'}})
+          const approved=body.workspaces,password=body.password
+          if(!Array.isArray(approved)||approved.length>100||approved.some(id=>typeof id!=='string'||!UUID.test(id))||typeof password!=='string'||!password||password.length>128)return identityError(400,'INVALID_REQUEST','Enter your password and check the list again.')
+          const bucket=signedInBucket(config.secret,current.userId)
+          if(!await claimPasswordAttempt(pool,bucket))return identityError(429,'PASSWORD_ATTEMPTS','Too many wrong passwords in the last day. Try again tomorrow.')
+          const headers=new Headers(request.headers);headers.delete('content-length')
+          if(!await auth.api.verifyPassword({body:{password},headers}).then(result=>result.status===true,()=>false)){await audit('account.delete',current.userId,false);return identityError(401,'PASSWORD_REJECTED','That password was not accepted. Nothing was deleted.')}
+          await returnPasswordAttempt(pool,bucket)
+          if(!await deleteOwnAccount(pool,own,approved as string[]))console.error(JSON.stringify({level:'alert',event:'security_audit.write_failed',action:'account.deleted',reason:'capacity'}))
+        } catch(error) {
+          if(path==='/delete-account'&&error instanceof DeletionOutcomeUnknown)return identityError(503,'OUTCOME_UNKNOWN','The connection was lost at the last step. Reload this page to see whether the account is still there.')
+          const refusal=deletionRefusal(error)
+          if(!refusal)throw error
+          return identityError(refusal.code==='busy'?503:409,'DELETION_REFUSED',`${refusal.message}. Nothing was deleted.`)
+        }
+        // Not awaited: the account is gone, and a slow mail service must not make that look uncertain.
+        if(mailer)void mailer.sendAccountDeleted(current.email).catch(()=>audit('account.deleted_email',current.userId,false))
+        const gone=Response.json({data:{deleted:true}},{headers:{'Cache-Control':'no-store'}})
+        for(const pair of (request.headers.get('cookie')??'').split(';')){const name=pair.split('=')[0].trim();if(/^(?:__Secure-|__Host-)?veycord[._][A-Za-z0-9._-]+$/.test(name))gone.headers.append('Set-Cookie',`${name}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${config.origin.startsWith('https:')?'; Secure':''}`)}
+        return gone
+      }
       if(path==='/confirm-email') {
         // Without email delivery the password step below is not installed, so nothing may be confirmed.
         if(!mailer)return identityError(503,'SIGNUP_UNAVAILABLE','Email confirmation is not configured on this installation yet.')
+        if(body.code!==undefined){
+          const code=typeof body.code==='string'?body.code:'',email=typeof body.email==='string'?body.email.trim().toLowerCase():''
+          const nonce=signupNonce(request,config.origin)
+          const confirmed=/^[0-9]{8}$/.test(code)&&isEmail(email)&&nonce?(await pool.query<{id:string|null}>('SELECT sentinel_identity.confirm_signup_code($1,$2,$3) AS id',[email,createHash('sha256').update(nonce).digest('hex'),hashSignupCode(config.secret,email,code)])).rows[0]?.id??null:null
+          await audit('email.confirmed',confirmed,Boolean(confirmed))
+          return confirmed?Response.json({data:{verified:true}},{headers:{'Cache-Control':'no-store'}}):identityError(400,'EMAIL_CODE_INVALID',CODE_INVALID)
+        }
         const token=body.token
         if(typeof token!=='string'||token.length>2048||!/^[A-Za-z0-9._-]+$/.test(token))return identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)
         const newPassword=body.newPassword,decline=body.decline===true
         if(newPassword!==undefined&&(typeof newPassword!=='string'||newPassword.length<14||newPassword.length>128))return identityError(400,'PASSWORD_INVALID','Choose a password of 14 to 128 characters.')
-        // A pending self-service account may only be confirmed from the browser that created it. The signature is
-        // not checked yet, so every refusal uses the same response as an invalid link and reveals nothing.
-        let tokenEmail:unknown
-        try{tokenEmail=(JSON.parse(Buffer.from(token.split('.')[1]??'','base64url').toString('utf8')) as {email?:unknown}).email}catch{tokenEmail=undefined}
-        const nonce=signupNonce(request,config.origin),nonceHash=nonce?createHash('sha256').update(nonce).digest('hex'):null
-        if(isEmail(tokenEmail)&&!(await pool.query<{ok:boolean}>('SELECT sentinel_identity.open_signup_confirmation_allowed($1,$2) AS ok',[tokenEmail,nonceHash])).rows[0]?.ok)return identityError(400,'EMAIL_CONFIRMATION_INVALID',CONFIRMATION_INVALID)
         // No callbackURL: with one, Better Auth answers invalid tokens with a redirect instead of an error status.
         const verifyURL=new URL('/api/auth/verify-email',config.origin);verifyURL.searchParams.set('token',token)
-        const confirmation:NonNullable<IdentityOptions['confirmation']>={password:newPassword,nonceHash,reached:false,decline}
+        const confirmation:NonNullable<IdentityOptions['confirmation']>={password:newPassword,reached:false,decline}
         const verified=await makeIdentity(config,pool,{mailer,confirmation}).handler(new Request(verifyURL,{method:'GET',headers:{origin:config.origin,accept:'application/json'}}))
         const outcome=await verified.json().catch(()=>null) as {status?:unknown;code?:unknown}|null
         if(decline){
@@ -245,7 +279,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         const name=typeof body.name==='string'?body.name.trim():''
         const password=typeof body.password==='string'?body.password:''
         const workspaceName=typeof body.workspaceName==='string'?body.workspaceName.trim():''
-        if(!isEmail(email)||!name||name.length>100||CONTROL_CHARACTERS.test(name)||password.length<14||password.length>128)return identityError(400,'SIGNUP_INVALID','Check your name, email address and password. Passwords need 14 to 128 characters.')
+        if(!isPlainEmail(email)||!name||name.length>100||CONTROL_CHARACTERS.test(name)||password.length<14||password.length>128)return identityError(400,'SIGNUP_INVALID','Check your name, email address and password. Passwords need 14 to 128 characters.')
         if(!workspaceName||workspaceName.length>120||CONTROL_CHARACTERS.test(workspaceName))return identityError(400,'WORKSPACE_NAME_INVALID','Enter a workspace name of up to 120 characters.')
         if(body.acceptedTerms!==TERMS_VERSION)return identityError(400,'TERMS_REQUIRED','Accept the current Terms and Privacy notice to create an account.')
         openFields={email,name,password,workspaceName}
@@ -297,7 +331,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         if (locked) return identityError(429,'MFA_LOCKED','Too many incorrect codes. Wait 15 minutes and try again.')
         if (await overBudget([{ key, limit: 5, phase: 'account' }])) return identityError(429,'RATE_LIMITED','Too many authentication requests. Wait a minute and try again.')
       }
-      const signupAuth=path==='/sign-up/email'?makeIdentity(config,pool,{allowSignup:true,requireEmailVerification:true,mailer,onExistingUser:openSignup?notifyExistingUser:undefined}):auth
+      const signupAuth=path==='/sign-up/email'?makeIdentity(config,pool,{allowSignup:true,requireEmailVerification:true,selfService:Boolean(openSignup),mailer,onExistingUser:openSignup?notifyExistingUser:undefined}):auth
       if(path==='/request-password-reset'){
         // Only confirmed addresses reach Better Auth here, so its outcome (including a full verification table)
         // must not show: every reset request ends with the answer unknown addresses get.
@@ -306,7 +340,12 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         await audit('password.reset_requested',resetAccount??null,accepted).catch(()=>undefined)
         return resetRequestAccepted()
       }
+      const passwordBucket=path==='/sign-in/email'&&typeof body.email==='string'&&body.email.length<=254?signInBucket(request,config.origin,config.secret,body.email)
+        :(path==='/change-password'||path==='/two-factor/enable')&&actorBefore?signedInBucket(config.secret,actorBefore.userId):null
+      // The same for every address, with or without an account, so it does not show which ones exist.
+      if(passwordBucket&&!await claimPasswordAttempt(pool,passwordBucket))return identityError(429,'PASSWORD_ATTEMPTS',path==='/sign-in/email'?'Too many wrong passwords for this email address in the last day. Set a new one with “Forgot password?”, or try again tomorrow.':'Too many wrong passwords in the last day. Try again tomorrow.')
       const result=await signupAuth.handler(new Request(request.url,{method:'POST',headers,body:JSON.stringify(body)}))
+      if(passwordBucket&&(result.ok||result.status===429||result.status>=500))await returnPasswordAttempt(pool,passwordBucket)
       const responseHeaders=new Headers(result.headers); responseHeaders.set('Cache-Control','no-store')
       let data: Record<string,unknown>
       try {data=await result.json() as Record<string,unknown>} catch {return identityError(503,'AUTH_UNAVAILABLE','Authentication could not be completed')}
@@ -315,13 +354,17 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         const userId=typeof user?.id==='string'?user.id:''
         let recorded=false
         try{recorded=Boolean(userId&&(await pool.query<{ok:boolean}>('SELECT sentinel_identity.record_open_signup($1,$2,$3,$4,$5) AS ok',[userId,openSignup.email,openSignup.workspaceName,TERMS_VERSION,createHash('sha256').update(openSignup.nonce).digest('hex')])).rows[0]?.ok)}catch{recorded=false}
-        if(recorded)await audit('sign-up.pending_email_verification',userId,true)
+        if(recorded){
+          await audit('sign-up.pending_email_verification',userId,true)
+          if(mailer)void sendSignupCode(pool,config.secret,mailer,{id:userId,email:openSignup.email})
+        }
         // An existing address gets Better Auth's look-alike response with an id that matches no row. A real new
         // row that could not be recorded would never receive a workspace, so remove it rather than strand it.
         else if(userId&&(await pool.query('DELETE FROM sentinel_identity."user" WHERE id=$1 AND NOT "emailVerified"',[userId])).rowCount)return identityError(503,'SIGNUP_UNAVAILABLE','Account setup could not be completed. Try again later.')
         else if(openSignup.tookPlace)await pool.query('SELECT sentinel_identity.release_open_signup_slot()')
-        // Set for new and existing addresses alike, so the response does not reveal which it was.
-        responseHeaders.append('Set-Cookie',`${signupCookieName(config.origin)}=${openSignup.nonce}; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax${config.origin.startsWith('https:')?'; Secure':''}`)
+        // Set for new and existing addresses alike, so the response does not reveal which it was. It lasts as long as a
+        // waiting account, or a code requested later could never be accepted.
+        responseHeaders.append('Set-Cookie',`${signupCookieName(config.origin)}=${openSignup.nonce}; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax${config.origin.startsWith('https:')?'; Secure':''}`)
       } else if(result.ok&&path==='/sign-up/email'){
         const user=data.user as {id?:unknown}|undefined
         const userId=typeof user?.id==='string'?user.id:''
@@ -356,8 +399,11 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         if (result.ok) await pool.query('UPDATE sentinel_identity."twoFactor" SET "failedVerificationCount"=0,"lockedUntil"=NULL WHERE "userId"=$1',[actorBefore.userId])
         else if (result.status < 500) await countMfaFailure(actorBefore.userId)
       }
-      if ((path === '/sign-in/email' && result.status === 401) || (verifiesMfa && !result.ok && result.status < 500 && result.status !== 429)) {
-        await recordAuthFailure(request, actorBefore?.userId ?? null, path === '/sign-in/email' ? body.email : null)
+      // 403 is the right password of an account that still waits for confirmation. It is counted like a wrong password, so that
+      // neither the answer nor the time it takes shows which of the two it was.
+      if ((path === '/sign-in/email' && (result.status === 401 || (result.status === 403 && mailer))) || (verifiesMfa && !result.ok && result.status < 500 && result.status !== 429)) {
+        // Not awaited: the write is only made for accounts with a workspace, so waiting for it would show which addresses have one.
+        void recordAuthFailure(request, actorBefore?.userId ?? null, path === '/sign-in/email' ? body.email : null)
       }
       if(result.ok && verifiesMfa) {
         const cookieMap=new Map((request.headers.get('cookie')??'').split(';').map(pair=>{const i=pair.indexOf('=');return [pair.slice(0,i).trim(),pair.slice(i+1)] as [string,string]}).filter(([key])=>Boolean(key)))
@@ -367,6 +413,8 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         if(!confirmed?.user.twoFactorEnabled) return identityError(503,'MFA_UNAVAILABLE','Sign in again to complete verification')
         await pool.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now(),"lastActiveAt"=now() WHERE id=$1',[confirmed.session.id])
         await audit('mfa.verified',confirmed.user.id,true)
+        const known=knownBrowserCookie(request,config.origin,config.secret,confirmed.user.email)
+        if(known)responseHeaders.append('Set-Cookie',known)
       } else if(path==='/change-password') {
         await audit('change-password',actorBefore?.userId??null,result.ok)
         // Not awaited: the password is already changed, and a slow mail service must not make that look uncertain.
@@ -378,10 +426,10 @@ export async function createIdentityService(config: IdentityConfig, options: { c
       // Better Auth checks the password before email confirmation, so only the password holder sees this.
       // Better Auth answers an unconfirmed account's correct password with 403. That status would tell anyone who
       // just signed up with an address whether it already had an account, so sign-in refusals share one answer.
-      // The confirmation link is still re-sent, and the message tells a real new user where to look.
+      // The confirmation email is still re-sent, and the message tells a real new user where to look.
       // Without email delivery nobody can self-register, so there is nothing to enumerate and the operator-provisioned user is told why.
       if(path==='/sign-in/email'&&result.status===403&&!mailer)return identityError(403,'EMAIL_NOT_CONFIRMED','This account needs email confirmation, but email delivery is not configured on this installation. Contact the installation administrator.')
-      if(path==='/sign-in/email'&&mailer&&(result.status===401||result.status===403))return identityError(401,'AUTH_REJECTED','The email or password was not accepted. If you signed up recently, confirm your email first: we send a new confirmation link unless one was sent in the last 5 minutes.')
+      if(path==='/sign-in/email'&&mailer&&(result.status===401||result.status===403))return identityError(401,'AUTH_REJECTED','The email or password was not accepted. If you signed up recently, confirm your email first: we send a new confirmation email unless one was sent in the last 5 minutes.')
       if(!result.ok)return new Response(JSON.stringify({error:{code:'AUTH_REJECTED',message:result.status===429?'Too many attempts. Wait before trying again.':'The credentials or verification code were not accepted.'}}),{status:result.status>=500?503:result.status,headers:responseHeaders})
       // Opaque cookies handle sessions. Never send the raw library token to the browser JSON client.
       delete data.token; delete data.session; delete data.user

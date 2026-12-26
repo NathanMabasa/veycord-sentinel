@@ -64,8 +64,8 @@ test('two people who sign up separately can never read or change each other\'s d
       const { termsVersion } = (await (await this.request('/api/auth/config')).json()).data
       assert.equal((await this.request('/api/auth/sign-up/email', { email, name: this.marker, password, workspaceName: this.marker, acceptedTerms: termsVersion, turnstileToken: 'synthetic' })).status, 200)
       for (let i = 0; i < 100 && !mail.some(item => item.to === email); i++) await new Promise(resolve => setTimeout(resolve, 20))
-      const link = mail.find(item => item.to === email)!.text.match(/https?:\/\/\S+/)![0]
-      assert.equal((await this.request('/api/auth/confirm-email', { token: new URLSearchParams(new URL(link).hash.slice(1)).get('confirm-email') })).status, 200)
+      const code = mail.find(item => item.to === email)!.text.match(/code is (\d{8})/)![1]
+      assert.equal((await this.request('/api/auth/confirm-email', { email, code })).status, 200)
       assert.equal((await this.request('/api/auth/sign-in/email', { email, password })).status, 200)
       const setup = await (await this.request('/api/auth/two-factor/enable', { password, method: 'totp' })).json()
       assert.equal((await this.request('/api/auth/two-factor/verify-totp', { code: totp(new URL(setup.totpURI).searchParams.get('secret')!) })).status, 200)
@@ -281,13 +281,15 @@ test('two people who sign up separately can never read or change each other\'s d
     })
     await t.test('changing a password tells the owner by email', async () => {
       await resetBudgets()
-      const before = mail.length
+      // Only these: an alert about a finding from an earlier test may arrive at any moment.
+      const notices = () => mail.filter(item => /password was changed/i.test(item.text))
+      const before = notices().length
       await admin.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now() WHERE "userId"=$1', [bob.ids.person])
       assert.ok((await bob.request('/api/auth/change-password', { currentPassword: 'not-the-current-password', newPassword: 'x'.repeat(20) })).status >= 400)
-      assert.equal(mail.length, before, 'a refused change sends nothing')
+      assert.equal(notices().length, before, 'a refused change sends nothing')
       assert.equal((await bob.request('/api/auth/change-password', { currentPassword: 'synthetic-password-bob', newPassword: 'synthetic-password-bob-2' })).status, 200)
-      for (let attempt = 0; attempt < 50 && mail.length === before; attempt++) await new Promise(resolve => setTimeout(resolve, 20))
-      assert.equal(mail.length, before + 1); assert.match(mail.at(-1)!.text, /password/i)
+      for (let attempt = 0; attempt < 50 && notices().length === before; attempt++) await new Promise(resolve => setTimeout(resolve, 20))
+      assert.equal(notices().length, before + 1); assert.match(notices().at(-1)!.to, /^bob@/)
       await admin.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now() WHERE "userId"=$1', [bob.ids.person])
     })
     await t.test('replaced keys do not use up the limit of working keys', async () => {

@@ -98,7 +98,9 @@ Use the concept board's left navigation, global search, time selection, recent a
 
 ## Asset handling
 
-The application and public site use the owner-supplied mascot-free wordmark at `public/brand/veycord-wordmark-v2.png` and the compact V mark at `public/brand/veycord-mark.svg`. The older panther lockup is retained only under `docs/brand/reference/` and must not be used in product navigation or connection screens. The wordmark filename is versioned to prevent browsers and CDNs from reusing a cached prior logo. The brand boards remain references rather than production assets. Keep the mascot-free favicon/app mark separate; do not crop it from the horizontal lockup.
+The application and public site use the owner-supplied mascot-free wordmark at `public/brand/veycord-wordmark-v2.png` and the compact V mark at `public/brand/veycord-mark.svg`. The older panther lockup is retained only under `docs/brand/reference/` and must not be used in product navigation or connection screens. The wordmark filename is versioned to prevent browsers and CDNs from reusing a cached prior logo. The brand boards remain references rather than production assets. Do not crop the icon from the horizontal lockup.
+
+The browser and home-screen icon is the owner-supplied orange jaguar on black (2026-12-26): `public/favicon.ico`, `public/favicon.svg`, `public/apple-touch-icon.png` and `public/icon-512.png`. It replaces the V mark there only.
 
 ## Product-specific restraint
 

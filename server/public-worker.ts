@@ -38,10 +38,10 @@ export default {
         response = new Response(page ? decode(page.base64) : 'Not found', { status: 404, headers: { 'Content-Type': page?.contentType ?? 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache' } })
       } else {
         const body = decode(asset.base64)
-        const download = path === '/downloads/veycord-sentinel-wordpress-0.1.1.zip'
+        const download = path === '/downloads/veycord-sentinel-wordpress-1.0.0.zip'
         response = new Response(body, { headers: {
           'Content-Type': asset.contentType,
-          ...(download ? { 'Content-Disposition': 'attachment; filename="veycord-sentinel-wordpress-0.1.1.zip"' } : {}),
+          ...(download ? { 'Content-Disposition': 'attachment; filename="veycord-sentinel-wordpress-1.0.0.zip"' } : {}),
           'Cache-Control': path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
         } })
       }

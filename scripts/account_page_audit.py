@@ -3,6 +3,7 @@ import json, os
 from pathlib import Path
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright, expect
+from form_layout import form_faults
 
 origin = os.environ.get('VEYCORD_APP_AUDIT_URL', 'http://127.0.0.1:5173')
 if urlparse(origin).hostname not in ('127.0.0.1', 'localhost'):
@@ -62,6 +63,7 @@ with sync_playwright() as p:
     create = page.get_by_role('button', name='Create account', exact=True)
     expect(create).to_be_enabled()
     page.screenshot(path=str(output / 'signup-1440.png'))
+    check(f'sign-up fields and tick box line up {form_faults(page)}', form_faults(page) == [])
     # Fonts differ between computers, so there must be room to spare: with wider text it still fits.
     wider = page.add_style_tag(content='.auth-form * { letter-spacing: .02em !important; }')
     bottom = create.bounding_box()['y'] + create.bounding_box()['height']
@@ -70,13 +72,40 @@ with sync_playwright() as p:
     check('the bot check stays hidden unless it needs a person', page.evaluate('window.__turnstile.appearance') == 'interaction-only')
     check('the bot check is bound to sign-up', page.evaluate('window.__turnstile.action') == 'signup')
     create.click()
-    expect(page.get_by_role('heading', level=1, name='Check your inbox. Confirm your email to continue.', exact=True)).to_be_visible()
+    expect(page.get_by_role('heading', level=1, name='Enter your code. It comes by email.', exact=True)).to_be_visible()
     check('focus moves to the new step', page.evaluate("document.activeElement.classList.contains('auth-heading')"))
     path, body = state['posts'][-1]
     check('sign-up sends the bot-check token', path == '/sign-up/email' and body['turnstileToken'] == 'synthetic-token')
     check('sign-up sends the accepted Terms version', body['acceptedTerms'] == 'synthetic')
     check('an empty team name gets a sensible default', body['workspaceName'] == "Thandi's workspace")
     page.screenshot(path=str(output / 'inbox-1440.png'))
+    page.get_by_label('Confirmation code', exact=True).fill('0123 4567')
+    page.get_by_role('button', name='Confirm and continue', exact=True).click()
+    expect(page.get_by_role('img', name='Authenticator setup code', exact=True)).to_be_visible()
+    confirmed, signed_in, enrolled = state['posts'][-3:]
+    check('the code confirms the address that signed up', confirmed == ('/confirm-email', {'email': 'thandi@example.test', 'code': '01234567'}))
+    check('confirming goes straight on to the authenticator', signed_in[0] == '/sign-in/email' and signed_in[1]['password'] == PASSWORD and enrolled[0] == '/two-factor/enable')
+    page.context.close()
+
+    page, state = open_page(browser, OPEN, 320, 844, fail=('/confirm-email',))
+    page.goto(origin + '/account', wait_until='networkidle')
+    page.get_by_role('button', name='Enter a confirmation code', exact=True).click()
+    page.get_by_label('Email address', exact=True).fill('thandi@example.test')
+    page.get_by_label('Confirmation code', exact=True).fill('11111111')
+    page.get_by_role('button', name='Confirm and continue', exact=True).click()
+    expect(page.get_by_role('alert')).to_be_visible()
+    check('a refused code stays on the same step', page.get_by_label('Confirmation code', exact=True).input_value() == '')
+    check('the code step fits 320px', fits(page, 320))
+    page.screenshot(path=str(output / 'code-320.png'), full_page=True)
+    page.evaluate((Path(__file__).resolve().parents[1] / 'node_modules/axe-core/axe.min.js').read_text())
+    found = page.evaluate("async () => (await axe.run('.auth-form', {runOnly: {type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}})).violations.map(v => v.id)")
+    check(f'the code step has no axe violations: {found}', not found)
+    page.get_by_role('button', name='Send a new code', exact=True).click()
+    expect(page.get_by_role('status')).to_contain_text('a new code is on its way')
+    check('a new code can be sent without signing up again', state['posts'][-1][0] == '/send-verification-email' and state['posts'][-1][1]['email'] == 'thandi@example.test')
+    page.context.close()
+
+    page, state = open_page(browser, OPEN)
 
     page.goto(origin + '/account', wait_until='networkidle')
     page.get_by_label('Email address', exact=True).fill('thandi@example.test')
@@ -138,7 +167,7 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Send a new link', exact=True).click()
     page.get_by_label('Email address', exact=True).fill('thandi@example.test')
     page.get_by_role('button', name='Resend confirmation email', exact=True).click()
-    expect(page.get_by_role('status')).to_contain_text('fresh confirmation link')
+    expect(page.get_by_role('status')).to_contain_text('fresh confirmation email')
     check('an expired link can be replaced without signing up again', state['posts'][-1][0] == '/send-verification-email')
     page.context.close()
 
@@ -225,6 +254,53 @@ with sync_playwright() as p:
     panel.get_by_role('button', name='Remove Sipho', exact=True).click(); confirm('Remove person', 'Sipho was removed.')
     panel.get_by_role('button', name='Give access to Lerato', exact=True).click(); confirm('Give access', 'Lerato can view this workspace again.')
     panel.get_by_role('button', name='Cancel the invitation for guest@example.test').click(); confirm('Cancel invitation', 'was cancelled')
+    page.context.close()
+
+    page, state = open_page(browser, OPEN, session=signed_in)
+    page.route('**/api/workspace/v1/**', workspace)
+    OTHER = '00000000-0000-4000-8000-0000000000bb'
+    plan = [{'workspaceId': WORKSPACE, 'name': 'Synthetic shop', 'deletes': True, 'members': 0, 'events': 1200, 'cases': 1}, {'workspaceId': OTHER, 'name': 'Shared team', 'deletes': False, 'members': 1, 'events': 5, 'cases': 0}]
+    attempts = []
+    def deletion(route):
+        path, sent = urlparse(route.request.url).path, route.request.post_data_json
+        if path.endswith('/preview'): return route.fulfill(status=200, content_type='application/json', body=json.dumps({'data': {'workspaces': plan}}))
+        attempts.append(sent)
+        if sent['password'] != PASSWORD: return route.fulfill(status=401, content_type='application/json', body=json.dumps({'error': {'code': 'PASSWORD_REJECTED', 'message': 'That password was not accepted. Nothing was deleted.'}}))
+        state['session'] = None
+        route.fulfill(status=200, content_type='application/json', body=json.dumps({'data': {'deleted': True}}))
+    page.route('**/api/auth/delete-account**', deletion)
+    page.goto(origin + '/account', wait_until='networkidle')
+    box = page.locator('.account-delete'); box.locator('summary').click()
+    check('the password is asked only after the list', box.get_by_label('Password', exact=True).count() == 0)
+    def show_plan():
+        box.get_by_label('Current authenticator code').fill('123456'); box.get_by_role('button', name='Show what will be deleted').click()
+        expect(box.get_by_role('heading', name='What happens')).to_be_visible()
+    show_plan()
+    text = box.inner_text()
+    check('the list says what goes and what stays', 'Synthetic shop is deleted' in text and '1 case.' in text and 'Shared team stays, because 1 other person uses it' in text)
+    box.get_by_role('button', name='Keep my account').click()
+    check('keeping the account sends nothing', attempts == [] and box.get_by_label('Current authenticator code').is_visible())
+    show_plan()
+    remove = box.get_by_role('button', name='Delete my account', exact=True)
+    check('deleting waits for the tick', remove.is_disabled())
+    page.evaluate((Path(__file__).resolve().parents[1] / 'node_modules/axe-core/axe.min.js').read_text())
+    found = page.evaluate("async () => (await axe.run('.account-delete', {runOnly: {type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}})).violations.map(v => [v.id, v.nodes.map(n => n.target.join(' '))])")
+    check(f'the deletion steps have no axe violations: {found}', not found)
+    for width in (1440, 390, 320):
+        page.set_viewport_size({'width': width, 'height': 900}); check(f'the deletion steps fit {width}', fits(page, width))
+        faults = form_faults(page); check(f'fields and tick boxes on the account page line up at {width}: {faults}', not faults)
+        if width != 320: box.screenshot(path=str(output / f'delete-{width}.png'))
+    state['session'] = {**state['session'], 'role': 'viewer'}; page.reload(wait_until='networkidle')
+    gap = page.evaluate("() => { const [first, second] = [...document.querySelectorAll('.account-security')].map(panel => panel.getBoundingClientRect()); return second.top - first.bottom }")
+    check(f'the panels stay apart without the administrator panels between them ({gap}px)', gap == 24)
+    box.locator('summary').click(); show_plan()
+    box.get_by_label('I understand that this cannot be undone').check(); box.get_by_label('Password', exact=True).fill('wrong'); remove.click()
+    expect(box.get_by_role('alert')).to_contain_text('Nothing was deleted')
+    check('a wrong password keeps the list', box.get_by_role('heading', name='What happens').is_visible())
+    box.get_by_label('Password', exact=True).fill(PASSWORD); remove.click()
+    expect(page.get_by_text('Your account was deleted.')).to_be_visible()
+    check('only the listed workspace is approved', attempts[-1] == {'password': PASSWORD, 'workspaces': [WORKSPACE]})
+    check('the person is signed out', page.get_by_role('heading', level=1).inner_text().startswith('Welcome back.'))
     page.context.close()
     browser.close()
 print(json.dumps({'passed': True, 'checks': len(checks)}))

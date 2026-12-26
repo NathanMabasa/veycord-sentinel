@@ -8,15 +8,24 @@ const escape = text => text.replace(/[&<>"']/g, character => `&#${character.char
 // "<" is written as an escape so no text can close the script element early.
 const structured = data => `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>`
 
-function structuredData(route, meta, { siteOrigin, articles }) {
+function structuredData(route, meta, { siteOrigin, articles, questions, publicPages }) {
   const person = { '@type': 'Person', name: 'Nathan Mabasa', url: `${siteOrigin}/company` }
+  const organization = { '@type': 'Organization', '@id': `${siteOrigin}/#organization`, name: 'Veycord', url: `${siteOrigin}/`, logo: `${siteOrigin}/icon-512.png`, founder: person, sameAs: ['https://github.com/NathanMabasa/veycord-sentinel'] }
+  const publisher = { '@id': organization['@id'] }
+  const name = title => title.replace(/ \| Veycord Sentinel$/, '')
   if (route === '/') return structured({ '@context': 'https://schema.org', '@graph': [
-    { '@type': 'WebSite', name: 'Veycord Sentinel', url: `${siteOrigin}/` },
-    { '@type': 'SoftwareApplication', name: 'Veycord Sentinel', url: `${siteOrigin}/`, description: meta.description, applicationCategory: 'SecurityApplication', operatingSystem: 'Web', license: 'https://www.apache.org/licenses/LICENSE-2.0', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, author: person },
+    organization,
+    { '@type': 'WebSite', name: 'Veycord Sentinel', url: `${siteOrigin}/`, inLanguage: 'en-ZA', publisher },
+    { '@type': 'SoftwareApplication', name: 'Veycord Sentinel', url: `${siteOrigin}/`, description: meta.description, applicationCategory: 'SecurityApplication', operatingSystem: 'Web', license: 'https://www.apache.org/licenses/LICENSE-2.0', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, author: person, publisher, sameAs: 'https://github.com/NathanMabasa/veycord-sentinel' },
   ] })
   const article = articles.find(item => route === `/blog/${item.slug}`)
-  if (article) return structured({ '@context': 'https://schema.org', '@type': 'BlogPosting', headline: article.title, description: article.summary, datePublished: article.published, author: person, image: `${siteOrigin}/brand/veycord-share.png`, mainEntityOfPage: siteOrigin + route })
-  return ''
+  // The trail follows the address, and only names pages that exist.
+  const parents = route.split('/').slice(1, -1).map((_, index, parts) => `/${parts.slice(0, index + 1).join('/')}`).filter(parent => publicPages[parent] && !publicPages[parent].canonical)
+  const trail = { '@type': 'BreadcrumbList', itemListElement: ['/', ...parents, route].map((step, index) => ({ '@type': 'ListItem', position: index + 1, name: step === '/' ? 'Home' : name(publicPages[step].title), item: siteOrigin + step })) }
+  const graph = [trail]
+  if (article) graph.push(organization, { '@type': 'BlogPosting', headline: article.title, description: article.summary, datePublished: article.published, dateModified: article.updated ?? article.published, inLanguage: 'en-ZA', author: person, publisher, image: `${siteOrigin}/brand/veycord-share.png`, mainEntityOfPage: siteOrigin + route })
+  if (route === '/product') graph.push({ '@type': 'FAQPage', mainEntity: questions.map(item => ({ '@type': 'Question', name: item.question, acceptedAnswer: { '@type': 'Answer', text: item.answer } })) })
+  return structured({ '@context': 'https://schema.org', '@graph': graph })
 }
 
 /** Turns every public address into its own complete HTML file, so search engines and link previews see the real page. */
@@ -45,6 +54,8 @@ export async function writePublicPages(clientDirectory, manifest, define) {
       `<meta name="description" content="${escape(meta.description)}" />`,
       ...(meta.hidden ? ['<meta name="robots" content="noindex" />'] : [
         `<link rel="canonical" href="${address}" />`,
+        '<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />',
+        '<meta property="og:locale" content="en_ZA" />',
         `<meta property="og:type" content="${route.startsWith('/blog/') ? 'article' : 'website'}" />`,
         '<meta property="og:site_name" content="Veycord Sentinel" />',
         `<meta property="og:title" content="${escape(meta.title.replace(/ \| Veycord Sentinel$/, ''))}" />`,
@@ -79,6 +90,15 @@ export async function writePublicPages(clientDirectory, manifest, define) {
   const published = Object.fromEntries(site.articles.map(article => [`/blog/${article.slug}`, article.published]))
   const entries = listed.map(route => `  <url><loc>${site.siteOrigin}${route}</loc>${published[route] ? `<lastmod>${published[route]}</lastmod>` : ''}</url>`)
   await save('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries.join('\n')}\n</urlset>\n`)
+  // A short plain-text guide for AI assistants, made from the same titles, descriptions and answers as the pages.
+  const line = route => `- [${site.publicPages[route].title.replace(/ \| Veycord Sentinel$/, '')}](${site.siteOrigin}${route}): ${site.publicPages[route].description}`
+  await save('llms.txt', [
+    '# Veycord Sentinel', '', `> ${site.questions[0].answer}`, '',
+    'Built in South Africa by Nathan Mabasa. Source code: https://github.com/NathanMabasa/veycord-sentinel (Apache-2.0).', '',
+    '## Questions', '', ...site.questions.slice(1).flatMap(item => [`### ${item.question}`, '', item.answer, '']),
+    '## Pages', '', ...listed.filter(route => !route.startsWith('/blog/')).map(line), '',
+    '## Articles', '', ...listed.filter(route => route.startsWith('/blog/')).map(line), '',
+  ].join('\n'))
   await rm(outDir, { recursive: true, force: true })
   return { sitemap: `${site.siteOrigin}/sitemap.xml` }
 }

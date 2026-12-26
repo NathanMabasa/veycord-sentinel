@@ -33,6 +33,15 @@ export function createVerificationMailer(config: IdentityConfig, fetcher: typeof
           action: { label: 'Confirm email', url: link, showUrl: true }, note: 'This link expires in one hour.', reason: 'You get this because someone used this address to create a Veycord Sentinel account. If that was not you, you can ignore this message.' },
         'Confirmation email delivery failed')
     },
+    async sendCode(email: string, code: string) {
+      if (!/^[0-9]{8}$/.test(code)) throw new Error('Confirmation code rejected')
+      const pageUrl = new URL('/account', config.origin).toString()
+      const paragraphs = ['Type this code on the page where you signed up. It works for 15 minutes, in the browser you used.']
+      const reason = 'You get this because someone used this address to create a Veycord Sentinel account. If that was not you, ignore this message and do not give the code to anyone. We never ask for it by phone, email or chat.'
+      await deliver(email, 'Confirm your Veycord Sentinel email', `Your confirmation code is ${code}\n\n${paragraphs[0]}\n${pageUrl}\n\n${reason}`,
+        { heading: 'Confirm your email', preview: 'Your code is inside. It works for 15 minutes.', paragraphs, code, action: { label: 'Open Veycord Sentinel', url: pageUrl }, reason },
+        'Confirmation email delivery failed')
+    },
     async sendPasswordReset(email: string, token: string) {
       if (!/^[A-Za-z0-9]{24}$/.test(token)) throw new Error('Password reset link rejected')
       const resetUrl = new URL('/account', config.origin)
@@ -52,13 +61,20 @@ export function createVerificationMailer(config: IdentityConfig, fetcher: typeof
           action: { label: 'Open Veycord Sentinel', url: signInUrl }, reason: 'You get this because the password for your Veycord Sentinel account changed.' },
         'Password change notice delivery failed')
     },
+    async sendAccountDeleted(email: string) {
+      const paragraphs = ['Your Veycord Sentinel account was deleted from the account page, with every workspace that only you used. This cannot be undone.', 'Encrypted backups can hold a copy for about 90 days and are then removed automatically.']
+      const reason = 'You get this because the account with this address was deleted. If that was not you, tell the administrator of this installation now and change the password of your email account.'
+      await deliver(email, 'Your Veycord Sentinel account was deleted', `${paragraphs.join('\n\n')}\n\n${reason}`,
+        { heading: 'Your account was deleted', preview: 'Your account and the workspaces only you used are gone.', paragraphs, action: { label: 'Open Veycord Sentinel', url: new URL('/account', config.origin).toString() }, reason },
+        'Account deletion notice delivery failed')
+    },
     // Sent instead of revealing to the person signing up that the address already has an account. No name, for the same reason as above.
     async sendExistingAccount(email: string) {
       const signInUrl = new URL('/account', config.origin).toString()
       await deliver(email, 'You already have a Veycord Sentinel account',
-        `Hello,\n\nSomeone tried to create a Veycord Sentinel account with this email address, but you already have one. Sign in here:\n${signInUrl}\n\nIf this was not you, no action is needed: no new account was created and your password was not changed.`,
+        `Hello,\n\nSomeone tried to create a Veycord Sentinel account with this email address, but you already have one. Sign in here:\n${signInUrl}\n\nIf this was not you, nothing has changed: no new account was created. If you never made an account here, someone else may have used your address. Ask the administrator of this installation to remove that account.`,
         { heading: 'You already have an account', preview: 'Sign in instead. No new account was created.', paragraphs: ['Someone tried to create a Veycord Sentinel account with this email address, but you already have one.'],
-          action: { label: 'Sign in', url: signInUrl }, reason: 'If this was not you, no action is needed: no new account was created and your password was not changed.' },
+          action: { label: 'Sign in', url: signInUrl }, reason: 'If this was not you, nothing has changed: no new account was created. If you never made an account here, someone else may have used your address. Ask the administrator of this installation to remove that account.' },
         'Account notice delivery failed')
     },
     async sendUptimeAlert(email: string, message: UptimeMessage) {

@@ -796,6 +796,11 @@
   color: #f2c7a9;
 }
 
+.console-shell .settings-warning svg {
+  flex: 0 0 auto;
+  margin-top: 3px;
+}
+
 .console-shell .source-callout p,
 .console-shell .settings-warning span,
 .console-shell .guide-note p {
@@ -827,11 +832,13 @@
 .console-shell .setting-row input:not([type="checkbox"]),
 .console-shell .setting-row select {
   width: min(360px, 100%);
+  padding: 0 12px;
 }
 
 .console-shell .setting-row input[type="checkbox"] {
   width: 20px;
   height: 20px;
+  margin: 0;
   accent-color: var(--console-orange);
 }
 
@@ -1478,6 +1485,9 @@
 }
 
 .console-shell .settings-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
   margin: 13px 0 0;
   padding: 12px;
   border: 1px solid #f0d9c8;
