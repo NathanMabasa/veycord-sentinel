@@ -129,7 +129,8 @@ test('search engines and AI assistants get the same facts as readers', async () 
   const data = async path => JSON.parse((await (await request(path)).text()).match(/<script type="application\/ld\+json">(.*?)<\/script>/)[1])['@graph']
   const home = await data('/')
   assert.deepEqual(home.map(item => item['@type']), ['Organization', 'WebSite', 'SoftwareApplication'])
-  const product = await data('/product'), visible = (await (await request('/product')).text()).replace(/<script[\s\S]*?<\/script>/g, '')
+  const product = await data('/product'), visible = (await (await request('/product')).text()).split('<body')[1]
+  assert.ok(!visible.includes('application/ld+json'), 'the page body holds only what readers see')
   const answers = product.find(item => item['@type'] === 'FAQPage').mainEntity
   assert.ok(answers.length >= 5)
   for (const item of answers) assert.ok(visible.includes(item.name) && visible.includes(item.acceptedAnswer.text), `${item.name} is shown on the page`)
