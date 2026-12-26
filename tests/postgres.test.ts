@@ -278,7 +278,7 @@ test('PostgresStore isolates workspaces and persists bounded event, finding, and
       assert.equal(sourceHealth.length, 1)
       assert.deepEqual({ source: sourceHealth[0].source, eventsLast24Hours: sourceHealth[0].eventsLast24Hours, credentialStatus: sourceHealth[0].credentialStatus }, { source: 'test-source', eventsLast24Hours: 2, credentialStatus: 'unmanaged' })
       assert.ok(sourceHealth[0]?.lastReceivedAt)
-      assert.deepEqual(await store.summary(), { eventCount: 2, findingCount: 1, openCaseCount: 0, latestEventAt: '2026-10-24T09:00:00.000Z' })
+      assert.deepEqual(await store.summary(), { eventCount: 2, findingCount: 1, openCaseCount: 0, latestEventAt: '2026-10-24T09:00:00.000Z', storage: { percent: 100, refusedAt: null } })
       const firstOperations = await store.operations()
       assert.deepEqual(firstOperations.limits, { maxEvents: 2, maxEventBytes: 100000, maxCases: 1, maxAuditEntries: 200000, retentionDays: 30 })
       assert.equal(firstOperations.usage.eventCount, 2)

@@ -49,7 +49,8 @@ async function send() {
       if (response.ok) {
         seconds = SECONDS_BETWEEN
       } else {
-        tryAgain = response.status === 408 || response.status === 429 || response.status >= 500
+        // 409 means that your workspace is full. It may make room, so the newest 100 are kept.
+        tryAgain = response.status === 408 || response.status === 409 || response.status === 429 || response.status >= 500
         console.warn(`Veycord did not accept the events (${response.status})`)
       }
     }

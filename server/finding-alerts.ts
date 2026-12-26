@@ -6,12 +6,27 @@ const BATCH = 10
 /** One workspace whose address stopped working must not hold up the others. Several in a row means email itself is down. */
 const MOST_FAILURES = 3
 
-export type FindingMessage = { subject: string; preview: string; heading: string; paragraphs: string[]; facts: [label: string, value: string][]; note: string; text: string }
+export type FindingMessage = { subject: string; preview: string; heading: string; paragraphs: string[]; facts: [label: string, value: string][]; note: string; text: string; /** Findings, unless something else is meant. */ page?: 'operations' }
 
 const at = (value: string) => `${value.slice(0, 10)} at ${value.slice(11, 16)} UTC`
 
+const REFUSED = 'Events that are refused are not checked, so an attack could be missed.'
+const STORAGE: Record<string, string> = {
+  'VC-STORAGE-FULL': `Your workspace ran out of space, so some events from your apps were refused. ${REFUSED}`,
+  'VC-STORAGE-SHARE': `One of your apps filled the 80% of the space that a single app may use, so some of its events were refused. The rest stays free for your other apps. ${REFUSED}`,
+  'VC-STORAGE-LOW': 'Your workspace is more than 80% full. When the space runs out, the oldest failed sign-ins are removed first. Those that led to a finding, or are in a case, stay.',
+}
+function storageMessage(what: string, heading: string): FindingMessage {
+  const paragraphs = [
+    what,
+    'What to do first: open Operations to see the space you use, then find the app that sends the most and let it send fewer routine events. Events are also removed by themselves when they reach the end of the time you keep them.',
+  ]
+  return { subject: heading, preview: paragraphs[0], heading, paragraphs, facts: [], note: '', text: [heading, ...paragraphs].join('\n\n'), page: 'operations' }
+}
+
 /** Our own words, the app's name and a count. Addresses, account names and event text stay in the workspace. */
 export function findingMessage({ ruleId, name, severity, source, firstSeenAt, count }: FindingEmail): FindingMessage {
+  if (Object.hasOwn(STORAGE, ruleId)) return storageMessage(STORAGE[ruleId], name)
   const guidance = getFindingGuidance(ruleId)
   const app = source.replace(/\p{C}/gu, '')
   const level = severity === 'high' ? 'High' : 'Medium'
@@ -30,17 +45,10 @@ export function levelMessage(level: FindingEmailLevel): FindingMessage {
   const facts: [string, string][] = [['Emails now', level === 'off' ? 'Off' : 'High only']]
   return { subject: heading, preview: paragraphs[0], heading, paragraphs, facts, note: '', text: [heading, ...paragraphs, `${facts[0][0]}: ${facts[0][1]}`].join('\n\n') }
 }
-/** Emails every administrator about each reduction. Past five an hour a reduction is refused, so none happens unannounced and nobody is flooded. */
-export function createLevelNotice(send: (workspaceId: string, message: FindingMessage) => Promise<{ sent: number; failed: number }>, alert: (event: string) => void = () => {}, now: () => number = Date.now) {
-  const recent = new Map<string, number[]>()
-  const of = (workspaceId: string) => (recent.get(workspaceId) ?? []).filter(at => now() - at < 3_600_000)
-  return {
-    allowed: (workspaceId: string) => of(workspaceId).length < 5,
-    tell(workspaceId: string, level: FindingEmailLevel) {
-      for (const key of [...recent.keys()]) if (!of(key).length) recent.delete(key)
-      recent.set(workspaceId, [...of(workspaceId), now()])
-      void send(workspaceId, levelMessage(level)).then(({ sent, failed }) => { if (!sent || failed) alert('findings.notice_failed') }, () => { alert('findings.notice_failed') })
-    },
+/** Emails every administrator about each reduction. The database refuses a sixth in 24 hours, so none happens unannounced and nobody is flooded. */
+export function createLevelNotice(send: (workspaceId: string, message: FindingMessage) => Promise<{ sent: number; failed: number }>, alert: (event: string) => void = () => {}) {
+  return (workspaceId: string, level: FindingEmailLevel) => {
+    void send(workspaceId, levelMessage(level)).then(({ sent, failed }) => { if (!sent || failed) alert('findings.notice_failed') }, () => { alert('findings.notice_failed') })
   }
 }
 

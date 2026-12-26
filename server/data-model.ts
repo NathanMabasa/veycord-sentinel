@@ -38,7 +38,9 @@ export type EventQuery = { q?: string; source?: string; severity?: SeverityLevel
 /** How many matching events fall in each equal slice of the asked-for time, oldest first. */
 export type EventCounts = { from: string; to: string; total: number; buckets: { timestamp: string; count: number }[] }
 export type PageResult<T> = { data: T[]; nextCursor: string | null }
-export type StoreSummary = { eventCount: number; findingCount: number; openCaseCount: number; latestEventAt: string | null }
+export type StoreSummary = { eventCount: number; findingCount: number; openCaseCount: number; latestEventAt: string | null
+  /** refusedAt is when an app's events last did not fit. */
+  storage: { percent: number; refusedAt: string | null } }
 /** `skipped` counts failed sign-ins that were acknowledged but not kept, because the workspace is filling up. */
 export type IngestResult = { accepted: number; duplicates: number; findings: number; skipped?: number }
 

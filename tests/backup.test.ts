@@ -317,7 +317,7 @@ test('PostgreSQL backup restores a synthetic Sentinel workspace and restricted r
     assert.equal(await restoredStore.authorizeCollector(restoredCollectorHash), null, 'recovery revokes restored credentials rather than resurrecting old access');
     assert.equal((await restoredStore.listEndpoints()).find((item) => item.id === restoredEndpointId)?.status, 'revoked', 'recovery revokes restored devices');
     assert.deepEqual(await restoredStore.summary(), {
-      eventCount: 1, findingCount: 1, openCaseCount: 1, latestEventAt: '2026-10-24T08:00:00.000Z',
+      eventCount: 1, findingCount: 1, openCaseCount: 1, latestEventAt: '2026-10-24T08:00:00.000Z', storage: { percent: 0, refusedAt: null },
     });
     assert.equal((await restoredStore.listEvents({ from: '2026-10-24T00:00:00Z', to: '2026-10-25T00:00:00Z', limit: 10 })).data.length, 1);
     assert.equal((await restoredStore.listFindings(10)).length, 1);
@@ -326,7 +326,7 @@ test('PostgreSQL backup restores a synthetic Sentinel workspace and restricted r
     assert.equal((await restoredStore.listAudit(20)).some((item) => item.action === 'case.created'), true);
     otherRestoredStore = new PostgresStore({ connectionString: targetRuntimeUrl, workspaceId: otherWorkspaceId, allowLocalInsecure: true });
     assert.deepEqual(await otherRestoredStore.summary(), {
-      eventCount: 0, findingCount: 0, openCaseCount: 0, latestEventAt: null,
+      eventCount: 0, findingCount: 0, openCaseCount: 0, latestEventAt: null, storage: { percent: 0, refusedAt: null },
     });
     assert.equal((await otherRestoredStore.listAudit(20)).length, 0);
     const targetAdmin = new Pool({ connectionString: targetUrl, ssl: false, max: 1 });
@@ -360,7 +360,7 @@ test('PostgreSQL backup restores a synthetic Sentinel workspace and restricted r
     legacyRestoredStore = new PostgresStore({ connectionString: legacyRuntimeUrl, workspaceId: legacyWorkspaceId, allowLocalInsecure: true });
     await legacyRestoredStore.ping();
     assert.deepEqual(await legacyRestoredStore.summary(), {
-      eventCount: 1, findingCount: 1, openCaseCount: 1, latestEventAt: '2026-10-23T08:00:00.000Z',
+      eventCount: 1, findingCount: 1, openCaseCount: 1, latestEventAt: '2026-10-23T08:00:00.000Z', storage: { percent: 0, refusedAt: null },
     });
     assert.equal((await legacyRestoredStore.listEvents({ from: '2026-10-23T00:00:00Z', to: '2026-10-24T00:00:00Z', limit: 10 })).data[0].eventId, 'legacy-001-event');
     assert.equal((await legacyRestoredStore.listFindings(10))[0].name, 'Legacy recovery finding');

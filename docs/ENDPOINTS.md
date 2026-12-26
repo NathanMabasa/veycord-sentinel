@@ -51,7 +51,7 @@ A taken-over computer can lie about itself. Treat its records as claims, not pro
 | Storage per device | Half of the workspace's daily device storage |
 | Storage per workspace | A fifth of the workspace's event storage limit a day, at most 200 MiB |
 | Batch | 1,024 records, 4 MiB |
-| Batches being received at once | 12, at most 4 from one workspace |
+| Batches being received at once | 16, at most 4 from one workspace |
 | Active or pending devices per workspace | 500 |
 | Accepted record age | 7 days |
 | Kept for | 14 days, fixed. Older records are never shown; they are deleted when a device next sends, or by the scheduled retention job |

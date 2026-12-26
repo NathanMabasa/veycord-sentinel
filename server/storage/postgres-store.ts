@@ -89,7 +89,8 @@ export class StorageOperationError extends Error {
 export class CollectorSourceError extends StoreInputError {}
 
 export class StoreQuotaError extends Error {
-  constructor(message = 'Workspace capacity reached') {
+  /** The app whose own share is used up, when the workspace itself still has room. */
+  constructor(message = 'Workspace capacity reached', readonly share = false) {
     super(message)
     this.name = 'StoreQuotaError'
   }
@@ -115,15 +116,22 @@ type PgEventRow = {
   raw: string | null
 }
 
-/** One app may fill this much of a workspace while other apps are connected. */
+/** One app may fill this much of a workspace while other apps are connected. Must match make_room_for_events in db/migrations/021_full_workspace.sql. */
 const SOURCE_SHARE = 0.8
 /**
  * Anyone can cause failed sign-ins through a customer's own login form, so they must not fill the workspace. Past half
  * full, only as many are kept as a finding needs. Past three quarters, those an existing finding covers are not kept
- * either. An attack without a finding is always kept, or filling the space would switch the detection off.
+ * either. An attack without a finding is always kept, or filling the space would switch the detection off. When the
+ * space runs out, the oldest failed sign-ins make room (db/migrations/021_full_workspace.sql).
  */
 const THIN_SIGN_INS_AT = 0.5
 const COVERED_SIGN_INS_AT = 0.75
+/** Administrators hear about it while there is still time to act. */
+const WARN_AT = 0.8
+/** Each step removes at most 5,000 events. */
+const MOST_CLEANUP_STEPS = 10
+const CLEANUP_MS = 3_000
+const NO_ROOM_MS = 30_000
 const isFailedSignIn = ({ outcome, attributes }: EventInput) => String(attributes?.category).toLowerCase() === 'authentication' && attributes?.failureCount == null
   && (['failure', 'failed', 'denied'].includes(String(outcome).toLowerCase()) || String(attributes?.action).toLowerCase() === 'login_failed')
 /** Must match the index condition in db/migrations/015_failed_sign_ins.sql. The alias is a constant, never input. */
@@ -505,19 +513,25 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
         finding_count: string
         open_case_count: string
         latest_event_at: Date | null
+        fullness: number
+        storage_refused_at: Date | null
       }>(
         `SELECT (SELECT count(*) FROM events WHERE workspace_id = $1) AS event_count,
                 (SELECT count(*) FROM findings WHERE workspace_id = $1) AS finding_count,
                 (SELECT count(*) FROM cases WHERE workspace_id = $1 AND status = 'open') AS open_case_count,
-                (SELECT max(timestamp) FROM events WHERE workspace_id = $1) AS latest_event_at`,
+                (SELECT max(timestamp) FROM events WHERE workspace_id = $1) AS latest_event_at,
+                w.storage_refused_at, (SELECT GREATEST(count(*)::float8 / w.max_events, COALESCE(sum(quota_bytes), 0)::float8 / w.max_event_bytes) FROM events WHERE workspace_id = $1) AS fullness
+           FROM workspaces w WHERE w.id = $1`,
         [this.workspaceId],
       )
       const row = result.rows[0]
+      if (!row) throw new StorageOperationError()
       return {
         eventCount: Number(row.event_count),
         findingCount: Number(row.finding_count),
         openCaseCount: Number(row.open_case_count),
         latestEventAt: row.latest_event_at?.toISOString() ?? null,
+        storage: { percent: Math.min(100, Math.floor(row.fullness * 100)), refusedAt: row.storage_refused_at?.toISOString() ?? null },
       }
     })
   }
@@ -549,6 +563,8 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
     return this.ingestBatch(events, matches, hash)
   }
 
+  private readonly noRoomUntil = new Map<string, number>()
+
   private async ingestBatch(events: EventInput[], matches: DetectionMatch[][], collectorHash?: string): Promise<IngestResult> {
     if (!Array.isArray(events) || events.length > MAX_BATCH || !Array.isArray(matches) || matches.length !== events.length) throw new StoreInputError()
     let batchBytes = 0
@@ -566,12 +582,39 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
       batchBytes += Buffer.byteLength(JSON.stringify(matches[index]), 'utf8')
     })
     if (batchBytes > MAX_BATCH_BYTES || batchFindingCount > MAX_BATCH_FINDINGS) throw new StoreInputError()
-    const result = await this.write(client => this.storeBatch(client, events, matches, collectorHash))
+    // Looking for room is the costly part, and other workspaces wait for their turn meanwhile. When nothing could go, an app
+    // that keeps sending is only told whether the delivery fits as it is.
+    const app = JSON.stringify([this.workspaceId, events[0]?.source])
+    const room = !((this.noRoomUntil.get(app) ?? 0) > Date.now())
+    const store = () => this.write(client => this.storeBatch(client, events, matches, collectorHash, room))
+    const report = (share: boolean) => this.withWorkspace(client => client.query('SELECT public.raise_storage_alert($1)', [share ? 'share' : 'full'])).then(() => this.onChange(this.workspaceId, { work: true }), () => {})
+    const result = await store().catch(async error => {
+      if (!collectorHash || !(error instanceof StoreQuotaError)) throw error
+      // A refusal also undoes the room that was made. Far over the limit, as after a second app is connected, one delivery
+      // cannot make enough, so it is made apart from the delivery and in steps that hold the workspace only briefly.
+      let removed = 0
+      const started = Date.now()
+      for (let step = 0; room && step < MOST_CLEANUP_STEPS && Date.now() - started < CLEANUP_MS; step += 1) {
+        const count = await this.write(async client => (await client.query<{ removed: number }>('SELECT removed FROM public.make_room_for_events($1,$2,0,0)', [events[0].source, error.share])).rows.reduce((sum, row) => sum + row.removed, 0)).catch(async failure => { await report(error.share); throw failure })
+        removed += count
+        if (count === 0) break
+      }
+      try {
+        if (removed > 0) return await store()
+      } catch (again) { if (!(again instanceof StoreQuotaError)) throw again; error = again }
+      if (room && removed === 0) {
+        if (this.noRoomUntil.size >= 1000) this.noRoomUntil.clear()
+        this.noRoomUntil.set(app, Date.now() + NO_ROOM_MS)
+      }
+      // Recorded apart from the refused delivery, which was undone. The sender gets its answer either way.
+      await report(error.share)
+      throw error
+    })
     if (result.accepted > 0) this.onChange(this.workspaceId, { events: result.accepted, work: result.findings > 0 })
     return result
   }
 
-  private async storeBatch(client: PoolClient, events: EventInput[], matches: DetectionMatch[][], collectorHash?: string): Promise<IngestResult> {
+  private async storeBatch(client: PoolClient, events: EventInput[], matches: DetectionMatch[][], collectorHash?: string, makeRoom = true): Promise<IngestResult> {
     let collectorId: string | undefined
     let collectorSource: string | undefined
     if (collectorHash) {
@@ -594,8 +637,8 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
     )
     let eventCount = Number(usage.rows[0].event_count)
     let eventBytes = Number(usage.rows[0].event_bytes)
-    const sourceCount = Number(usage.rows[0].source_count)
-    const sourceBytes = Number(usage.rows[0].source_bytes)
+    let sourceCount = Number(usage.rows[0].source_count)
+    let sourceBytes = Number(usage.rows[0].source_bytes)
     let accepted = 0
     let duplicates = 0
     let findings = 0
@@ -630,8 +673,18 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
         continue
       }
       const bytes = Number(inserted.rows[0].quota_bytes)
-      if (eventCount + 1 > limits.maxEvents || eventBytes + bytes > limits.maxEventBytes) throw new StoreQuotaError()
-      if (collectorSource && (sourceCount + accepted + 1 > limits.maxEvents * SOURCE_SHARE || sourceBytes + acceptedBytes + bytes > limits.maxEventBytes * SOURCE_SHARE)) throw new StoreQuotaError('This app has used its share of the workspace. The rest is kept for your other apps.')
+      const full = () => eventCount + 1 > limits.maxEvents || eventBytes + bytes > limits.maxEventBytes
+      const shareUsed = () => collectorSource !== undefined && (sourceCount + accepted + 1 > limits.maxEvents * SOURCE_SHARE || sourceBytes + acceptedBytes + bytes > limits.maxEventBytes * SOURCE_SHARE)
+      for (const [needed, share] of [[shareUsed, true], [full, false]] as const) {
+        if (!collectorId || !makeRoom || !needed()) continue
+        const room = await client.query<{ event_source: string; removed: number; removed_bytes: string }>('SELECT * FROM public.make_room_for_events($1,$2,$3,$4)', [input.source, share, events.length - index - 1, bytes * (events.length - index - 1)])
+        for (const row of room.rows) {
+          eventCount -= row.removed; eventBytes -= Number(row.removed_bytes)
+          if (row.event_source === collectorSource) { sourceCount -= row.removed; sourceBytes -= Number(row.removed_bytes) }
+        }
+      }
+      if (full()) throw new StoreQuotaError()
+      if (shareUsed()) throw new StoreQuotaError('This app has used its share of the workspace. The rest is kept for your other apps.', true)
       eventCount += 1
       eventBytes += bytes
       acceptedBytes += bytes
@@ -654,6 +707,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
     raised.push(...signIns)
     // Not for what a signed-in person adds, such as sample events or the practice attack: they are looking at it already.
     if (raised.length > 0 && !this.actorContext.getStore()) await client.query('SELECT public.raise_finding_alerts($1::uuid[])', [raised])
+    if (accepted > 0 && collectorId && Math.max(eventCount / limits.maxEvents, eventBytes / limits.maxEventBytes) > WARN_AT) await client.query("SELECT public.raise_storage_alert('low')")
     if (accepted > 0 && collectorId) {
       const recorded = await client.query<{ ok: boolean }>('SELECT public.record_ingest($1,$2,$3,$4,$5) AS ok', [collectorId, accepted, duplicates, findings, acceptedBytes])
       if (!recorded.rows[0]?.ok) throw new StorageOperationError()

@@ -6,6 +6,11 @@ import { duration, markRead, moment, why, type Alert, type Uptime } from './upti
 import './devices.css'
 import './uptime.css'
 
+const STORAGE: Record<string, string> = {
+  'VC-STORAGE-FULL': 'Some events were refused and not checked. An administrator can see the space in Operations.',
+  'VC-STORAGE-SHARE': 'It filled the 80% of the space that one app may use, so some of its events were refused and not checked.',
+  'VC-STORAGE-LOW': 'The oldest failed sign-ins are removed first when the space runs out.',
+}
 type Row = { id: string; kind: string; title: string; text: string; createdAt: string; unread: boolean; high?: boolean }
 
 function website(alert: Alert, now: number): [string, string] {
@@ -13,7 +18,7 @@ function website(alert: Alert, now: number): [string, string] {
   if (alert.kind === 'up') return [`${alert.host} is back up`, alert.outage?.endedAt ? `It was down for ${duration(alert.outage.startedAt, Date.parse(alert.outage.endedAt))}.` : '']
   return [`${alert.host} went down`, alert.outage ? `Two checks failed: ${why(alert.outage)}.` : '']
 }
-const finding = (alert: FindingAlert): [string, string] => [`${alert.severity === 'high' ? 'High' : 'Medium'}: ${alert.name}`,
+const finding = (alert: FindingAlert): [string, string] => alert.ruleId in STORAGE ? [alert.name, STORAGE[alert.ruleId]] : [`${alert.severity === 'high' ? 'High' : 'Medium'}: ${alert.name}`,
   `${visible(alert.source)}${alert.count > 1 ? `, ${alert.count.toLocaleString()} findings` : ''}.${alert.emailedAt ? ` Emailed to ${alert.emailCount} ${alert.emailCount === 1 ? 'administrator' : 'administrators'}.` : ''}`]
 
 export default function AlertBell({ uptime, findings, workspaceId, onFindings, onUptime }: { uptime: Uptime; findings: FindingAlerts; workspaceId: string | null; onFindings: () => void; onUptime: () => void }) {

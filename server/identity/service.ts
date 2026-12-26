@@ -581,7 +581,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
   /** Each person gets a second try, because an alert counts as sent once anyone received it. */
   async function emailAdministrators(workspaceId: string, deliver: (email: string) => Promise<void>): Promise<{ sent: number; failed: number }> {
     const people = (await pool.query<{ email: string }>(`SELECT u.email FROM sentinel_identity.memberships m JOIN sentinel_identity."user" u ON u.id=m.user_id
-      WHERE m.workspace_id=$1 AND m.active AND m.role='admin' AND u."emailVerified" ORDER BY u.id LIMIT 10`, [workspaceId])).rows
+      WHERE m.workspace_id=$1 AND m.active AND m.role='admin' AND u."emailVerified" ORDER BY u.id LIMIT 25`, [workspaceId])).rows
     const results = await Promise.allSettled(people.map(async person => {
       try { await deliver(person.email) } catch { await new Promise(resolve => setTimeout(resolve, 1000)); await deliver(person.email) }
     }))

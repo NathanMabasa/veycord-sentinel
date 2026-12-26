@@ -312,7 +312,7 @@ Minimum before the first user:
 
 - **Uptime:** an external HTTP check on `https://app.veycordsentinel.com/account` every 5 minutes that alerts your phone (Cloudflare Health Checks, or a free external monitor).
 - **Failed jobs:** `bash scripts/job-alerts.sh --install <email> veycord-backup.service veycord-cleanup.service`, then `--test`. A heartbeat checked from outside the server is still needed to notice a server that is off.
-- **Disk:** `df -h /` weekly until there is an alert; Postgres stops writing at a full disk.
+- **Disk:** `bash scripts/disk-alert.sh --install`, then add `veycord-disk.service` to the job alerts above. It checks every six hours and emails you from 80% on. Postgres stops writing at a full disk.
 
 ## Part 7: keep one application from filling the server
 
@@ -324,7 +324,7 @@ Memory and disk are shared by everything on the server, so each application need
 - **Build cache:** this grows with every build and nothing removes it automatically. It is shared by all applications on the server, and removing it only makes the next build slower. See it with `sudo docker system df`; remove what is older than a week with `sudo docker builder prune --filter until=168h`.
 - **Event storage:** each workspace has limits (see [operations](OPERATIONS.md)). They count accepted event data, not disk use, so leave room for indexes and the database's own log.
 - **Before a deployment:** the script stops if less than 8 GB is free.
-- **Not covered:** a database volume has no size limit of its own, so a disk alert is still needed.
+- **Not covered:** a database volume has no size limit of its own, so the disk alert in part 6 is needed. Nothing in the application pauses new workspaces when the disk fills; that is your decision when the alert arrives.
 
 ## Done when
 
