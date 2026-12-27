@@ -144,7 +144,7 @@ For lost MFA, use one saved recovery code at sign-in, then set up a new authenti
 
 People get an email when someone signs in from a new browser, uses a recovery code, or replaces the codes or the authenticator. It names no place or device. Each account can start ten changes a day and gets at most ten emails a day of each kind. A browser that two accounts share counts as new at each switch, because it remembers one address.
 
-Passwords chosen in the app are compared with the leaked passwords of haveibeenpwned.com. Only the first five characters of the SHA-1 hash leave the server, over HTTPS to `api.pwnedpasswords.com`. If the list cannot be reached within two seconds, the password is accepted.
+Passwords chosen in the app are compared with the leaked passwords of haveibeenpwned.com. Only the first five characters of the SHA-1 hash leave the server, over HTTPS to `api.pwnedpasswords.com`. If the list cannot be reached within two seconds, the password is accepted. The lookup is Better Auth's own (`better-auth/plugins/haveibeenpwned`); `server/identity/leaked-password.ts` adds the time limit.
 
 For a forgotten password or exhausted recovery codes, the local administrator can use the same protected JSON input with email/password and run:
 

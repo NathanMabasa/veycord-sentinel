@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { isPasswordCompromised } from 'better-auth/plugins/haveibeenpwned'
 
 const TIMEOUT_MS = 2_000
 
@@ -8,11 +8,10 @@ const TIMEOUT_MS = 2_000
  * be reached the password is accepted: a service outside our control must never stop people from signing up or recovering.
  */
 export async function isLeakedPassword(password: string): Promise<boolean> {
-  const hash = createHash('sha1').update(password).digest('hex').toUpperCase()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  // The library sets no time limit of its own.
+  const tooSlow = new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), TIMEOUT_MS) })
   try {
-    const response = await fetch(`https://api.pwnedpasswords.com/range/${hash.slice(0, 5)}`, { headers: { 'Add-Padding': 'true', 'User-Agent': 'veycord-sentinel' }, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) })
-    if (!response.ok) { await response.body?.cancel(); return false }
-    // Padding lines have a count of 0.
-    return (await response.text()).split('\n').some(line => { const [end, count] = line.trim().split(':'); return end === hash.slice(5) && Number(count) > 0 })
-  } catch { return false }
+    return await Promise.race([isPasswordCompromised(password), tooSlow])
+  } catch { return false } finally { clearTimeout(timer) }
 }
