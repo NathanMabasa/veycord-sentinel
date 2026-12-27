@@ -2,11 +2,13 @@ import { loadSession } from './session'
 import { plainDate } from './plain-date'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, Copy, LogOut } from 'lucide-react'
-import { PageFrame } from '../site/SitePages'
+import { ArrowLeft, ArrowRight, Copy, LogOut } from 'lucide-react'
+import Brand from '../../components/Brand'
 import { QRCodeSVG } from 'qrcode.react'
 import { AuthFrame, AuthHeading, AuthSteps, PasswordField, type AuthStep } from './AuthFrame'
-import TeamPanel from './TeamPanel'
+import TeamPanel, { ROLES } from './TeamPanel'
+import { SettingsRow, SettingsSection } from './SettingsRow'
+import { OtherBrowsersRow, PasswordRow } from './SignInRows'
 import DeleteAccount from './DeleteAccount'
 import AuthenticatorPanel from './AuthenticatorPanel'
 import { accountRequest, type Invitation } from './request'
@@ -28,28 +30,7 @@ function TurnstileChallenge({siteKey,onToken,action='signup'}:{siteKey:string;on
   return <><div className="account-turnstile" ref={container}/>{failed&&<p className="account-field-help" role="alert">The security check could not load. Allow challenges.cloudflare.com in your ad blocker or network, then reload this page.</p>}</>
 }
 const PRIVACY_TIPS=['Never send passwords, cookies or page content. Leave out names, email addresses and IP addresses unless you need them.','Give each person only the access they need, and end keys you no longer use.','Decide how long to keep events. Deleting here does not remove copies in backups or exports.','Write down who acts, and who tells affected people, if data leaks.','Know where your data is stored and who runs those services.']
-function PrivacyTips(){return <details className="account-security"><summary>Privacy checklist</summary><ul className="account-tips">{PRIVACY_TIPS.map(tip=><li key={tip}>{tip}</li>)}</ul><p>This is not legal advice. Official texts: <a href="https://inforegulator.org.za/popia/" target="_blank" rel="noreferrer">POPIA</a> and <a href="https://eur-lex.europa.eu/eli/reg/2016/679/oj" target="_blank" rel="noreferrer">GDPR</a>.</p></details>}
-/** Changing a password and ending other sessions both need a fresh authenticator code, so the code is asked for in the same form. */
-function SecurityPanel(){
-  const [code,setCode]=useState('');const [sessionsCode,setSessionsCode]=useState('');const [current,setCurrent]=useState('');const [next,setNext]=useState('');const [message,setMessage]=useState('');const [failed,setFailed]=useState(false);const [pending,setPending]=useState(false)
-  // A code works once, but the server accepts it for five minutes. A mistyped password must not cost another one.
-  const [confirmed,setConfirmed]=useState(false)
-  async function run(proof:string,action:()=>Promise<unknown>,done:string){setPending(true);setMessage('');setFailed(false);try{if(!confirmed){await accountRequest('/two-factor/verify-totp',{code:proof,trustDevice:false});setConfirmed(true)}await action();setConfirmed(false);setMessage(done)}catch(caught){setFailed(true);if((caught as {code?:string}).code==='FRESH_MFA_REQUIRED')setConfirmed(false);setMessage(caught instanceof Error?caught.message:'The change could not be saved. Try again.')}finally{setCode('');setSessionsCode('');setCurrent('');setNext('');setPending(false)}}
-  return <details className="account-security" id="security"><summary>Password and sign-in</summary>
-    <form onSubmit={event=>{event.preventDefault();void run(code,()=>accountRequest('/change-password',{currentPassword:current,newPassword:next,revokeOtherSessions:true}),'Password changed. Other browsers are signed out.')}}>
-      {!confirmed&&<><label htmlFor="security-code">Current authenticator code</label><input id="security-code" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,''))} inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required/></>}
-      <label htmlFor="current-password">Current password</label><input id="current-password" type="password" autoComplete="current-password" value={current} onChange={e=>setCurrent(e.target.value)} maxLength={128} required/>
-      <label htmlFor="new-password">New password</label><input id="new-password" type="password" autoComplete="new-password" value={next} onChange={e=>setNext(e.target.value)} minLength={14} maxLength={128} aria-describedby="new-password-help" required/>
-      <p id="new-password-help" className="account-field-help">At least 14 characters.</p>
-      <button disabled={pending}>{pending?'Saving…':'Change password'}</button>
-    </form>
-    <form onSubmit={event=>{event.preventDefault();void run(sessionsCode,()=>accountRequest('/revoke-other-sessions',{}),'Other browsers are signed out.')}}>
-      {!confirmed&&<><label htmlFor="sessions-code">Authenticator code, to sign out other browsers</label><input id="sessions-code" value={sessionsCode} onChange={e=>setSessionsCode(e.target.value.replace(/\D/g,''))} inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required/></>}
-      <button disabled={pending}>Sign out other sessions</button>
-    </form>
-    <p role={failed?'alert':'status'}>{message}</p>
-  </details>
-}
+function PrivacyTips(){return <SettingsRow title="Privacy checklist" help="What to think about before you send data." action="Read"><ul className="account-tips">{PRIVACY_TIPS.map(tip=><li key={tip}>{tip}</li>)}</ul><p>This is not legal advice. Official texts: <a href="https://inforegulator.org.za/popia/" target="_blank" rel="noreferrer">POPIA</a> and <a href="https://eur-lex.europa.eu/eli/reg/2016/679/oj" target="_blank" rel="noreferrer">GDPR</a>.</p></SettingsRow>}
 function InviteColleague({workspaceId,onInvited}:{workspaceId:string;onInvited:()=>void}){
   const [email,setEmail]=useState('');const [role,setRole]=useState<'admin'|'analyst'|'viewer'>('analyst');const [link,setLink]=useState('');const [message,setMessage]=useState('');const [pending,setPending]=useState(false)
   async function submit(event:FormEvent){event.preventDefault();setPending(true);setMessage('');setLink('');try{
@@ -57,7 +38,7 @@ function InviteColleague({workspaceId,onInvited}:{workspaceId:string;onInvited:(
     const result=await response.json();if(!response.ok)throw new Error(result.error?.message??'Could not create the invitation.')
     setLink(result.data.signupUrl);onInvited();setMessage(`Invitation for ${result.data.workspaceName} ends on ${plainDate(result.data.expiresAt)}. Send it only to ${email}.`)
   }catch(error){setMessage(error instanceof Error?error.message:'Could not create the invitation.')}finally{setPending(false)}}
-  return <details className="account-security"><summary>Invite a colleague</summary><p>You get a private link to send them. It works once, for seven days.</p><form onSubmit={submit}><label htmlFor="invite-email">Colleague’s email</label><input id="invite-email" type="email" maxLength={254} autoComplete="off" required value={email} onChange={event=>setEmail(event.target.value)}/><label htmlFor="invite-role">Workspace access</label><select id="invite-role" value={role} onChange={event=>setRole(event.target.value as typeof role)}><option value="viewer">Viewer (can read activity)</option><option value="analyst">Analyst (can work on cases)</option><option value="admin">Administrator (can manage access)</option></select><button className="button button-primary" disabled={pending}>{pending?'Creating invitation…':'Create invitation'}</button></form>{message&&<p role="status">{message}</p>}{link&&<><label htmlFor="invite-link">One-time invitation link</label><input id="invite-link" className="account-secret" readOnly value={link} onFocus={event=>event.currentTarget.select()}/><button type="button" className="account-link" onClick={()=>{void navigator.clipboard.writeText(link).then(()=>setMessage('Invitation link copied. Send it only to the invited colleague.')).catch(()=>setMessage('Clipboard unavailable. Select and copy the invitation link.'))}}><Copy size={16}/>Copy invitation link</button></>}</details>
+  return <SettingsRow id="invite" title="Invite a colleague" help="You get a private link to send them. It works once, for seven days." action="Invite"><form onSubmit={submit}><label htmlFor="invite-email">Colleague’s email</label><input id="invite-email" type="email" maxLength={254} autoComplete="off" required value={email} onChange={event=>setEmail(event.target.value)}/><label htmlFor="invite-role">Workspace access</label><select id="invite-role" value={role} onChange={event=>setRole(event.target.value as typeof role)}><option value="viewer">Viewer (can read activity)</option><option value="analyst">Analyst (can work on cases)</option><option value="admin">Administrator (can manage access)</option></select><button className="button button-primary" disabled={pending}>{pending?'Creating invitation…':'Create invitation'}</button></form>{message&&<p role="status">{message}</p>}{link&&<><label htmlFor="invite-link">One-time invitation link</label><input id="invite-link" className="account-secret" readOnly value={link} onFocus={event=>event.currentTarget.select()}/><button type="button" className="account-link" onClick={()=>{void navigator.clipboard.writeText(link).then(()=>setMessage('Invitation link copied. Send it only to the invited colleague.')).catch(()=>setMessage('Clipboard unavailable. Select and copy the invitation link.'))}}><Copy size={16}/>Copy invitation link</button></>}</SettingsRow>
 }
 export default function AccountPage(){
   const navigate=useNavigate()
@@ -97,6 +78,8 @@ export default function AccountPage(){
   const [code,setCode]=useState('')
   const [recovery,setRecovery]=useState(false)
   const [recovered,setRecovered]=useState(false)
+  // New recovery codes end the old ones, so the other row starts again instead of still showing a list that no longer works.
+  const [codesIssued,setCodesIssued]=useState({phone:0,codes:0})
   const [setup,setSetup]=useState<{uri:string;codes:string[]}|null>(null)
   const [saved,setSaved]=useState(false)
   const reload=useCallback(async(signal?:AbortSignal,workspaceId?:string):Promise<Session|null|undefined>=>{
@@ -130,7 +113,7 @@ export default function AccountPage(){
   function enroll(event:FormEvent){event.preventDefault();void perform(()=>startAuthenticator(password))}
   function verify(event:FormEvent){event.preventDefault();void perform(async()=>{await accountRequest(recovery?'/two-factor/verify-backup-code':'/two-factor/verify-totp',{code,trustDevice:false});// The sign-in counts as proof for five minutes, so someone who lost a phone goes straight to the place to replace it.
     if(recovery){setRecovered(true);navigate('/account#authenticator',{replace:true})}
-    await reload();setSetup(null);setSaved(false);setRecovery(false);setStage('password');if(recovery)setNotice('You are signed in. Lost your phone? Set up a new one under “Authenticator and recovery codes” now, while your code still counts.');else navigate(`/workspace${asked}`)})}
+    await reload();setSetup(null);setSaved(false);setRecovery(false);setStage('password');if(recovery)setNotice('You are signed in. Lost your phone? Set up a new one under “Authenticator” now, while your code still counts.');else navigate(`/workspace${asked}`)})}
   function copy(value:string,done:string){void navigator.clipboard.writeText(value).then(()=>setNotice(done)).catch(()=>setNotice('Copying is blocked in this browser. Select the text and copy it instead.'))}
   function accountDeleted(){clearRecentSearches();setSession(null);setSetup(null);setSaved(false);setStage('password');setEmail('');setPassword('');show('login');setNotice('Your account was deleted.')}
   function signOut(){void perform(async()=>{await accountRequest('/sign-out',{});clearRecentSearches();setSession(null);setSetup(null);setSaved(false);setStage('password');setRecovery(false);setEmail('')})}
@@ -139,14 +122,19 @@ export default function AccountPage(){
   function show(mode:'login'|'signup'){setAccountMode(mode);setInviteToken('');setInviteLink('');setVerificationPending(false);setCodeSent(false);signupPassword.current='';setCode('');setConfirmationToken('');setChoosePassword(false);setResetToken('');setResetMode(false);setRecovery(false);setError('');setNotice('')}
   // The sections arrive after the page does, so the browser cannot follow a link to one by itself.
   useEffect(()=>{const section=ready&&!loading?document.getElementById(window.location.hash.slice(1)):null;if(!section)return;if(section instanceof HTMLDetailsElement){section.open=true;section.querySelector('summary')?.focus({preventScroll:true})}section.scrollIntoView({block:'start'})},[ready,loading])
+  useEffect(()=>{if(ready)document.title='Account | Veycord Sentinel'},[ready])
   const secret=setup?new URL(setup.uri).searchParams.get('secret')??'':''
+  const workspacePicker=session&&session.workspaces.length>0&&(!session.role||session.workspaces.length>1)&&<label>{!ready&&'Workspace '}<select aria-label="Choose workspace" value={session.role?session.workspaceId??'':session.workspaceId!==null&&session.workspaces.some(item=>item.workspaceId===session.workspaceId)?session.workspaceId:''} disabled={switching} onChange={event=>{setSwitching(true);void reload(undefined,event.target.value).catch(caught=>setError(caught instanceof Error?caught.message:'Workspace selection failed.')).finally(()=>setSwitching(false))}}><option value="" disabled>Choose a workspace</option>{session.workspaces.map(item=><option key={item.workspaceId} value={item.workspaceId}>{item.workspaceName} · {item.role}</option>)}</select></label>
+  const signOutButton=<button type="button" onClick={signOut} disabled={pending}><LogOut size={17}/>Sign out</button>
+  const authenticatorRows=<><AuthenticatorPanel key={`phone-${codesIssued.codes}`} request={accountRequest} verified={recovered} onIssued={()=>setCodesIssued(now=>({...now,phone:now.phone+1}))}/><AuthenticatorPanel key={`codes-${codesIssued.phone}`} request={accountRequest} verified={recovered} onIssued={()=>setCodesIssued(now=>({...now,codes:now.codes+1}))} onlyCodes/></>
+  const deleteRow=<DeleteAccount request={accountRequest} onDeleted={accountDeleted}/>
   const content=<>
     {loading?<p role="status">Checking account access…</p>:<>
       {error&&<div className="account-message account-message--error" role="alert">{error}</div>}
       {notice&&<p className="account-message" role="status">{notice}</p>}
       {confirmationToken&&<section className="account-panel">{choosePassword?<><AuthHeading key="choose-password" lead="Choose your password." rest="Then sign in."/><p>{invitation?<>{invitation.invitedBy?<><strong>{invitation.invitedBy}</strong> invited you</>:'You were invited'} to join <strong>{invitation.workspace}</strong>. The administrators of that workspace can see what you do in it.</>:'You were invited to a workspace.'} Set the password you will use with this email address.</p></>:<><AuthHeading lead="Confirm your email." rest="Then sign in."/><p>Press the button to confirm that you can receive email at this address. Email security scanners cannot confirm it just by opening the link.</p></>}<form onSubmit={confirmEmail}>{choosePassword&&<><label htmlFor="confirm-password">Create a password</label><PasswordField id="confirm-password" minLength={14} autoComplete="new-password" describedBy="confirm-password-help" value={password} onChange={setPassword}/><p id="confirm-password-help" className="account-field-help">At least 14 characters. A short phrase of unrelated words works well.</p></>}<button className="button button-primary" disabled={pending}>{pending?'Confirming…':choosePassword?'Set password and confirm':'Confirm email'}<ArrowRight size={17}/></button></form>{choosePassword&&<p className="auth-switch">Not expecting this? <button type="button" disabled={pending} onClick={declineInvitation}>{authConfig?.openSignup?'Decline and create my own workspace':'Decline this invitation'}</button></p>}<p className="auth-switch">Link not working? <button type="button" onClick={()=>{show('signup');setVerificationPending('resend')}}>Send a new link</button>, <button type="button" onClick={()=>show('signup')}>Sign up again</button> or <button type="button" onClick={()=>show('login')}>sign in</button></p></section>}
       {disabled?<section className="account-panel"><AuthHeading lead="This installation has no accounts yet."/><p>The person who installed Veycord can create the first account from the server.</p><p><a className="button button-primary" href="https://github.com/NathanMabasa/veycord-sentinel/blob/main/docs/IDENTITY.md">Read the account setup guide</a></p></section>:!confirmationToken&&<>
-        {session&&<div className="account-toolbar"><div><strong>{session.name}</strong><span>{session.email}{session.role?` · ${session.role}`:''}</span></div>{session.workspaces.length>0&&(!session.role||session.workspaces.length>1)&&<label>Workspace <select aria-label="Choose workspace" value={session.role?session.workspaceId??'':session.workspaceId!==null&&session.workspaces.some(item=>item.workspaceId===session.workspaceId)?session.workspaceId:''} disabled={switching} onChange={event=>{setSwitching(true);void reload(undefined,event.target.value).catch(caught=>setError(caught instanceof Error?caught.message:'Workspace selection failed.')).finally(()=>setSwitching(false))}}><option value="" disabled>Choose a workspace</option>{session.workspaces.map(item=><option key={item.workspaceId} value={item.workspaceId}>{item.workspaceName} · {item.role}</option>)}</select></label>}<button type="button" onClick={signOut} disabled={pending}><LogOut size={17}/>Sign out</button></div>}
+        {session&&!ready&&<div className="account-toolbar"><div><strong>{session.name}</strong><span>{session.email}</span></div>{workspacePicker}{signOutButton}</div>}
         {!session&&stage==='password'&&<section className="account-panel auth-panel">
             {inviteToken?<>
               <AuthHeading lead="Join your workspace." rest="This invitation works once, for one email address."/>
@@ -208,12 +196,25 @@ export default function AccountPage(){
           <form onSubmit={verify}><label htmlFor="enroll-code">Current authenticator code</label><input id="enroll-code" className="auth-code" value={code} onChange={e=>setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required/><button className="button button-primary" disabled={pending||(Boolean(setup)&&!saved)}>{pending?'Verifying…':'Verify authenticator'}</button></form></>}
         </section>}
         {session?.mfa&&!session.role&&<section className="account-panel"><AuthHeading lead="No workspace yet." rest="Your account is verified."/><p>Ask the installation administrator to assign a workspace role, then sign in again.</p></section>}
-        {ready&&session?.role&&<><Link className="button button-primary account-workspace-link" to="/workspace">Open workspace <ArrowRight size={16}/></Link><p id="connections"><Link className="button" to="/workspace#sources">Connected apps and keys</Link></p>{session.role==='admin'&&session.workspaceId&&<div id="team"><TeamPanel key={`team-${session.workspaceId}`} workspaceId={session.workspaceId!} refresh={teamRefresh}/><InviteColleague key={`invite-${session.workspaceId}`} workspaceId={session.workspaceId!} onInvited={()=>setTeamRefresh(value=>value+1)}/></div>}<SecurityPanel/></>}
-        {session?.mfa&&<AuthenticatorPanel request={accountRequest} verified={recovered}/>}
-        {ready&&<PrivacyTips/>}
-        {session?.mfa&&<DeleteAccount request={accountRequest} onDeleted={accountDeleted}/>}
+        {ready&&session?.role&&<>
+          <SettingsSection id="you" title="You">
+            <dl className="account-details">
+              <div><dt>Name</dt><dd>{session.name}</dd></div>
+              <div><dt>Email</dt><dd>{session.email}</dd></div>
+              <div><dt>Workspace</dt><dd>{session.workspaces.length>1?workspacePicker:session.workspaces.find(item=>item.workspaceId===session.workspaceId)?.workspaceName}</dd></div>
+              <div><dt>Role</dt><dd>{ROLES[session.role]}</dd></div>
+              <div id="connections"><dt>Apps</dt><dd><Link to="/workspace#sources">Connected apps and keys</Link></dd></div>
+            </dl>
+            {signOutButton}
+          </SettingsSection>
+          {session.role==='admin'&&session.workspaceId&&<SettingsSection id="team" title="Team"><TeamPanel key={`team-${session.workspaceId}`} workspaceId={session.workspaceId} refresh={teamRefresh}><InviteColleague key={`invite-${session.workspaceId}`} workspaceId={session.workspaceId} onInvited={()=>setTeamRefresh(value=>value+1)}/></TeamPanel></SettingsSection>}
+          <SettingsSection id="sign-in" title="Sign-in and security"><PasswordRow/><OtherBrowsersRow/>{authenticatorRows}</SettingsSection>
+          <SettingsSection id="privacy" title="Privacy"><PrivacyTips/></SettingsSection>
+          <SettingsSection id="delete" title="Delete account">{deleteRow}</SettingsSection>
+        </>}
+        {session?.mfa&&!ready&&<>{authenticatorRows}{deleteRow}</>}
       </>}
     </>}
   </>
-  return ready?<PageFrame compact eyebrow="Account" title="Account">{content}</PageFrame>:<AuthFrame step={step}>{content}</AuthFrame>
+  return ready?<main className="account-home"><header><Brand/><Link to="/workspace" className="account-home__back"><ArrowLeft size={16} aria-hidden="true"/>Back to dashboard</Link></header><div className="account-home__page"><h1>Account</h1>{content}</div></main>:<AuthFrame step={step}>{content}</AuthFrame>
 }

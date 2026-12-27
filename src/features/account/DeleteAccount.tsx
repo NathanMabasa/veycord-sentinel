@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { SettingsRow } from './SettingsRow'
 
 type Workspace = { workspaceId: string; name: string; deletes: boolean; members: number; events: number; cases: number }
 type Request = (path: string, body: Record<string, unknown>, timeout?: number) => Promise<unknown>
@@ -40,7 +41,7 @@ export default function DeleteAccount({ request, onDeleted }: { request: Request
     })
   }
 
-  return <details className="account-security account-delete"><summary>Delete my account</summary>
+  return <SettingsRow className="account-delete" title="Delete my account" help="You see exactly what goes before anything is deleted." action="Delete">
     <p>This removes your account for good, with every workspace that only you use. A workspace that other people use stays with them.</p>
     {error && <p className="account-message account-message--error" role="alert">{error}</p>}
     {!plan ? <form onSubmit={preview}>
@@ -63,5 +64,5 @@ export default function DeleteAccount({ request, onDeleted }: { request: Request
       <button className="account-delete-button" disabled={pending || !sure}>{pending ? 'Deleting…' : 'Delete my account'}</button>
       <button type="button" className="account-link" disabled={pending} onClick={startAgain}>Keep my account</button>
     </form>}
-  </details>
+  </SettingsRow>
 }

@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
+import { SettingsRow } from './SettingsRow'
 
 type Request = (path: string, body: Record<string, unknown>) => Promise<unknown>
 type Change = { uri: string; change: string }
 
-/** The old authenticator keeps working until the new one has shown a right code, so a change left halfway locks nobody out. */
-export default function AuthenticatorPanel({ request, verified }: { request: Request; verified: boolean }) {
+/** Two rows share these steps: a new authenticator, which also brings new codes, or only new recovery codes.
+    The old authenticator keeps working until the new one has shown a right code, so a change left halfway locks nobody out. */
+export default function AuthenticatorPanel({ request, verified, onIssued, onlyCodes = false }: { request: Request; verified: boolean; onIssued: () => void; onlyCodes?: boolean }) {
   const [code, setCode] = useState('')
   const [password, setPassword] = useState('')
   const [newCode, setNewCode] = useState('')
@@ -27,9 +29,8 @@ export default function AuthenticatorPanel({ request, verified }: { request: Req
       setError(code && code !== 'AUTH_UNAVAILABLE' && caught instanceof Error ? caught.message : unanswered)
     } finally { setPending(false); setCode(''); setPassword(''); setNewCode('') }
   }
-  function begin(event: FormEvent<HTMLFormElement>) {
+  function begin(event: FormEvent) {
     event.preventDefault()
-    const onlyCodes = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'codes'
     void run(async () => {
       const typed = code.trim()
       if (!confirmed && typed) {
@@ -38,7 +39,7 @@ export default function AuthenticatorPanel({ request, verified }: { request: Req
       }
       if (onlyCodes) {
         const { data } = await request('/recovery-codes', { password }) as { data: { codes: string[] } }
-        setCodes(data.codes); setMessage('You have new recovery codes. The old ones no longer work.')
+        setCodes(data.codes); onIssued(); setMessage('You have new recovery codes. The old ones no longer work.')
       } else setChange((await request('/authenticator/start', { password }) as { data: Change }).data)
     }, onlyCodes ? 'We did not get a clear answer, so your old recovery codes may have ended. Try again, and leave the code empty.' : 'We did not get a clear answer. Your authenticator was not changed. Try again, and leave the code empty.')
   }
@@ -47,11 +48,12 @@ export default function AuthenticatorPanel({ request, verified }: { request: Req
     if (!change) return
     void run(async () => {
       const { data } = await request('/authenticator/confirm', { change: change.change, code: newCode }) as { data: { codes: string[] } }
-      setChange(null); setCodes(data.codes); setMessage('Your new authenticator is in use. The old one no longer works, and other browsers are signed out.')
+      setChange(null); setCodes(data.codes); onIssued(); setMessage('Your new authenticator is in use. The old one no longer works, and other browsers are signed out.')
     }, 'We did not get a clear answer, so the change may have been saved. Keep both entries in your app. Reload this page, get new recovery codes, and try the new entry first at your next sign-in.')
   }
 
-  return <details className="account-security" id="authenticator"><summary>Authenticator and recovery codes</summary>
+  const row = onlyCodes ? 'recovery-codes' : 'authenticator'
+  return <SettingsRow id={row} title={onlyCodes ? 'Recovery codes' : 'Authenticator'} help={onlyCodes ? 'They let you in if you lose your phone.' : 'New phone? Move your sign-in codes to it.'} action={onlyCodes ? 'Get new codes' : 'Replace'}>
     {message && <p role="status">{message}</p>}
     {error && <p className="account-message account-message--error" role="alert">{error}</p>}
     {codes ? <>
@@ -59,7 +61,7 @@ export default function AuthenticatorPanel({ request, verified }: { request: Req
       <p>They let you in if you lose your phone. You will not see them again.</p>
       <ul className="account-recovery">{codes.map(item => <li key={item}><code>{item}</code></li>)}</ul>
       <label className="account-check"><input type="checkbox" checked={saved} onChange={event => setSaved(event.target.checked)}/><span>I have saved these recovery codes privately</span></label>
-      <button type="button" disabled={!saved} onClick={() => { setCodes(null); setSaved(false); setMessage('') }}>Done</button>
+      <button type="button" className="button button-primary" disabled={!saved} onClick={() => { setCodes(null); setSaved(false); setMessage('') }}>Done</button>
     </> : change ? <form onSubmit={finish}>
       <h3>Add Veycord to your new phone</h3>
       <div className="auth-qr"><QRCodeSVG value={change.uri} size={176} marginSize={3} title="New authenticator setup code"/><p>Scan this in your authenticator app. On that phone now? <a href={change.uri}>Open it in your app</a>.</p></div>
@@ -71,14 +73,13 @@ export default function AuthenticatorPanel({ request, verified }: { request: Req
       <button type="button" className="account-link" disabled={pending} onClick={() => { setChange(null); setError('') }}>Keep the old one</button>
       <p className="account-field-help">Your old authenticator works until this code is accepted.</p>
     </form> : <form onSubmit={begin}>
-      <p>New phone, or lost codes? Replace them here.</p>
-      {!confirmed && <><label htmlFor="authenticator-proof">Authenticator code or recovery code</label>
-        <input id="authenticator-proof" value={code} onChange={event => setCode(event.target.value)} maxLength={11} autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} aria-describedby="authenticator-proof-help"/>
-        <p id="authenticator-proof-help" className="account-field-help">Leave this empty if you entered a code in the last five minutes.</p></>}
-      <label htmlFor="authenticator-password">Password</label>
-      <input id="authenticator-password" type="password" autoComplete="current-password" maxLength={128} value={password} onChange={event => setPassword(event.target.value)} required/>
-      <button value="authenticator" disabled={pending}>{pending ? 'Checking…' : 'Replace authenticator'}</button>
-      <button value="codes" disabled={pending}>Get new recovery codes</button>
+      <p>{onlyCodes ? 'Your old codes stop working when you get new ones.' : 'You also get new recovery codes. Other browsers are signed out.'}</p>
+      {!confirmed && <><label htmlFor={`${row}-proof`}>Authenticator code or recovery code</label>
+        <input id={`${row}-proof`} value={code} onChange={event => setCode(event.target.value)} maxLength={11} autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} aria-describedby={`${row}-proof-help`}/>
+        <p id={`${row}-proof-help`} className="account-field-help">Leave this empty if you entered a code in the last five minutes.</p></>}
+      <label htmlFor={`${row}-password`}>Password</label>
+      <input id={`${row}-password`} type="password" autoComplete="current-password" maxLength={128} value={password} onChange={event => setPassword(event.target.value)} required/>
+      <button className="button button-primary" disabled={pending}>{pending ? 'Checking…' : onlyCodes ? 'Get new recovery codes' : 'Replace authenticator'}</button>
     </form>}
-  </details>
+  </SettingsRow>
 }

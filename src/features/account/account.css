@@ -1,7 +1,7 @@
 /* Sign-in, sign-up and authenticator steps follow the public site: flat near-black panels, hairlines,
    one orange accent and pill buttons. Colours match DESIGN.md "Public website direction". */
 .account-panel, .account-security { box-sizing: border-box; max-width: 620px; }
-.account-panel + .account-panel, .account-panel + .account-security, .account-security + .account-panel, .account-security + .account-security { margin-top: 24px; }
+.account-panel + .account-panel, .account-panel + .account-security { margin-top: 24px; }
 .account-panel form:last-child { margin-bottom: 0; }
 .account-panel {
   padding: clamp(22px, 3vw, 32px);
@@ -46,8 +46,8 @@
 .account-panel button.button-primary, .account-security button.button-primary { margin-top: 8px; border-color: #ff6a00; background: #ff6a00; color: #08090c; }
 .account-panel button.button-primary:hover, .account-security button.button-primary:hover { border-color: #ff7f24; background: #ff7f24; }
 .account-panel button:disabled, .account-security button:disabled { cursor: wait; opacity: .55; }
-.account-panel summary, .account-security summary { min-height: 44px; padding: 12px 0; color: #f4f5f7; cursor: pointer; font-size: 14px; font-weight: 600; }
-.account-panel details { margin-top: 14px; border-top: 1px solid #1e2229; }
+.account-panel summary { min-height: 44px; padding: 12px 0; color: #f4f5f7; cursor: pointer; font-size: 14px; font-weight: 600; }
+.account-panel details:not(.account-security) { margin-top: 14px; border-top: 1px solid #1e2229; }
 .account-invite-entry { margin-top: 22px; padding-top: 16px; border-top: 1px solid #1e2229; }
 .account-invite-entry > p { margin: 0; color: #f4f5f7; font-size: 14px; font-weight: 600; }
 .account-panel .account-invite-entry form { margin: 12px 0 0; }
@@ -86,7 +86,20 @@
 .account-security .account-check { margin-bottom: 8px; }
 .account-turnstile:not(:empty) { margin: 10px 0 4px; }
 .account-check input { width: 18px; height: 18px; flex: 0 0 18px; margin: 2px 0; accent-color: #ff6a00; }
-.account-security { padding: 8px clamp(22px, 3vw, 32px); border: 1px solid #1e2229; border-radius: 14px; background: #0e1014; }
+/* One setting: what it is, what it is for, and a word that says what opening it does. */
+.account-security { border-bottom: 1px solid #1e2229; }
+.account-security > summary { display: flex; align-items: center; justify-content: space-between; gap: 6px 20px; min-height: 44px; padding: 14px 0; cursor: pointer; list-style: none; font-size: 15px; font-weight: 400; }
+.account-security > summary::-webkit-details-marker { display: none; }
+.account-security > summary > span:first-child { min-width: 0; }
+.account-security > summary strong { display: block; color: #f4f5f7; font-weight: 600; }
+.account-security > summary small { display: block; margin-top: 2px; color: #a3a9b4; font-size: 14px; line-height: 1.5; }
+.account-security__open { flex: 0 0 auto; color: #ff9a55; font-size: 14px; font-weight: 600; }
+.account-security > summary:hover .account-security__open { text-decoration: underline; text-underline-offset: 4px; }
+.account-security[open] > summary .account-security__open > span:first-child, .account-security:not([open]) > summary .account-security__open > span:last-child { display: none; }
+.account-security__body { max-width: 460px; padding-bottom: 22px; }
+.account-security__body > form:first-child { margin-top: 4px; }
+.account-security__body > form:last-child { margin-bottom: 0; }
+.account-security__body > p[role]:empty { margin: 0; }
 .account-delete ul { margin: 0 0 8px; padding-left: 20px; color: #a3a9b4; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 .account-delete h3 { margin: 0; font-size: 16px; }
 .account-delete strong { color: #f4f5f7; }
@@ -158,13 +171,13 @@
 .auth-steps li.is-done { color: #a3a9b4; }
 .auth-steps li.is-done > span { border-color: #2b3039; background: #14171c; color: #a3a9b4; }
 .auth-password { position: relative; margin-bottom: 8px; }
-.account-panel .auth-password input:not([type=checkbox]) { margin-bottom: 0; padding-right: 52px; }
-.account-panel .auth-password__toggle {
+.account-panel .auth-password input:not([type=checkbox]), .account-security .auth-password input:not([type=checkbox]) { margin-bottom: 0; padding-right: 52px; }
+.account-panel .auth-password__toggle, .account-security .auth-password__toggle {
   position: absolute; top: 50%; right: 6px; transform: translateY(-50%);
   width: 40px; min-height: 40px; height: 40px; padding: 0; border: 0; border-radius: 999px;
   background: transparent; color: #848b97;
 }
-.account-panel .auth-password__toggle:hover { background: #14171c; color: #f4f5f7; }
+.account-panel .auth-password__toggle:hover, .account-security .auth-password__toggle:hover { background: #14171c; color: #f4f5f7; }
 .account-panel input.auth-code { font-family: var(--mono, ui-monospace, monospace); font-size: 24px; letter-spacing: .35em; text-align: center; }
 
 /* One full-height page: the form on the left, the dot picture on the right. */
@@ -229,11 +242,59 @@
 .team .team__actions .button { min-height: 44px; margin: 0; }
 .connection-guides{display:flex;flex-wrap:wrap;gap:0 1.5rem;margin:1rem 0 0}
 .account-tips{margin:0;padding-left:20px;color:#a3a9b4;font-size:14px;line-height:1.7}
-.account-security a{color:#ff7f24}
-#team{display:grid;gap:24px;margin:24px 0;scroll-margin-top:24px}
-#team > *{margin-top:0}
+.account-security a{color:#ff7f24;text-decoration:underline;text-underline-offset:3px}
 .account-ended summary { min-height: 44px; padding: 12px 0; }
 .workspace-app .integration-center { max-width: none; }
 .workspace-app .integration-center { border-radius: 4px; background: transparent; }
 .workspace-app .integration-center :is(.button, .account-subheading button, .source-create, .source-secret, .integration-center__links button) { border-radius: 3px; }
 .account-panel p.connection-guides a { display: inline-flex; min-height: 44px; align-items: center; }
+
+/* The signed-in account page looks like the dashboard it belongs to: flat, square buttons, hairlines. */
+.account-home { min-height: 100vh; background: #090f17; color: #f4f6f8; font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 15px; line-height: 1.5; }
+.account-home > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 66px; padding: 0 clamp(16px, 4vw, 58px); border-bottom: 1px solid #263342; background: #080d14; }
+.account-home .brand-logo { width: 150px; height: 40px; object-fit: contain; }
+.account-home__back { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: #c6cfdb; font-size: 14px; font-weight: 600; }
+.account-home__back:hover { color: #fff; }
+.account-home__page { box-sizing: border-box; max-width: 1040px; margin: 0 auto; padding: 44px clamp(16px, 4vw, 40px) 88px; }
+.account-home h1 { margin: 0 0 32px; font-size: 32px; font-weight: 600; line-height: 1.2; letter-spacing: -.03em; }
+.account-section { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 12px 40px; padding: 30px 0 34px; border-top: 1px solid #2a394b; scroll-margin-top: 16px; }
+.account-section > h2 { margin: 0; padding-top: 14px; color: #f1f4f8; font-size: 16px; font-weight: 600; line-height: 1.5; }
+.account-section > div > button { margin-top: 18px; }
+.account-details { margin: 0; }
+.account-details > div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 4px 16px; align-items: center; min-height: 48px; border-bottom: 1px solid #1d2937; }
+.account-details dt { color: #95a3b4; font-size: 14px; }
+.account-details dd { margin: 0; overflow-wrap: anywhere; }
+.account-details a { display: inline-flex; align-items: center; min-height: 44px; color: #ffa05c; font-weight: 600; }
+.account-details a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.account-details select { width: 100%; max-width: 360px; min-height: 44px; margin: 6px 0; padding: 0 12px; border: 1px solid #354355; border-radius: 3px; background: #080d14; color: #f1f4f8; font: inherit; font-size: 16px; }
+.account-home .account-panel { max-width: none; padding: 0; border: 0; background: none; }
+.account-home .account-security { max-width: none; border-color: #1d2937; }
+.account-home .account-section button { border-radius: 3px; }
+.account-home .account-section > div > button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 16px; border: 1px solid #354355; background: transparent; color: #f1f4f8; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.account-home .account-section > div > button:hover { background: #0d151f; }
+.account-home .account-section button.button { justify-self: start; }
+.account-home :is(.account-panel, .account-security) :is(input:not([type=checkbox]), select) { border-color: #354355; border-radius: 3px; background: #080d14; }
+.account-home .account-message { margin: 0 0 28px; border-radius: 3px; }
+.account-home .account-recovery { border-radius: 3px; }
+.account-home :focus-visible { outline: 2px solid #ff984d; outline-offset: 3px; }
+.account-home .team__list { margin: 0; }
+.account-home .team__list li { padding: 14px 0; border: 0; border-bottom: 1px solid #1d2937; }
+.account-home .team__list form { flex: 1 0 100%; max-width: 460px; margin: 6px 0 8px; }
+.account-home .team__list form p { margin: 0; color: #f1f4f8; }
+.account-home .team h3 { margin: 26px 0 4px; font-size: 15px; font-weight: 600; }
+.account-home .team > p[role=status]:empty { margin: 0; }
+.account-delete .account-security__open { color: #ffb4ad; }
+.account-home .account-section .team__actions { display: flex; }
+.account-home .account-security form > button { justify-self: start; }
+.account-home .account-section > div > .account-security:last-child, .account-home .team > .account-security:last-child { border-bottom: 0; }
+.account-home .account-section > div > .account-security:last-child > summary { padding-bottom: 0; }
+.account-home .account-security p { margin: 0 0 14px; font-size: 14px; }
+.account-home .account-security form { margin: 6px 0 16px; }
+.account-home .account-security .account-field-help { margin: -8px 0 8px; }
+@media (max-width: 760px) {
+  .account-home__page { padding-top: 28px; }
+  .account-home h1 { margin-bottom: 20px; font-size: 28px; }
+  .account-section { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 22px 0 28px; }
+  .account-section > h2 { padding-top: 0; font-size: 18px; }
+}
+@media (max-width: 420px) { .account-details > div { grid-template-columns: 92px minmax(0, 1fr); } }
