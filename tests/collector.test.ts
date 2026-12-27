@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { COLLECTOR_BODY_READS, COLLECTOR_CONCURRENCY, WORKSPACE_CONCURRENCY, FAILED_TOKENS_PER_NETWORK, FAILED_TOKENS_PER_WIDE_NETWORK, createCollectorApi, type CollectorOptions, type CollectorStore } from '../server/collector-api.js'
+import { COLLECTOR_BODY_READS, KEY_SHARE, WORKSPACE_BODY_READS, COLLECTOR_CONCURRENCY, WORKSPACE_CONCURRENCY, FAILED_TOKENS_PER_NETWORK, FAILED_TOKENS_PER_WIDE_NETWORK, createCollectorApi, type CollectorOptions, type CollectorStore } from '../server/collector-api.js'
 import { newCollectorToken, collectorTokenHash, CollectorDeniedError } from '../server/collector-contract.js'
 
 const event = { eventId:'test-1',timestamp:'2026-11-02T10:00:00Z',source:'linux-auth',host:'lab-01',event:'Synthetic login',severity:'low' }
@@ -31,6 +31,23 @@ test('collector accepts canonical JSON only, returns no-store metadata and does 
   }
   const r=await f.send();assert.equal(r.headers.get('cache-control'),'no-store');assert.equal(r.headers.get('x-content-type-options'),'nosniff')
   assert.equal(f.ingested(),2)
+})
+
+test('the key names the app, and a refusal says what to change without repeating what was sent',async()=>{
+  const stored:{source:string;host:string}[]=[]
+  const f=fixture({ingestFromCollector:async(_hash,events)=>{stored.push(...events);return {accepted:1,duplicates:0,findings:0}}})
+  const post=async(body:unknown)=>{const r=await f.send('/events',{body:JSON.stringify(body)});return [r.status,(await r.json() as {error?:{message:string}}).error?.message??''] as const}
+  const {source:_source,host:_host,...bare}=event
+  assert.equal((await post({events:[bare]}))[0],202);assert.deepEqual([stored[0].source,stored[0].host],['linux-auth','linux-auth'])
+  assert.equal((await post({events:[event]}))[0],202);assert.equal(stored[1].host,'lab-01','what an app does send is kept')
+  const [status,message]=await post({events:[bare,{...event,source:'SECRET-VALUE'}]})
+  assert.equal(status,403);assert.match(message,/"linux-auth"/);assert.doesNotMatch(message,/SECRET-VALUE/)
+  assert.equal(stored.length,2,'a wrong name stores nothing, not even the events before it')
+  for(const [change,expected] of [[{severity:'SECRET-VALUE'},/^Event 2: severity must be low, medium or high$/],[{timestamp:'SECRET-VALUE'},/^Event 2: timestamp/],[{eventId:undefined},/^Event 2: eventId is required/],[{srcIp:'SECRET-VALUE'},/^Event 2: srcIp/],[{attributes:{a:{b:'SECRET-VALUE'}}},/^Event 2: attributes/],['SECRET-VALUE',/^Event 2 must be an object$/],[{'SECRET-VALUE':1},/^Event 2 has a field Veycord does not know/],[{source:5},/^Event 2: source/]] as const){
+    const [code,text]=await post({events:[bare,typeof change==='string'?change:{...bare,...change}]})
+    assert.equal(code,400);assert.match(text,expected);assert.doesNotMatch(text,/SECRET-VALUE/)
+  }
+  assert.match((await post([bare]))[1],/only one field, "events"/);assert.match((await post({events:[]}))[1],/between 1 and 100/)
 })
 
 test('collector rejects operator/session/query credentials, malformed bodies and compressed payloads',async()=>{
@@ -79,6 +96,39 @@ test('collector concurrency is bounded per workspace and capacity is released wh
   assert.equal((await f.send()).status,401)
 })
 
+test('apps that send at the same moment wait their turn, and no key or workspace can shut out the rest',async()=>{
+  let running=0,most=0
+  const workspaceOf=new Map<string,string>()
+  const f=fixture({
+    resolveCollectorWorkspace:async hash=>{await new Promise(r=>setTimeout(r,2));return workspaceOf.get(hash)??null},
+    ingestFromCollector:async()=>{most=Math.max(most,++running);await new Promise(r=>setTimeout(r,10));running--;return {accepted:1,duplicates:0,findings:0}},
+  })
+  const key=(workspace:number)=>{const token=newCollectorToken();workspaceOf.set(collectorTokenHash(token),`00000000-0000-4000-8000-00000000000${workspace}`);return token}
+  const as=(token:string,init:RequestInit={})=>Promise.resolve(f.send('/events',{...init,headers:{authorization:`Bearer ${token}`}}))
+  const apps=[key(1),key(1),key(1)]
+  const together=await Promise.all(apps.flatMap(app=>[as(app),as(app),as(app)]))
+  assert.deepEqual(together.map(r=>r.status),Array(9).fill(202))
+  assert.equal(most,WORKSPACE_CONCURRENCY,'one workspace still uses one place at a time')
+  const flood=Promise.all(Array.from({length:40},()=>as(apps[0])))
+  assert.equal((await as(apps[1])).status,202,'a flood from one app does not refuse the others beside it')
+  assert.ok((await flood).filter(r=>r.status===503).length>=40-KEY_SHARE*2,'the line is bounded')
+  const many=Array.from({length:12},()=>key(2)),other=key(3)
+  for(const token of many)assert.equal((await as(token)).status,202)
+  const greedy=Promise.all(many.flatMap(token=>Array.from({length:12},()=>as(token))))
+  for(let i=0;i<5;i++)assert.equal((await as(other)).status,202,'a workspace with many keys does not refuse another workspace')
+  await greedy
+  const never=()=>as(apps[0],{body:new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode('{"events":['))}}),duplex:'half'} as RequestInit)
+  const reading=()=>stalled.filter(r=>r.status===408).length
+  const slow=[never(),never(),never(),never()]
+  await new Promise(r=>setTimeout(r,30))
+  assert.equal((await as(apps[1])).status,202,'a key that never finishes sending does not hold up the others')
+  let stalled=await Promise.all(slow)
+  assert.equal(reading(),2,'one key holds two places at most')
+  const third=key(1);assert.equal((await as(third)).status,202)
+  stalled=await Promise.all([...apps,third].flatMap(app=>[1,2].map(()=>as(app,{body:new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode('{'))}}),duplex:'half'} as RequestInit))))
+  assert.equal(reading(),WORKSPACE_BODY_READS,'and one workspace three')
+})
+
 test('unauthenticated workspace lookups share the global receiver cap and release it after the lookup',async()=>{
   let release!:()=>void
   const pending=new Promise<void>(r=>{release=r})
@@ -91,13 +141,13 @@ test('unauthenticated workspace lookups share the global receiver cap and releas
   assert.equal((await f.send()).status,401)
 })
 
-test('a stalled collector body is cut off after three seconds and frees its workspace slot',async()=>{
+test('a stalled collector body is cut off after three seconds and holds up nobody',async()=>{
   const f=fixture()
   const stalled=()=>f.send('/events',{body:new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode('{"events":['))}}),duplex:'half'} as RequestInit)
   const started=Date.now()
   const first=stalled()
   await new Promise(r=>setImmediate(r))
-  assert.equal((await f.send()).status,503,'the stalled body holds the workspace slot')
+  assert.equal((await f.send()).status,202,'the workspace keeps receiving meanwhile')
   assert.equal((await first).status,408)
   assert.ok(Date.now()-started<4_500)
   assert.equal((await f.send()).status,202)

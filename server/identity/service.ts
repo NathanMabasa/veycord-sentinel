@@ -3,14 +3,16 @@ import { consumeWorkspaceBudget, type WorkspaceBudgetKind } from '../workspace-b
 import { IDENTITY_SCHEMA_VERSION } from './schema-version.js'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { identityPoolOptions, type IdentityConfig } from './config.js'
-import { makeIdentity, type IdentityOptions } from './options.js'
+import { makeIdentity, SESSION_HOURS, SESSION_IDLE, type IdentityOptions } from './options.js'
 import { createVerificationMailer } from './email.js'
 import { verifySignupChallenge } from './turnstile.js'
 import { budgetBuckets, clientNetworks, type Budget } from './request-budget.js'
 import { TERMS_VERSION } from './terms.js'
 import { hashSignupCode, sendSignupCode } from './signup-code.js'
 import { deleteOwnAccount, DeletionOutcomeUnknown, deletionRefusal, previewOwnDeletion } from './account-deletion.js'
-import { claimPasswordAttempt, knownBrowserCookie, purgePasswordFailures, returnPasswordAttempt, signedInBucket, signInBucket } from './password-limit.js'
+import { claimPasswordAttempt, knownBrowserCookie, purgePasswordFailures, returnPasswordAttempt, signedInBucket, signInBucket, signInChangeBucket } from './password-limit.js'
+import { finishAuthenticatorChange, replaceRecoveryCodes, startAuthenticatorChange } from './authenticator.js'
+import { isLeakedPassword } from './leaked-password.js'
 import type { CountryOf } from '../geo/country-lookup.js'
 import { parseBugReport } from './bug-report.js'
 import type { FindingEmail, UptimeEmail } from '../data-model.js'
@@ -26,7 +28,7 @@ const CASE_ITEM = /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 const ENDPOINT_PROCESSES = /^\/endpoints\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/processes$/i
 const FINDING_ITEM = /^\/findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const BODY_TIMEOUT_MS = 5000
-const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/request-password-reset','/reset-password','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions','/delete-account/preview','/delete-account'])
+const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/request-password-reset','/reset-password','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions','/recovery-codes','/authenticator/start','/authenticator/confirm','/delete-account/preview','/delete-account'])
 export type WorkspaceRole = 'admin' | 'analyst' | 'viewer'
 const CONFIRMATION_INVALID='This confirmation link is invalid or expired. Ask for a new link, or sign in if you already confirmed your email.'
 const CODE_INVALID='That code was not accepted. Use the newest code we sent, in the browser you signed up with. Codes stop working after 15 minutes or five wrong tries. If you already confirmed your email, sign in.'
@@ -46,6 +48,7 @@ export function signupNonce(request:Request,origin:string){
 export function identityError(status: number, code: string, message: string) {
   return Response.json({ error: { code, message } }, { status, headers: { 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer' } })
 }
+const passwordLeaked=()=>identityError(400,'PASSWORD_LEAKED','This password is in a list of passwords leaked from other websites, so others may guess it. Choose a different one.')
 export async function createIdentityService(config: IdentityConfig, options: { countryOf?: CountryOf } = {}) {
   const pool = new Pool(identityPoolOptions(config.database, config.local)); pool.on('error', () => {})
   // A connection in use has no other listener, and an unhandled error there would stop the whole process.
@@ -92,7 +95,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
       // The table holds 10,000 sessions for everyone. Ended ones, and more than 20 for one person, would otherwise
       // fill it and lock everybody out. Sessions that passed the authenticator are kept first.
       await pool.query(`DELETE FROM sentinel_identity.session WHERE id IN (SELECT id FROM (
-        SELECT id, "expiresAt"<now() OR "lastActiveAt"<now()-interval '30 minutes' OR "createdAt"<now()-interval '8 hours' AS ended,
+        SELECT id, "expiresAt"<now() OR "lastActiveAt"<now()-interval '${SESSION_IDLE}' OR "createdAt"<now()-interval '${SESSION_HOURS} hours' AS ended,
                row_number() OVER (PARTITION BY "userId" ORDER BY ("mfaVerifiedAt" IS NOT NULL) DESC, "lastActiveAt" DESC) AS place
           FROM sentinel_identity.session) s WHERE ended OR place>20)`)
     } catch { /* The next pass retries. */ }
@@ -133,7 +136,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
   async function session(request: Request) {
     const current = await auth.api.getSession({ headers: request.headers, query: { disableCookieCache: true } })
     if (!current) return null
-    const active = await pool.query<{ mfaVerifiedAt: Date | null }>(`UPDATE sentinel_identity.session SET "lastActiveAt"=CASE WHEN $2 THEN "lastActiveAt" ELSE now() END WHERE id=$1 AND "lastActiveAt">now()-interval '30 minutes' AND "createdAt">now()-interval '8 hours' AND "expiresAt">now() RETURNING "mfaVerifiedAt"`, [current.session.id, request.headers.has('x-veycord-background')])
+    const active = await pool.query<{ mfaVerifiedAt: Date | null }>(`UPDATE sentinel_identity.session SET "lastActiveAt"=CASE WHEN $2 THEN "lastActiveAt" ELSE now() END WHERE id=$1 AND "lastActiveAt">now()-interval '${SESSION_IDLE}' AND "createdAt">now()-interval '${SESSION_HOURS} hours' AND "expiresAt">now() RETURNING "mfaVerifiedAt"`, [current.session.id, request.headers.has('x-veycord-background')])
     if (!active.rows[0]) { await pool.query('DELETE FROM sentinel_identity.session WHERE id=$1',[current.session.id]); return null }
     const requestedWorkspace = request.headers.get('x-veycord-workspace-id')
     if (requestedWorkspace && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestedWorkspace)) return null
@@ -240,6 +243,43 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         for(const pair of (request.headers.get('cookie')??'').split(';')){const name=pair.split('=')[0].trim();if(/^(?:__Secure-|__Host-)?veycord[._][A-Za-z0-9._-]+$/.test(name))gone.headers.append('Set-Cookie',`${name}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${config.origin.startsWith('https:')?'; Secure':''}`)}
         return gone
       }
+      if(path==='/recovery-codes'||path==='/authenticator/start'||path==='/authenticator/confirm'){
+        const current=await session(request)
+        if(!current?.mfa||!current.verifiedAt)return identityError(403,'FRESH_MFA_REQUIRED','Sign in first.')
+        const own={userId:current.userId,sessionId:current.sessionId}
+        const key=(await auth.$context).secretConfig
+        // Not awaited: the change is already made, and a slow mail service must not make that look uncertain.
+        const announce=(what:'codes'|'authenticator')=>{if(mailer)void mailer.sendSignInChanged(current.email,what).catch(()=>audit('account.notice_email',current.userId,false))}
+        // Its first step asked for a fresh code and the password, and what that step returned counts for ten minutes.
+        if(path==='/authenticator/confirm'){
+          const codes=await finishAuthenticatorChange(pool,key,own,body.change,body.code)
+          await audit('authenticator.replaced',current.userId,Boolean(codes))
+          if(!codes)return identityError(400,'CODE_REJECTED','That code was not accepted. Use the newest code from the new entry in your app. If ten minutes have passed, start again.')
+          announce('authenticator')
+          return Response.json({data:{codes}},{headers:{'Cache-Control':'no-store'}})
+        }
+        if(Date.now()-current.verifiedAt.getTime()>300000)return identityError(403,'FRESH_MFA_REQUIRED','Enter a code first. It counts for five minutes.')
+        const action=path==='/recovery-codes'?'recovery_codes.replaced':'authenticator.change_started',password=body.password
+        if(typeof password!=='string'||!password||password.length>128)return identityError(400,'INVALID_REQUEST','Enter your password.')
+        const bucket=signedInBucket(config.secret,current.userId)
+        if(!await claimPasswordAttempt(pool,bucket))return identityError(429,'PASSWORD_ATTEMPTS','Too many wrong passwords in the last day. Try again tomorrow.')
+        const headers=new Headers(request.headers);headers.delete('content-length')
+        if(!await auth.api.verifyPassword({body:{password},headers}).then(result=>result.status===true,()=>false)){await audit(action,current.userId,false);return identityError(401,'PASSWORD_REJECTED','That password was not accepted. Nothing was changed.')}
+        await returnPasswordAttempt(pool,bucket)
+        if(!await claimPasswordAttempt(pool,signInChangeBucket(config.secret,current.userId,'changes',current.email)))return identityError(429,'CHANGE_LIMIT','You changed this too often today. Try again tomorrow.')
+        if(path==='/recovery-codes'){
+          const codes=await replaceRecoveryCodes(pool,key,own)
+          await audit(action,current.userId,Boolean(codes))
+          if(!codes)return identityError(409,'NOT_ENROLLED','Nothing was changed. Sign in again first.')
+          announce('codes')
+          return Response.json({data:{codes}},{headers:{'Cache-Control':'no-store'}})
+        }
+        const change=await startAuthenticatorChange(pool,key,own,current.email)
+        await audit(action,current.userId,Boolean(change))
+        return change?Response.json({data:change},{headers:{'Cache-Control':'no-store'}}):identityError(409,'NOT_ENROLLED','Nothing was changed. Sign in again first.')
+      }
+      // Each check is a request to an outside list, so it comes after the limits above.
+      if(['/change-password','/reset-password','/confirm-email'].includes(path)&&(path!=='/confirm-email'||(body.code===undefined&&body.decline!==true))&&typeof body.newPassword==='string'&&body.newPassword.length>=14&&body.newPassword.length<=128&&await isLeakedPassword(body.newPassword))return passwordLeaked()
       if(path==='/confirm-email') {
         // Without email delivery the password step below is not installed, so nothing may be confirmed.
         if(!mailer)return identityError(503,'SIGNUP_UNAVAILABLE','Email confirmation is not configured on this installation yet.')
@@ -289,6 +329,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         const challenge=body.turnstileToken;delete body.turnstileToken
         if(!await verifySignupChallenge(challenge,config.turnstile.secret,new URL(config.origin).hostname))return identityError(400,'SECURITY_CHECK_REQUIRED','Complete the security check and try again.')
       }
+      if(openFields&&await isLeakedPassword(openFields.password))return passwordLeaked()
       if(openFields&&config.openSignup){
         // Charged after the bot check, so requests without a valid Turnstile token cannot use up the day's allowance.
         // Keyed, so a copy of the table cannot be turned back into addresses.
@@ -415,6 +456,12 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         await audit('mfa.verified',confirmed.user.id,true)
         const known=knownBrowserCookie(request,config.origin,config.secret,confirmed.user.email)
         if(known)responseHeaders.append('Set-Cookie',known)
+        // Setting up the account and a check inside it are not sign-ins: those have a session already.
+        const what=path==='/two-factor/verify-backup-code'?'recovery-code' as const:known&&!actorBefore?'new-browser' as const:null
+        if(what&&mailer){
+          if(await claimPasswordAttempt(pool,signInChangeBucket(config.secret,confirmed.user.id,what)))void mailer.sendSignInChanged(confirmed.user.email,what).catch(()=>audit('account.notice_email',confirmed.user.id,false))
+          else await audit('account.notice_email',confirmed.user.id,false)
+        }
       } else if(path==='/change-password') {
         await audit('change-password',actorBefore?.userId??null,result.ok)
         // Not awaited: the password is already changed, and a slow mail service must not make that look uncertain.

@@ -55,7 +55,7 @@ export function GetStartedPage() {
 }
 
 const plannedSources = [
-  ['WordPress activity', 'Alpha plugin', 'Send a small, privacy-minimized set of sign-in and site administration events to your private collector. This reports activity; it does not scan or repair WordPress.'],
+  ['WordPress activity', 'Plugin', 'Send a small, privacy-minimized set of sign-in and site administration events to your private collector. This reports activity; it does not scan or repair WordPress.'],
   ['VPN connection activity', 'Candidate', 'A future connector could bring selected sign-in and connection records from a VPN you already use into Sentinel. This would monitor VPN activity; it would not provide a VPN service or route your internet traffic.'],
   ['Linux authentication logs', 'Parser planned', 'Normalize authentication fields into the HTTP event contract. No automatic file collector is included.'],
   ['Windows event logs', 'Collector planned', 'An established collector and reviewed event mappings are needed before automatic collection.'],
@@ -76,7 +76,7 @@ export function ConnectionsPage() {
     <section className="connection-roadmap" aria-labelledby="source-roadmap-title"><h2 id="source-roadmap-title">Application and infrastructure connections</h2><p>Start with the web app API or the lightweight WordPress plugin. Other connectors are planned and are not available yet.</p>
       <ul>{plannedSources.map(([name, status, description]) => <li key={name}><div><h3>{name}</h3><p>{description}</p></div><span className="onboarding-status">{status}</span></li>)}</ul>
     </section>
-    <section className="connection-primary" id="wordpress" aria-labelledby="wordpress-connection-title"><div className="connection-primary__icon"><Download size={25}/></div><div><span className="onboarding-status">Plugin version 1.0.0</span><h2 id="wordpress-connection-title">WordPress plugin</h2><p>Keep a capped local activity history or connect this site to a private Sentinel collector. Sending stays off until the WordPress administrator enables it.</p><p className="connection-contract">PHP 7.4+ · WordPress 6.4+ · TLS verified · bounded local queue</p></div><a className="button button-primary" href="/downloads/veycord-sentinel-wordpress-1.0.0.zip" download>Download plugin ZIP <Download size={15}/></a></section>
+    <section className="connection-primary" id="wordpress" aria-labelledby="wordpress-connection-title"><div className="connection-primary__icon"><Download size={25}/></div><div><span className="onboarding-status">Plugin version 1.0.0</span><h2 id="wordpress-connection-title">WordPress plugin</h2><p>Keep a capped local activity history or connect this site to a private Sentinel collector. Sending stays off until the WordPress administrator enables it.</p><p className="connection-contract">PHP 7.4+ · WordPress 6.4+ · TLS verified · bounded local queue</p></div><a className="button button-primary" href={appConfig.wordpressPlugin} download>Download plugin ZIP <Download size={15}/></a></section>
     <div className="onboarding-actions"><Link to="/get-started#self-host"><Download size={17} />Download Sentinel</Link><a href={`${appConfig.githubUrl}/blob/main/docs/WORDPRESS-INTEGRATION.md`} target="_blank" rel="noreferrer">Read WordPress setup <ExternalLink size={14} /></a><Link to="/connections/http">View server setup guide <ArrowRight size={16} /></Link><a href={`${appConfig.githubUrl}/blob/main/docs/WEB-APP-INTEGRATION.md`} target="_blank" rel="noreferrer">Read the web app API guide <ExternalLink size={14} /></a></div>
   </PageFrame>
 }

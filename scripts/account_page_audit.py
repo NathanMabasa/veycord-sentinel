@@ -256,22 +256,6 @@ with sync_playwright() as p:
     panel.get_by_role('button', name='Cancel the invitation for guest@example.test').click(); confirm('Cancel invitation', 'was cancelled')
     page.context.close()
 
-    # Ending a key names the app, and starting something else closes the question, so the wrong key is never ended.
-    page, state = open_page(browser, OPEN, session=signed_in)
-    keys = [{'id': str(number), 'source': name, 'createdAt': '2026-12-01T00:00:00.000Z', 'expiresAt': '2099-01-01T00:00:00.000Z', 'revokedAt': None} for number, name in enumerate(['shop-a', 'shop-b'])]
-    page.route('**/api/workspace/v1/**', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps({'data': {'enabled': True, 'sources': keys} if route.request.url.endswith('/sources') else {'members': [], 'invitations': []}})))
-    page.goto(origin + '/account', wait_until='networkidle')
-    row = lambda name: page.locator('.account-source-list li').filter(has_text=name)
-    question = page.get_by_role('heading', name=re.compile('^End the key'))
-    row('shop-a').get_by_role('button', name='End key').click()
-    expect(question).to_have_text('End the key for shop-a?')
-    row('shop-b').get_by_role('button', name='Replace').click()
-    check('replacing one key closes the question about another', question.count() == 0)
-    row('shop-b').get_by_role('button', name='End key').click()
-    expect(question).to_have_text('End the key for shop-b?')
-    check('a key without a replacement gets the permanent warning', page.get_by_text('This cannot be undone.').is_visible())
-    page.context.close()
-
     # A link in an alert email still opens its page after signing in.
     page, state = open_page(browser, OPEN)
     page.route('**/api/workspace/v1/**', workspace)
@@ -287,6 +271,22 @@ with sync_playwright() as p:
     page.locator('form button.button-primary').first.click()
     page.wait_for_url('**/workspace*')
     check(f'signing in returns to the page that was asked for: {page.url}', page.url.endswith('/workspace#findings'))
+    page.context.close()
+
+    # Someone with one recovery code left and no phone lands where a new phone is set up, and is not asked for another code.
+    page, state = open_page(browser, OPEN)
+    page.route('**/api/workspace/v1/**', workspace)
+    page.route('**/api/auth/sign-in/email', lambda route: route.fulfill(status=200, content_type='application/json', body='{"twoFactorRedirect": true}'))
+    page.route('**/api/auth/two-factor/verify-backup-code', second_step)
+    page.goto(origin + '/account', wait_until='networkidle')
+    page.get_by_label('Email address').fill('thandi@example.test'); page.get_by_label('Password', exact=True).fill(PASSWORD)
+    page.locator('form button.button-primary').first.click()
+    page.get_by_role('button', name=re.compile('recovery code')).click()
+    page.locator('input[autocomplete=one-time-code]').fill('synth-last1')
+    page.locator('form button.button-primary').first.click()
+    lost = page.locator('#authenticator')
+    expect(lost.get_by_role('button', name='Replace authenticator')).to_be_visible()
+    check('the last recovery code is enough to replace a phone', lost.get_by_label('Authenticator code or recovery code').count() == 0 and page.get_by_text('You are signed in.').is_visible())
     page.context.close()
 
     # One form changes the password: the code is checked first, then the change is sent.
@@ -315,10 +315,55 @@ with sync_playwright() as p:
     security.get_by_role('button', name='Sign out other sessions').click()
     expect(security.get_by_text('Other browsers are signed out.', exact=True)).to_be_visible()
     check('other sessions end', state['posts'][-1][0] == '/revoke-other-sessions')
-    page.get_by_role('button', name='Create a key', exact=True).click()
-    page.get_by_label('Name of the app').fill('My Shop')
-    check('an app name becomes a safe name the browser accepts', page.get_by_label('Name of the app').input_value() == 'my-shop' and page.get_by_label('Name of the app').evaluate('field => field.checkValidity() && !new RegExp("^(?:" + field.pattern + ")$", "v").test("a b")'))
-    page.locator('.source-create').get_by_role('button', name='Cancel').click()
+
+    # A lost phone: a recovery code and the password start the change, and only a code from the new phone finishes it.
+    NEW = [f'fresh-code{n}' for n in range(10)]
+    answers = {'/authenticator/start': [(401, 'PASSWORD_REJECTED'), (200, {'uri': 'otpauth://totp/Veycord%20Sentinel:thandi@example.test?secret=JBSWY3DPEHPK3PXP&issuer=Veycord%20Sentinel', 'change': 'sealed'})],
+               '/authenticator/confirm': [(400, 'CODE_REJECTED'), (200, {'codes': NEW})], '/recovery-codes': [(200, {'codes': NEW})]}
+    sent = []
+    def authenticator(route):
+        path = urlparse(route.request.url).path.removeprefix('/api/auth'); sent.append((path, route.request.post_data_json))
+        status, answer = answers[path].pop(0)
+        route.fulfill(status=status, content_type='application/json', body=json.dumps({'data': answer} if status == 200 else {'error': {'code': answer, 'message': 'That was not accepted.'}}))
+    for path in answers: page.route(f'**/api/auth{path}', authenticator)
+    phone = page.locator('#authenticator'); phone.locator('summary').click()
+    proof, secret = phone.get_by_label('Authenticator code or recovery code'), phone.get_by_label('Password', exact=True)
+    def looks_right(name, box=phone):
+        page.evaluate((Path(__file__).resolve().parents[1] / 'node_modules/axe-core/axe.min.js').read_text())
+        found = page.evaluate("async () => (await axe.run('#authenticator', {runOnly: {type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}})).violations.map(v => [v.id, v.nodes.map(n => n.target.join(' '))])")
+        check(f'{name} has no axe violations: {found}', not found)
+        for width in (1440, 390, 320):
+            page.set_viewport_size({'width': width, 'height': 900}); faults = form_faults(page)
+            check(f'{name} fits {width} and its fields line up: {faults}', fits(page, width) and not faults)
+            if width != 320: box.screenshot(path=str(output / f'{name}-{width}.png'))
+        page.set_viewport_size({'width': 1440, 'height': 900})
+    looks_right('authenticator-start')
+    proof.fill('synth-code1'); secret.fill('wrong'); phone.get_by_role('button', name='Replace authenticator').click()
+    expect(phone.get_by_role('alert')).to_have_text('That was not accepted.')
+    check('a recovery code counts as proof', state['posts'][-1] == ('/two-factor/verify-backup-code', {'code': 'synth-code1', 'trustDevice': False}))
+    check('a mistyped password costs no second recovery code', proof.count() == 0 and secret.input_value() == '')
+    secret.fill(PASSWORD); phone.get_by_role('button', name='Replace authenticator').click()
+    expect(phone.get_by_role('heading', name='Add Veycord to your new phone')).to_be_visible()
+    check('the key can be typed instead of scanned', phone.get_by_label('Cannot scan it? Type this key').input_value() == 'JBSWY3DPEHPK3PXP')
+    looks_right('authenticator-new')
+    for _ in range(2):
+        phone.get_by_label('Code from the new authenticator').fill('123456'); phone.get_by_role('button', name='Use this authenticator').click()
+        if _ == 0: expect(phone.get_by_role('alert')).to_be_visible()
+    expect(phone.get_by_role('heading', name='Save your new recovery codes')).to_be_visible()
+    check('the change is finished with what the first step returned', sent[-1] == ('/authenticator/confirm', {'change': 'sealed', 'code': '123456'}))
+    check('all new recovery codes are shown', phone.locator('code').all_inner_texts() == NEW)
+    looks_right('authenticator-codes')
+    done = phone.get_by_role('button', name='Done')
+    check('the codes stay until they are saved', done.is_disabled())
+    phone.get_by_label('I have saved these recovery codes privately').check(); done.click()
+    check('saved codes leave the page', phone.locator('code').count() == 0)
+    if proof.count(): proof.fill('123456')
+    secret.fill(PASSWORD); phone.get_by_role('button', name='Get new recovery codes').click()
+    expect(phone.get_by_text('The old ones no longer work.')).to_be_visible()
+    check('new codes alone leave the authenticator as it is', sent[-1][0] == '/recovery-codes')
+    phone.locator('summary').click()
+
+    check('the account page leads to the connected apps', page.get_by_role('link', name='Connected apps and keys').get_attribute('href') == '/workspace#sources')
     for width in (1440, 390, 320):
         page.set_viewport_size({'width': width, 'height': 900}); check(f'the account page fits {width}', fits(page, width))
         page.screenshot(path=str(output / f'account-{width}.png'), full_page=True)

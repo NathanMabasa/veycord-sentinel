@@ -9,7 +9,7 @@ const RANGES: [WorkspacePreferences['defaultHours'], string][] = [[1, 'Last hour
 export default function SettingsView({ role, workspaceId, onReportBug }: { workspaceId: string; role: 'admin' | 'analyst' | 'viewer' | null; onReportBug?: () => void }) {
   const [preferences, update] = usePreferences()
   const links = [
-    { to: '/account#connections', icon: PlugZap, title: 'App keys' },
+    { to: '/workspace#sources', icon: PlugZap, title: 'Connected apps and keys' },
     ...(role === 'admin' ? [{ to: '/account#team', icon: Users, title: 'Team' }] : []),
     { to: '/account#security', icon: KeyRound, title: 'Password and sign-in' },
   ]

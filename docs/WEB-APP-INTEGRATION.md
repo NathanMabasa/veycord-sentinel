@@ -11,7 +11,8 @@ The quickest way is **Get started** in your workspace: it creates the key and sh
 1. Install the private self-hosted Sentinel workspace and enable the collector as described in [collector setup](COLLECTORS.md).
 2. Issue a collector credential for a source slug such as `webapp-production`. Store the one-time credential in the hosting platform's server-side secret manager or environment configuration.
 3. Send only security events you have chosen to collect to `POST https://<your-sentinel-host>/api/collector/v1/events` using `Authorization: Bearer <collector-token>` and `Content-Type: application/json`.
-4. Keep event IDs stable across retries. Search the accepted event in your private Sentinel workspace.
+4. On a server from 27 December 2026 or newer you can leave `source` and `host` out: the key already says which app is sending. Older servers refuse events without them, so update the server before you copy the newer files. A refusal says which field to change.
+5. Keep event IDs stable across retries. Search the accepted event in your private Sentinel workspace.
 
 ## Node.js example
 

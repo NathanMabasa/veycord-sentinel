@@ -19,8 +19,9 @@ def check(name, condition):
     assert condition, name
 RECENT_KEY='veycord.workspace.recent.v1'
 READS=[]
+INVENTED=set()  # Answered here, so they never reach the server or its limit.
 def track_reads(request):
-    if '/api/workspace/v1/' in request.url and request.method=='GET': READS.append(time.monotonic())
+    if '/api/workspace/v1/' in request.url and request.method=='GET' and request.url.split('/api/workspace/v1/')[1] not in INVENTED: READS.append(time.monotonic())
 def read_budget(page, need=12):
     # The private API allows 60 reads per minute; wait out the window rather than loosen a real limit for the test.
     while True:
@@ -39,6 +40,7 @@ def go(page, label):
     expect(page.locator('.workspace-app__sidebar.is-open')).to_have_count(0)
     expect(page.get_by_role('heading',level=1,name=label,exact=True)).to_be_visible()
 def invent(context, path, answer):
+    INVENTED.add(path)
     context.route('**/api/workspace/v1/'+path,lambda route:route.fulfill(status=200,content_type='application/json',body=json.dumps({'data':answer()})))
 def new_screen(page, name, area):
     # Evaluated by the test browser, because the page's own policy rightly refuses inline scripts.
@@ -90,9 +92,13 @@ try:
         page.get_by_label('Current authenticator code').fill('123456')
         page.get_by_role('button',name='Create key',exact=True).click()
         expect(page.get_by_text('test-shop is already connected.')).to_be_visible()
+        arrived['sources']=[{'source':'test-shop','lastReceivedAt':None,'credentialStatus':'revoked'}]
+        page.get_by_role('button',name='Create key',exact=True).click()
+        expect(page.get_by_text('test-shop was disconnected.')).to_be_visible()
         arrived['sources']=[]
         page.get_by_role('button',name='Create key',exact=True).click()
         expect(page.locator('.start-code')).to_contain_text('VEYCORD_KEY=vsc_EXAMPLE-NOT-A-REAL-KEY')
+        check('only a key and an address have to be copied',page.locator('.start-code').inner_text().count('=')==2 and page.get_by_role('button',name='Copy only the key').count()==1)
         new_screen(page,'add-code','.start')
         page.get_by_role('button',name='Next file',exact=True).click()
         expect(page.locator('.start-code')).to_contain_text('export async function reportFailedSignIn')
@@ -103,11 +109,27 @@ try:
         expect(page.locator('.start-code')).to_contain_text('export async function reportFailedSignIn')
         check('going back keeps the key and the open file',True)
         arrived['sources']=[{'source':'test-shop','lastReceivedAt':finding['timestamp']}]
-        expect(page.get_by_role('heading',name='Your first event arrived',exact=True)).to_be_visible(timeout=12000)
-        arrived['findings']=[finding]
+        expect(page.get_by_role('heading',level=2,name='test-shop is connected',exact=True)).to_be_visible(timeout=12000)
+        check('a connected app is not still waiting',page.get_by_text('Waiting for your first event').count()==0 and page.get_by_role('button',name='Connect another app').count()==1)
+        expect(page.get_by_role('status').filter(has_text='Connected')).to_have_count(1)
+        page.get_by_role('button',name='Back to the code',exact=True).click()
+        expect(page.get_by_role('button',name='Next file',exact=True).or_(page.get_by_role('button',name='Copy code',exact=True)).first).to_be_visible()
+        page.get_by_role('button',name='I’ve added the code',exact=True).click()
+        new_screen(page,'connected','.start')
+        # This app reports a total instead of separate sign-ins, which is another rule.
+        arrived['findings']=[{**finding,'ruleId':'VC-002','name':'Repeated authentication failures'}]
         expect(page.get_by_role('heading',level=1,name='test-shop is connected',exact=True)).to_be_visible(timeout=12000)
         new_screen(page,'first-finding','.start')
-        for name in ['source-health','findings','practice-attack','sources']: context.unroute('**/api/workspace/v1/'+name)
+        page.get_by_role('button',name='Connect another app',exact=True).click()
+        expect(page.get_by_role('heading',name='What do you want to connect?')).to_be_focused()
+        check('another app starts with nothing of the first',page.get_by_role('radio').count()==5 and 'vsc_EXAMPLE' not in page.content())
+        # Someone who comes back can add an app at once. What is connected already is on Sources.
+        arrived['findings']=[]
+        arrived['sources']=[{'source':'ctrl-riot','lastReceivedAt':None,'lastEventAt':'2026-12-20T10:20:00.000Z','credentialStatus':'active'}]
+        page.reload(wait_until='networkidle')
+        expect(page.get_by_role('heading',name='What do you want to connect?')).to_be_visible()
+        check('coming back shows no spinner and no list of apps',page.locator('.start-dots').count()==0 and 'ctrl-riot' not in page.locator('.start').inner_text())
+        for name in ['source-health','findings','practice-attack','sources']: context.unroute('**/api/workspace/v1/'+name); INVENTED.discard(name)
         go(page,'Veycord AI')
         new_screen(page,'ai-tools','.devices')
         invent(context,'detection-settings',lambda:{'failedSignInThreshold':5})
@@ -141,9 +163,12 @@ try:
         expect(page.get_by_role('heading',name='1 event',exact=True)).to_be_visible()
         search('')
         expect(rows).to_have_count(8)
+        def spans(url,hours):
+            asked=parse_qs(urlparse(url).query); return 'from' in asked and (datetime.fromisoformat(asked['to'][0].replace('Z','+00:00'))-datetime.fromisoformat(asked['from'][0].replace('Z','+00:00'))).total_seconds()==hours*3600
         for hours in [1,168,720,24]:
             read_budget(page,4)
-            with page.expect_response(lambda r:'/v1/events?' in r.url and r.request.method=='GET') as ranged, page.expect_response(lambda r:'/v1/event-counts?' in r.url) as counted:
+            # The answer to the search before this one can still arrive, so each wait names its range.
+            with page.expect_response(lambda r:'/v1/events?' in r.url and r.request.method=='GET' and spans(r.url,hours)) as ranged, page.expect_response(lambda r:'/v1/event-counts?' in r.url and spans(r.url,hours)) as counted:
                 page.get_by_role('combobox',name='Time range').select_option(str(hours))
             params=parse_qs(urlparse(ranged.value.url).query)
             elapsed=(datetime.fromisoformat(params['to'][0].replace('Z','+00:00'))-datetime.fromisoformat(params['from'][0].replace('Z','+00:00'))).total_seconds()

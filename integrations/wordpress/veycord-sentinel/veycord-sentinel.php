@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Veycord Sentinel
  * Description: Keep a small local WordPress activity log, or connect selected security events to your own Veycord Sentinel workspace.
- * Version: 1.0.0
+ * Version: 1.1.0
  * Requires at least: 6.4
  * Requires PHP: 7.4
  * License: GPL-3.0-or-later
@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'VEYCORD_SENTINEL_PLUGIN_VERSION', '1.0.0' );
+define( 'VEYCORD_SENTINEL_PLUGIN_VERSION', '1.1.0' );
 define( 'VEYCORD_SENTINEL_OPTION', 'veycord_sentinel_settings' );
 define( 'VEYCORD_SENTINEL_HISTORY_OPTION', 'veycord_sentinel_local_history' );
 define( 'VEYCORD_SENTINEL_QUEUE_OPTION', 'veycord_sentinel_event_queue' );
@@ -22,6 +22,8 @@ define( 'VEYCORD_SENTINEL_QUEUE_LOCK', 'veycord_sentinel_queue_lock' );
 define( 'VEYCORD_SENTINEL_FLUSH_LOCK', 'veycord_sentinel_flush_lock' );
 define( 'VEYCORD_SENTINEL_MAX_QUEUE', 100 );
 
+add_action( 'add_option_' . VEYCORD_SENTINEL_OPTION, 'veycord_sentinel_settings_added', 10, 2 );
+add_action( 'update_option_' . VEYCORD_SENTINEL_OPTION, 'veycord_sentinel_settings_changed', 10, 2 );
 add_action( 'admin_menu', 'veycord_sentinel_add_settings_page' );
 add_action( 'admin_init', 'veycord_sentinel_register_settings' );
 add_action( 'admin_init', 'veycord_sentinel_register_privacy_policy_content' );
@@ -74,7 +76,7 @@ function veycord_sentinel_register_settings() {
 	);
 	add_settings_section(
 		'veycord_sentinel_connection',
-		__( 'Private collector connection', 'veycord-sentinel' ),
+		__( 'Connection to Veycord', 'veycord-sentinel' ),
 		'veycord_sentinel_render_connection_help',
 		'veycord-sentinel'
 	);
@@ -105,6 +107,17 @@ function veycord_sentinel_sanitize_settings( $input ) {
 	return $settings;
 }
 
+function veycord_sentinel_settings_added( $name, $settings ) {
+	veycord_sentinel_settings_changed( array(), $settings );
+}
+
+/** Someone who has just allowed sending wants to know at once whether it works. */
+function veycord_sentinel_settings_changed( $before, $after ) {
+	if ( empty( $before['send_enabled'] ) && ! empty( $after['send_enabled'] ) ) {
+		veycord_sentinel_check_connection();
+	}
+}
+
 function veycord_sentinel_is_enabled() {
 	$settings = get_option( VEYCORD_SENTINEL_OPTION, array() );
 	return is_array( $settings ) && ! empty( $settings['send_enabled'] );
@@ -133,36 +146,37 @@ function veycord_sentinel_admin_notice() {
 	}
 	$result = sanitize_key( wp_unslash( $_GET['veycord_test'] ) );
 	if ( 'sent' === $result ) {
-		echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Synthetic test event accepted by Sentinel.', 'veycord-sentinel' ) . '</p></div>';
+		echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Connected. Your test event is in Veycord.', 'veycord-sentinel' ) . '</p></div>';
 	} elseif ( 'failed' === $result ) {
-		echo '<div class="notice notice-error"><p>' . esc_html__( 'Test event was not accepted. Check the private URL, token, source binding, server availability, and TLS configuration.', 'veycord-sentinel' ) . '</p></div>';
+		echo '<div class="notice notice-error"><p>' . esc_html__( 'The test event did not arrive. The reason is under Delivery status below.', 'veycord-sentinel' ) . '</p></div>';
 	} elseif ( 'not_configured' === $result ) {
-		echo '<div class="notice notice-error"><p>' . esc_html__( 'Set the collector constants in wp-config.php before sending a test event.', 'veycord-sentinel' ) . '</p></div>';
+		echo '<div class="notice notice-error"><p>' . esc_html__( 'Add your Veycord address and key to wp-config.php first.', 'veycord-sentinel' ) . '</p></div>';
 	}
 }
 
 function veycord_sentinel_configuration() {
-	if ( ! defined( 'VEYCORD_SENTINEL_URL' ) || ! defined( 'VEYCORD_SENTINEL_TOKEN' ) || ! defined( 'VEYCORD_SENTINEL_SOURCE' ) ) {
-		return new WP_Error( 'veycord_not_configured', __( 'Add the collector URL, token, and source constants to wp-config.php.', 'veycord-sentinel' ) );
+	if ( ! defined( 'VEYCORD_SENTINEL_URL' ) || ! defined( 'VEYCORD_SENTINEL_TOKEN' ) ) {
+		return new WP_Error( 'veycord_not_configured', __( 'Add your Veycord address and key to wp-config.php first.', 'veycord-sentinel' ) );
 	}
 
 	$url    = constant( 'VEYCORD_SENTINEL_URL' );
 	$token  = constant( 'VEYCORD_SENTINEL_TOKEN' );
-	$source = constant( 'VEYCORD_SENTINEL_SOURCE' );
+	// The key says which app is sending. Version 1.0.0 asked for the name too, and an older server still needs it.
+	$source = defined( 'VEYCORD_SENTINEL_SOURCE' ) ? constant( 'VEYCORD_SENTINEL_SOURCE' ) : '';
 	if ( ! is_string( $url ) || ! is_string( $token ) || ! is_string( $source ) ) {
-		return new WP_Error( 'veycord_invalid_config', __( 'The collector constants have invalid values.', 'veycord-sentinel' ) );
+		return new WP_Error( 'veycord_invalid_config', __( 'The Veycord lines in wp-config.php have invalid values.', 'veycord-sentinel' ) );
 	}
 
 	$parts = wp_parse_url( $url );
 	if ( ! is_array( $parts ) || empty( $parts['scheme'] ) || empty( $parts['host'] ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['query'] ) || isset( $parts['fragment'] ) || '/api/collector/v1/events' !== ( isset( $parts['path'] ) ? $parts['path'] : '' ) ) {
-		return new WP_Error( 'veycord_invalid_url', __( 'Use a complete collector URL ending in /api/collector/v1/events, without credentials or query parameters.', 'veycord-sentinel' ) );
+		return new WP_Error( 'veycord_invalid_url', __( 'The Veycord address must end in /api/collector/v1/events, with nothing after it.', 'veycord-sentinel' ) );
 	}
 	$is_loopback = in_array( strtolower( $parts['host'] ), array( 'localhost', '127.0.0.1', '::1' ), true );
 	if ( ( 'https' !== strtolower( $parts['scheme'] ) && ! ( 'http' === strtolower( $parts['scheme'] ) && $is_loopback ) ) || strlen( $url ) > 500 ) {
 		return new WP_Error( 'veycord_unsafe_url', __( 'Use HTTPS. HTTP is allowed only for localhost or loopback development.', 'veycord-sentinel' ) );
 	}
-	if ( ! preg_match( '/^vsc_[A-Za-z0-9_-]{43}$/', $token ) || ! preg_match( '/^[a-z][a-z0-9._-]{0,79}$/', $source ) ) {
-		return new WP_Error( 'veycord_invalid_credential', __( 'The collector token or source does not match the expected format.', 'veycord-sentinel' ) );
+	if ( ! preg_match( '/^vsc_[A-Za-z0-9_-]{43}$/', $token ) || ( '' !== $source && ! preg_match( '/^[a-z][a-z0-9._-]{0,79}$/', $source ) ) ) {
+		return new WP_Error( 'veycord_invalid_credential', __( 'The key in wp-config.php is not complete. Copy it again from Veycord.', 'veycord-sentinel' ) );
 	}
 	return array( 'url' => $url, 'token' => $token, 'source' => $source );
 }
@@ -170,13 +184,13 @@ function veycord_sentinel_configuration() {
 function veycord_sentinel_render_connection_help() {
 	$configured = ! is_wp_error( veycord_sentinel_configuration() );
 	if ( $configured ) {
-		echo '<p>' . esc_html__( 'Collector settings are present in wp-config.php. The token is not stored in the WordPress options table or shown here.', 'veycord-sentinel' ) . '</p>';
+		echo '<p>' . esc_html__( 'Your address and key are in wp-config.php. The key is never stored in the WordPress database or shown here.', 'veycord-sentinel' ) . '</p>';
 	} else {
-		echo '<p>' . esc_html__( 'Configure the collector URL, token, and source in wp-config.php before enabling delivery. The token is never entered or stored on this settings page.', 'veycord-sentinel' ) . '</p>';
-		echo '<ol><li>' . esc_html__( 'In your Veycord account, open Your connections and create an API key. Use a short name such as wordpress-production.', 'veycord-sentinel' ) . '</li>';
-		echo '<li>' . esc_html__( 'Open wp-config.php on your server and paste these lines above the line that says to stop editing. Fill in your key and the same name.', 'veycord-sentinel' );
-		echo '<pre><code>' . esc_html( "define( 'VEYCORD_SENTINEL_URL', 'https://app.veycordsentinel.com/api/collector/v1/events' );\ndefine( 'VEYCORD_SENTINEL_TOKEN', 'PASTE-YOUR-KEY-HERE' );\ndefine( 'VEYCORD_SENTINEL_SOURCE', 'wordpress-production' );" ) . '</code></pre></li>';
-		echo '<li>' . esc_html__( 'Reload this page, turn on delivery and send a test event. If you run your own Sentinel server, use its address instead.', 'veycord-sentinel' ) . '</li></ol>';
+		echo '<p>' . esc_html__( 'Connect this site in three steps. The key is never entered or stored on this page.', 'veycord-sentinel' ) . '</p>';
+		echo '<ol><li>' . esc_html__( 'In Veycord, open Get started, choose WordPress and create a key.', 'veycord-sentinel' ) . '</li>';
+		echo '<li>' . esc_html__( 'Open wp-config.php on your server and paste the lines Veycord shows you above the line that says to stop editing. They look like this:', 'veycord-sentinel' );
+		echo '<pre><code>' . esc_html( "define( 'VEYCORD_SENTINEL_URL', 'https://app.veycordsentinel.com/api/collector/v1/events' );\ndefine( 'VEYCORD_SENTINEL_TOKEN', 'PASTE-YOUR-KEY-HERE' );" ) . '</code></pre></li>';
+		echo '<li>' . esc_html__( 'Reload this page, allow sending below and save. A test event is sent right away. If you run your own Sentinel server, use its address instead.', 'veycord-sentinel' ) . '</li></ol>';
 	}
 	echo '<p>' . esc_html__( 'When enabled, this plugin queues only the listed sign-in and administration events. It does not send activity until you enable it below.', 'veycord-sentinel' ) . '</p>';
 }
@@ -202,7 +216,7 @@ function veycord_sentinel_render_send_field() {
 		esc_attr( VEYCORD_SENTINEL_OPTION ),
 		checked( $enabled, true, false ),
 		disabled( $disabled, true, false ),
-		esc_html__( 'I have reviewed the data disclosure and allow selected events to be sent to my configured private Sentinel server.', 'veycord-sentinel' )
+		esc_html__( 'Send sign-ins and important site changes to my Veycord workspace. Never passwords, usernames or visitor addresses.', 'veycord-sentinel' )
 	);
 	if ( $disabled ) {
 		echo '<p class="description">' . esc_html( $config->get_error_message() ) . '</p>';
@@ -228,7 +242,13 @@ function veycord_sentinel_render_settings_page() {
 		<p><?php echo esc_html__( 'Use it as a lightweight standalone activity log, or connect it to your private Sentinel workspace for cross-source search, detections, and investigations. This plugin does not scan for vulnerabilities or change your site.', 'veycord-sentinel' ); ?></p>
 		<p><strong><?php
 		if ( veycord_sentinel_is_enabled() && ! is_wp_error( veycord_sentinel_configuration() ) ) {
-			echo esc_html__( 'Connected mode is enabled.', 'veycord-sentinel' );
+			if ( ! empty( $status['last_error'] ) ) {
+				echo esc_html__( 'Veycord is not receiving events. The reason is under Delivery status below.', 'veycord-sentinel' );
+			} elseif ( ! empty( $status['last_success'] ) ) {
+				echo esc_html__( 'Connected to Veycord.', 'veycord-sentinel' );
+			} else {
+				echo esc_html__( 'Sending is on. Nothing has been sent yet.', 'veycord-sentinel' );
+			}
 		} elseif ( veycord_sentinel_is_local_enabled() ) {
 			echo esc_html__( 'Standalone mode is active. No event data is sent outside this WordPress site.', 'veycord-sentinel' );
 		} else {
@@ -257,7 +277,7 @@ function veycord_sentinel_render_settings_page() {
 			<p><?php printf( esc_html__( 'Last successful delivery: %s UTC.', 'veycord-sentinel' ), esc_html( $status['last_success'] ) ); ?></p>
 		<?php endif; ?>
 		<?php if ( ! empty( $status['last_error'] ) ) : ?>
-			<p role="status"><?php echo esc_html( $status['last_error'] ); ?></p>
+			<div class="notice notice-error inline"><p role="status"><?php echo esc_html( $status['last_error'] ); ?></p></div>
 		<?php endif; ?>
 		<?php if ( ! empty( $status['dropped'] ) ) : ?>
 			<p><?php printf( esc_html__( 'Events dropped because the queue was full or busy, or because Sentinel could not accept them: %d. These events cannot be recovered from the plugin.', 'veycord-sentinel' ), absint( $status['dropped'] ) ); ?></p>
@@ -265,7 +285,7 @@ function veycord_sentinel_render_settings_page() {
 		<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post">
 			<input type="hidden" name="action" value="veycord_sentinel_test">
 			<?php wp_nonce_field( 'veycord_sentinel_test' ); ?>
-			<?php submit_button( __( 'Send a synthetic test event', 'veycord-sentinel' ), 'secondary', 'submit', false ); ?>
+			<?php submit_button( __( 'Send a test event', 'veycord-sentinel' ), 'secondary', 'submit', false ); ?>
 		</form>
 		<?php if ( $count > 0 && veycord_sentinel_is_enabled() ) : ?>
 			<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post">
@@ -425,7 +445,6 @@ function veycord_sentinel_queue_event( $event_name, $severity, $category, $actio
 		'eventId'   => wp_generate_uuid4(),
 		'timestamp' => gmdate( 'c' ),
 		'event'     => $event_name,
-		'source'    => $send_enabled ? $config['source'] : 'wordpress-local',
 		'host'      => substr( (string) wp_parse_url( home_url(), PHP_URL_HOST ), 0, 255 ),
 		'severity'  => $severity,
 		'outcome'   => $outcome,
@@ -453,7 +472,6 @@ function veycord_sentinel_queue_event( $event_name, $severity, $category, $actio
 		if ( $send_enabled ) {
 			$queue = get_option( VEYCORD_SENTINEL_QUEUE_OPTION, array() );
 			$queue = is_array( $queue ) ? $queue : array();
-			$event['source'] = $config['source'];
 			$queue[] = $event;
 			if ( count( $queue ) > VEYCORD_SENTINEL_MAX_QUEUE ) {
 				veycord_sentinel_increment_dropped();
@@ -464,7 +482,7 @@ function veycord_sentinel_queue_event( $event_name, $severity, $category, $actio
 		delete_option( VEYCORD_SENTINEL_QUEUE_LOCK );
 	}
 	if ( $send_enabled ) {
-		veycord_sentinel_schedule_flush( 60 );
+		veycord_sentinel_schedule_flush( 15 );
 	}
 }
 
@@ -522,6 +540,13 @@ function veycord_sentinel_schedule_flush( $delay ) {
 
 /** Sends events now. It neither reads nor changes the queue. */
 function veycord_sentinel_post_events( $config, $events ) {
+	// An event can have waited since before the key changed, and an old name would hold up everything behind it.
+	foreach ( $events as $index => $event ) {
+		unset( $events[ $index ]['source'] );
+		if ( '' !== $config['source'] ) {
+			$events[ $index ]['source'] = $config['source'];
+		}
+	}
 	return wp_remote_post(
 		$config['url'],
 		array(
@@ -554,15 +579,15 @@ function veycord_sentinel_flush_queue() {
 		$batch = array_slice( $queue, 0, $size );
 		$result = veycord_sentinel_post_events( $config, $batch );
 		if ( is_wp_error( $result ) ) {
-			veycord_sentinel_set_delivery_error( __( 'Delivery failed. Check the server URL and network, then retry.', 'veycord-sentinel' ) );
+			veycord_sentinel_set_delivery_error( __( 'Veycord could not be reached. The events are kept and sent again.', 'veycord-sentinel' ) );
 			veycord_sentinel_schedule_flush( 60 );
 			return;
 		}
 		$code = (int) wp_remote_retrieve_response_code( $result );
 		if ( 202 !== $code ) {
 			$message = in_array( $code, array( 408, 429, 500, 502, 503, 504 ), true )
-				? __( 'Sentinel is temporarily unavailable or rate-limited. The queued events will be retried.', 'veycord-sentinel' )
-				: __( 'Sentinel rejected the queued events. Check the collector URL, source binding, token, and event contract.', 'veycord-sentinel' );
+				? __( 'Veycord is busy. The events are kept and sent again.', 'veycord-sentinel' )
+				: veycord_sentinel_refusal( $result );
 			veycord_sentinel_set_delivery_error( $message );
 			if ( in_array( $code, array( 408, 429, 500, 502, 503, 504 ), true ) ) {
 				veycord_sentinel_schedule_flush( veycord_sentinel_retry_delay( $result ) );
@@ -608,6 +633,53 @@ function veycord_sentinel_flush_queue() {
 	}
 }
 
+/** Why the server said no, in its own words: it names what to change and never repeats what was sent. */
+function veycord_sentinel_refusal( $result ) {
+	$code = (int) wp_remote_retrieve_response_code( $result );
+	if ( 401 === $code ) {
+		return __( 'Veycord does not recognise the key. It is incomplete or has ended. Create a new one under Sources in Veycord.', 'veycord-sentinel' );
+	}
+	$body   = json_decode( wp_remote_retrieve_body( $result ), true );
+	$reason = isset( $body['error']['message'] ) && is_string( $body['error']['message'] ) ? substr( sanitize_text_field( $body['error']['message'] ), 0, 300 ) : '';
+	/* translators: 1: HTTP status code, 2: reason given by the server. */
+	return trim( sprintf( __( 'Veycord did not accept the events (%1$d). %2$s', 'veycord-sentinel' ), $code, $reason ) );
+}
+
+/** Sends one test event now and remembers the outcome for the settings page. */
+function veycord_sentinel_check_connection() {
+	$config = veycord_sentinel_configuration();
+	if ( is_wp_error( $config ) ) {
+		return false;
+	}
+	$event = array(
+		'eventId'    => wp_generate_uuid4(),
+		'timestamp'  => gmdate( 'c' ),
+		'event'      => 'Veycord connection test',
+		'host'       => substr( (string) wp_parse_url( home_url(), PHP_URL_HOST ), 0, 255 ),
+		'severity'   => 'low',
+		'outcome'    => 'Success',
+		'attributes' => array( 'application' => 'wordpress', 'synthetic' => true, 'purpose' => 'connection-check' ),
+	);
+	if ( '' === $event['host'] ) {
+		$event['host'] = 'wordpress-site';
+	}
+	$result = veycord_sentinel_post_events( $config, array( $event ) );
+	if ( is_wp_error( $result ) ) {
+		veycord_sentinel_set_delivery_error( __( 'Veycord could not be reached. Check the address in wp-config.php, and that your host allows outgoing requests.', 'veycord-sentinel' ) );
+		return false;
+	}
+	if ( 202 !== (int) wp_remote_retrieve_response_code( $result ) ) {
+		veycord_sentinel_set_delivery_error( veycord_sentinel_refusal( $result ) );
+		return false;
+	}
+	$status = get_option( VEYCORD_SENTINEL_STATUS_OPTION, array() );
+	$status = is_array( $status ) ? $status : array();
+	$status['last_success'] = gmdate( 'Y-m-d H:i:s' );
+	unset( $status['last_error'] );
+	update_option( VEYCORD_SENTINEL_STATUS_OPTION, $status, false );
+	return true;
+}
+
 function veycord_sentinel_set_delivery_error( $message ) {
 	$status = get_option( VEYCORD_SENTINEL_STATUS_OPTION, array() );
 	$status = is_array( $status ) ? $status : array();
@@ -639,31 +711,7 @@ function veycord_sentinel_send_test_event() {
 		wp_safe_redirect( add_query_arg( 'veycord_test', 'not_configured', admin_url( 'options-general.php?page=veycord-sentinel' ) ) );
 		exit;
 	}
-	$event = array(
-		'eventId'   => wp_generate_uuid4(),
-		'timestamp' => gmdate( 'c' ),
-		'event'     => 'Synthetic WordPress connection check',
-		'source'    => $config['source'],
-		'host'      => substr( (string) wp_parse_url( home_url(), PHP_URL_HOST ), 0, 255 ),
-		'severity'  => 'low',
-		'outcome'   => 'Success',
-		'attributes'=> array( 'application' => 'wordpress', 'synthetic' => true, 'purpose' => 'connection-check' ),
-	);
-	if ( '' === $event['host'] ) {
-		$event['host'] = 'wordpress-site';
-	}
-	$result = wp_remote_post(
-		$config['url'],
-		array(
-			'timeout'             => 5,
-			'redirection'         => 0,
-			'sslverify'           => true,
-			'limit_response_size' => 2048,
-			'headers'             => array( 'Authorization' => 'Bearer ' . $config['token'], 'Content-Type' => 'application/json; charset=utf-8' ),
-			'body'                => wp_json_encode( array( 'events' => array( $event ) ) ),
-		)
-	);
-	$success = ! is_wp_error( $result ) && 202 === (int) wp_remote_retrieve_response_code( $result );
+	$success = veycord_sentinel_check_connection();
 	wp_safe_redirect( add_query_arg( 'veycord_test', $success ? 'sent' : 'failed', admin_url( 'options-general.php?page=veycord-sentinel' ) ) );
 	exit;
 }

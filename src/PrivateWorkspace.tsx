@@ -31,6 +31,7 @@ import type { AttackOrigins } from "../server/attack-origins";
 import { original, readable } from "./features/workspace/readable";
 import { guardBack } from "./features/workspace/leave";
 import KeyReminders from "./features/workspace/KeyReminders";
+import AppKeys from "./features/account/AppKeys";
 import type { RuleSummary } from "./features/workspace/overview/mitre";
 import { lastHours } from "./features/workspace/time-range";
 import "./private-workspace.css";
@@ -679,7 +680,10 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
   const connectionLabel = workspaceState === "ready" ? "Workspace data available"
     : workspaceState === "loading" ? "Loading workspace data…"
     : "Workspace data unavailable";
-  const sourceKeyLabel = (status: SourceHealth['credentialStatus']) => ({ active: 'Key active', expired: 'Key expired', revoked: 'Key revoked', unmanaged: 'No managed key' })[status];
+  // A disconnected app leaves the list once its last events are a day old.
+  const connected = (sourceHealth?.sources ?? []).filter((item) => item.credentialStatus !== "revoked" || item.eventsLast24Hours > 0);
+  const reloadSources = () => { requestJson<ApiData<{ enabled: boolean; windowHours: number; sources: SourceHealth[] }>>("/source-health", new AbortController().signal).then((result) => { setSourceHealth(result.data); setSourceHealthError(false); }, () => setSourceHealthError(true)); };
+  const sourceKeyLabel = (status: SourceHealth['credentialStatus']) => ({ active: 'Key active', expired: 'Key expired', revoked: 'Disconnected', unmanaged: 'No managed key' })[status];
 
   return (
     <section className="private-workspace" id="workspace-overview" aria-label="Private investigation workspace">
@@ -697,7 +701,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
         <section className="private-workspace__empty" aria-labelledby="private-data-state-title">
           <div className="private-workspace__empty-symbol"><Database size={27} /></div>
           <h2 id="private-data-state-title">{workspaceState === "loading" ? "Loading your workspace" : sessionEnded ? "Sign in again" : "Workspace data is unavailable"}</h2>
-          <p>{workspaceState === "loading" ? "This takes a few seconds." : sessionEnded ? "You were signed out to keep this workspace private. Your saved work is still here." : "Try again in a moment."}</p>
+          <p>{workspaceState === "loading" ? "This takes a few seconds." : sessionEnded ? "This happens after an hour away or 12 hours in all, and keeps your workspace private. Your saved work is still here." : "Try again in a moment."}</p>
           {workspaceState === "error" && (sessionEnded ? <Link className="private-workspace__button is-primary" to="/account" state={{ page: window.location.hash }}>Sign in</Link> : <button className="private-workspace__button is-secondary" type="button" onClick={()=>void refreshWorkspace()} disabled={pending!==null}><RefreshCw size={16}/>Try again</button>)}
         </section>
       ) : (
@@ -709,20 +713,21 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
 
           {view === "reporting" && workspaceState === "ready" && <section className="private-workspace__section" aria-label="Report"><ReportView workspaceName={sessionAccess.workspaceName ?? "This workspace"} generatedBy={sessionAccess.name} summary={summary} findings={findings} moreOpen={moreOpen} cases={cases} sources={sourceHealth?.enabled ? sourceHealth.sources : null} analytics={analytics} origins={origins} rules={rules} /></section>}
 
-          {view === "sources" && administrator && <KeyReminders sources={sourceHealth?.sources ?? []} />}
+          {view === "sources" && administrator && <KeyReminders sources={sourceHealth?.sources ?? []} here />}
 
           {view === "sources" && <section className="wk-list" aria-label="Sources">
-            {administrator && <div className="wk-tools"><button className="wk-primary" type="button" onClick={() => onNavigate("start")}>Connect an app</button><a className="wk-button" href="/account#connections">Manage keys</a></div>}
+            {administrator && <div className="wk-tools"><button className="wk-primary" type="button" onClick={() => onNavigate("start")}>Connect an app</button></div>}
             {sourceHealthError ? <p className="wk-empty" role="status">Your apps could not be loaded. Refresh the page to try again.</p>
               : !sourceHealth?.enabled ? <p className="wk-empty">Event receiving is switched off on this installation. The person who runs it can switch it on.</p>
-              : sourceHealth.sources.length ? <table className="wk-table is-sources"><caption className="sr-only">Apps and tools that send events</caption>
+              : connected.length ? <table className="wk-table is-sources"><caption className="sr-only">Apps and tools that send events</caption>
                 <thead><tr><th scope="col">Name</th><th scope="col">Last 24 hours</th><th scope="col">Last event received</th><th scope="col">Key</th></tr></thead>
-                <tbody>{sourceHealth.sources.map((item) => <tr key={item.source}><td className="wk-main"><strong>{item.source}</strong></td>
+                <tbody>{connected.map((item) => <tr key={item.source}><td className="wk-main"><strong>{item.source}</strong></td>
                   <td>{item.eventsLast24Hours ? `${item.eventsLast24Hours.toLocaleString()} ${item.eventsLast24Hours === 1 ? "event" : "events"}` : <span className="wk-warn">Quiet</span>}</td>
-                  <td className="wk-time">{item.lastReceivedAt ? <ShortTime value={item.lastReceivedAt} /> : "Not in 24 hours"}</td>
+                  <td className="wk-time">{item.lastEventAt ? <ShortTime value={item.lastEventAt} /> : "No events yet"}</td>
                   <td className={item.credentialStatus === "expired" || item.credentialStatus === "revoked" ? "wk-warn" : undefined}>{sourceKeyLabel(item.credentialStatus)}</td></tr>)}</tbody></table>
               : <p className="wk-empty">Nothing is sending events yet.</p>}
           </section>}
+          {view === "sources" && administrator && sessionAccess.workspaceId && <AppKeys key={sessionAccess.workspaceId} workspaceId={sessionAccess.workspaceId} onChanged={reloadSources} />}
 
           {view === "events" && <EventsView events={events} filters={filters} wanted={wantedFilters ?? filters} range={eventRange} sources={sources} loading={pending === "events" || pending === "refresh"} locked={saving} more={Boolean(eventsCursor)} admin={administrator} status={message} selected={openEvent} arrived={filters.range ? 0 : arrived}
             onSelect={setSelectedEvent} onQuery={(next) => void runEventQuery(next)} onMore={() => void loadMoreEvents()} onSamples={() => void addSyntheticSamples()} loadCounts={loadCounts} />}

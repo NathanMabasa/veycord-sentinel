@@ -1129,7 +1129,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
 
   async listSourceHealth(): Promise<SourceHealth[]> {
     return this.withWorkspace(async client => {
-      const result = await client.query<{ source: string; events_last_24_hours: number; last_received_at: Date | null; credential_status: SourceHealth['credentialStatus']; credential_expires_at: Date | null }>(`
+      const result = await client.query<{ source: string; events_last_24_hours: number; last_received_at: Date | null; last_event_at: Date | null; credential_status: SourceHealth['credentialStatus']; credential_expires_at: Date | null }>(`
         WITH recent_events AS (
           SELECT source, count(*)::integer AS events_last_24_hours, max(received_at) AS last_received_at
             FROM events
@@ -1154,6 +1154,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
         SELECT names.source,
                COALESCE(events.events_last_24_hours, 0)::integer AS events_last_24_hours,
                events.last_received_at,
+               (SELECT e.received_at FROM events e WHERE e.workspace_id = $1 AND e.source = names.source ORDER BY e.timestamp DESC LIMIT 1) AS last_event_at,
                COALESCE(credentials.credential_status, 'unmanaged') AS credential_status,
                credentials.credential_expires_at
           FROM source_names names
@@ -1166,6 +1167,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
         source: row.source,
         eventsLast24Hours: row.events_last_24_hours,
         lastReceivedAt: row.last_received_at?.toISOString() ?? null,
+        lastEventAt: row.last_event_at?.toISOString() ?? null,
         credentialStatus: row.credential_status,
         credentialExpiresAt: row.credential_expires_at?.toISOString() ?? null,
       }))

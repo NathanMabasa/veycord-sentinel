@@ -13,17 +13,16 @@ Follow [private workspace setup](PRIVATE-WORKSPACE.md) and [collector setup](COL
 
 ## Install and connect
 
-Download the plugin ZIP from [veycordsentinel.com/downloads/veycord-sentinel-wordpress-1.0.0.zip](https://veycordsentinel.com/downloads/veycord-sentinel-wordpress-1.0.0.zip) (built from `integrations/wordpress/veycord-sentinel/` by `npm run build:public`), then install it from **Plugins → Add New → Upload Plugin**. The ZIP contains a standard `veycord-sentinel/` plugin directory. You can also copy `integrations/wordpress/veycord-sentinel/` into `wp-content/plugins/veycord-sentinel/` and activate it. Add the server URL, source token and exact source slug to `wp-config.php`, above the stop-editing line:
+Download the plugin ZIP from [veycordsentinel.com/downloads/veycord-sentinel-wordpress-1.1.0.zip](https://veycordsentinel.com/downloads/veycord-sentinel-wordpress-1.1.0.zip) (built from `integrations/wordpress/veycord-sentinel/` by `npm run build:public`), then install it from **Plugins → Add New → Upload Plugin**. The ZIP contains a standard `veycord-sentinel/` plugin directory. You can also copy `integrations/wordpress/veycord-sentinel/` into `wp-content/plugins/veycord-sentinel/` and activate it. Add the address and your key to `wp-config.php`, above the stop-editing line:
 
 ```php
 define( 'VEYCORD_SENTINEL_URL', 'https://app.veycordsentinel.com/api/collector/v1/events' );
 define( 'VEYCORD_SENTINEL_TOKEN', 'vsc_<the-one-time-secret-from-the-private-credential-file>' );
-define( 'VEYCORD_SENTINEL_SOURCE', 'wordpress-production' );
 ```
 
-Set `VEYCORD_SENTINEL_SOURCE` to exactly the source slug selected when the credential was issued. Keep the token out of the WordPress database, page builder, browser, command history, source control, logs and screenshots. Remote endpoints must use HTTPS. HTTP is allowed only for localhost/loopback development. The URL is a trusted server configuration value in `wp-config.php`, not an editable browser/admin input; this allows an operator to use a private network hostname or address while keeping remote plaintext disabled. Redirects are refused and TLS certificates are verified.
+The key says which app is sending. `VEYCORD_SENTINEL_SOURCE`, which version 1.0.0 needed, still works: set it only if your own Sentinel server is older than 27 December 2026, to exactly the name the key was made for. Keep the token out of the WordPress database, page builder, browser, command history, source control, logs and screenshots. Remote endpoints must use HTTPS. HTTP is allowed only for localhost/loopback development. The URL is a trusted server configuration value in `wp-config.php`, not an editable browser/admin input; this allows an operator to use a private network hostname or address while keeping remote plaintext disabled. Redirects are refused and TLS certificates are verified.
 
-Open **Settings → Veycord Sentinel**, review the data disclosure, enable delivery, and select **Send a synthetic test event**. The test is written to Sentinel as a normal synthetic event. Search for “Synthetic WordPress connection check” to verify arrival.
+Open **Settings → Veycord Sentinel**, review what is sent, allow sending and save. The plugin sends one test event right away and says whether Veycord accepted it. If not, the page shows the reason. **Send a test event** repeats it. Search for “Veycord connection test” to find it.
 
 ## What is sent
 
@@ -35,7 +34,7 @@ Five failed sign-ins within five minutes make one finding (rule VC-008, see [the
 
 ## Privacy and plugin-review notes
 
-No remote request occurs on activation. Automatic delivery remains off until the administrator enables it; the synthetic test button makes one explicit outbound request when clicked. Local event capture is on by default and can be turned off separately. Configuration and outbound consent happen on the site's own admin screen. The plugin uses the WordPress Settings API, `manage_options`, nonces for actions, output escaping, TLS certificate verification, no redirects, and a bounded response/body contract. Its uninstall handler removes the plugin's settings, local history, bounded event queue, and delivery status; deactivation sends one last report if delivery is on, then stops sending and preserves the local history and any unsent events.
+No remote request occurs on activation. Automatic delivery remains off until the administrator allows it. Allowing it sends one test event right away, and the test button sends one when clicked. Local event capture is on by default and can be turned off separately. Configuration and outbound consent happen on the site's own admin screen. The plugin uses the WordPress Settings API, `manage_options`, nonces for actions, output escaping, TLS certificate verification, no redirects, and a bounded response/body contract. Its uninstall handler removes the plugin's settings, local history, bounded event queue, and delivery status; deactivation sends one last report if delivery is on, then stops sending and preserves the local history and any unsent events.
 
 The site's privacy policy should explain that selected event summaries, timestamps, and site hostname are sent to the operator-configured Sentinel server. The included readme supplies draft text. Operators are responsible for their collector's access control, retention, backups, and applicable privacy obligations.
 

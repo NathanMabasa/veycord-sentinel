@@ -19,7 +19,7 @@ export function createFailedTokenGuard() {
   const now = Date.now
   const failures = new Map<string, { started: number; count: number }>()
   const rejected = new Map<string, number>()
-  const accepted = new Map<string, number>()
+  const accepted = new Map<string, { until: number; workspaceId?: string }>()
   const prune = <T>(map: Map<string, T>, expired: (value: T) => boolean) => {
     if (map.size < MAX_TRACKED) return
     for (const [key, value] of map) if (expired(value)) map.delete(key)
@@ -33,12 +33,13 @@ export function createFailedTokenGuard() {
       })
     },
     knownAccepted(hash: string) {
-      const until = accepted.get(hash)
-      return until !== undefined && until > now()
+      return (accepted.get(hash)?.until ?? 0) > now()
     },
-    recordSuccess(hash: string) {
-      prune(accepted, until => until <= now())
-      accepted.delete(hash); accepted.set(hash, now() + ACCEPTED_MEMORY_MS)
+    /** Only for sharing out turns. Storage decides again on every request what a key may do. */
+    workspaceOf(hash: string) { return accepted.get(hash)?.workspaceId },
+    recordSuccess(hash: string, workspaceId?: string) {
+      prune(accepted, value => value.until <= now())
+      accepted.delete(hash); accepted.set(hash, { until: now() + ACCEPTED_MEMORY_MS, workspaceId })
     },
     knownRejected(hash: string) {
       const until = rejected.get(hash)
@@ -66,6 +67,37 @@ export async function withSlot<T>(counter: { held: number }, limit: number, run:
   if (counter.held >= limit) return SLOTS_FULL
   counter.held++
   try { return await run() } finally { counter.held-- }
+}
+
+/**
+ * Like withSlot, but a caller that finds every place taken waits briefly for its turn, in order of arrival. Both the
+ * number that may wait and how long are bounded, so a flood is still refused and never piles up. One request passes the
+ * same patience to every line it joins, so its waits together stay within that.
+ */
+export type Patience = { ms: number }
+export function createSlots(limit: number, mostWaiting: number) {
+  const waiting: (() => void)[] = []
+  let held = 0
+  const turn = (waitMs: number) => new Promise<boolean>(resolve => {
+    const go = () => { clearTimeout(timer); resolve(true) }
+    const timer = setTimeout(() => { waiting.splice(waiting.indexOf(go), 1); resolve(false) }, waitMs)
+    waiting.push(go)
+  })
+  return {
+    idle: () => held === 0 && waiting.length === 0,
+    async run<T>(patience: Patience, work: () => Promise<T>): Promise<T | typeof SLOTS_FULL> {
+      if (held < limit) held++
+      else {
+        if (waiting.length >= mostWaiting || patience.ms <= 0) return SLOTS_FULL
+        const started = performance.now()
+        const mine = await turn(patience.ms)
+        patience.ms -= performance.now() - started
+        if (!mine) return SLOTS_FULL
+      }
+      // The place passes straight to the next in line, so a newcomer cannot slip in between.
+      try { return await work() } finally { const next = waiting.shift(); if (next) next(); else held-- }
+    },
+  }
 }
 
 export class BodyLimitError extends Error {}

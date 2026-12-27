@@ -11,6 +11,10 @@ import { sendSignupCode } from './signup-code.js'
 type VerificationMailer = NonNullable<ReturnType<typeof createVerificationMailer>>
 export type IdentityOptions = { allowSignup?: boolean; requireEmailVerification?: boolean; selfService?: boolean; mailer?: VerificationMailer | null; onExistingUser?: (user: { id: string; email: string; name: string }) => Promise<void>; confirmation?: { password?: string; reached: boolean; decline?: boolean; declined?: boolean; invitation?: { workspace: string; invitedBy: string | null } } }
 
+/** Within what NIST SP 800-63B-4 suggests for sign-ins with an authenticator: at most an hour away and a day in all. */
+export const SESSION_HOURS = 12
+export const SESSION_IDLE = '1 hour'
+
 /** Shared with the offline schema/bootstrap tool. Signup policy is explicit at each call site. */
 export function makeIdentity(config: IdentityConfig, pool: Pool, options: IdentityOptions = {}) {
   const verify = options.requireEmailVerification ?? true
@@ -92,7 +96,7 @@ export function makeIdentity(config: IdentityConfig, pool: Pool, options: Identi
       } : {}),
       ...(options.onExistingUser ? { onExistingUserSignUp: async ({ user }: { user: { id: string; email: string; name: string } }) => options.onExistingUser!(user) } : {}) },
     emailVerification,
-    session: { expiresIn: 8 * 3600, disableSessionRefresh: true, freshAge: 300, cookieCache: { enabled: false }, additionalFields: {
+    session: { expiresIn: SESSION_HOURS * 3600, disableSessionRefresh: true, freshAge: 300, cookieCache: { enabled: false }, additionalFields: {
       mfaVerifiedAt: { type: 'date', required: false, input: false },
       lastActiveAt: { type: 'date', required: true, input: false, defaultValue: () => new Date() },
     } },

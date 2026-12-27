@@ -106,7 +106,7 @@
 .integration-center__links a{display:inline-flex;align-items:center;gap:.5rem;padding:.75rem 1rem;border:1px solid #2b3039;border-radius:999px;color:inherit;text-decoration:none}
 .integration-center__links a:hover{border-color:var(--accent,#f97316);color:var(--accent,#f97316)}
 
-.account-subheading{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.account-subheading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 1rem}
 
 .source-status{display:inline-flex;align-items:center;min-height:30px;padding:.3rem .65rem;border:1px solid #4b5664;border-radius:999px;color:#c6ced8;font-size:.78rem;font-weight:650;white-space:nowrap}
 
@@ -188,7 +188,7 @@
 .auth-qr { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 20px; align-items: center; margin-bottom: 14px; }
 .auth-qr svg { display: block; border-radius: 6px; }
 .auth-qr p { margin: 0; font-size: 14px; }
-.auth-qr a { color: #f4f5f7; }
+.account-panel .auth-qr a, .account-security .auth-qr a { color: #f4f5f7; text-decoration: underline; text-underline-offset: 3px; }
 .auth-art { grid-column: 2; grid-row: 1 / -1; position: sticky; top: 0; height: 100dvh; display: grid; align-content: center; justify-items: center; gap: 36px; padding: 48px; border-left: 1px solid #1e2229; background: #0b0d10; }
 .auth-art p { max-width: 34ch; margin: 0; color: #a3a9b4; font-size: 17px; line-height: 1.55; text-align: center; text-wrap: balance; }
 .auth-dots { --x: -300px; --y: -300px; position: relative; width: min(100%, 520px, 62vh); aspect-ratio: 1; }
@@ -232,3 +232,8 @@
 .account-security a{color:#ff7f24}
 #team{display:grid;gap:24px;margin:24px 0;scroll-margin-top:24px}
 #team > *{margin-top:0}
+.account-ended summary { min-height: 44px; padding: 12px 0; }
+.workspace-app .integration-center { max-width: none; }
+.workspace-app .integration-center { border-radius: 4px; background: transparent; }
+.workspace-app .integration-center :is(.button, .account-subheading button, .source-create, .source-secret, .integration-center__links button) { border-radius: 3px; }
+.account-panel p.connection-guides a { display: inline-flex; min-height: 44px; align-items: center; }

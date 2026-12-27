@@ -2,16 +2,18 @@ import { Braces, Code2, Layers, Newspaper, Server, type LucideIcon } from 'lucid
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { confirmAuthenticator, scope, send } from './devices'
 import { getFindingGuidance } from '../../../server/finding-guidance'
-import { APP_KINDS, starterFiles, type AppKind } from './starter-code'
+import { APP_KINDS, assistantText, starterFiles, type AppKind } from './starter-code'
+import { appConfig } from '../../config'
 import './devices.css'
 import './get-started.css'
 
 type Finding = { id: string; ruleId: string; source: string; severity: string; name: string; timestamp: string; status: string }
-type Source = { source: string; lastReceivedAt: string | null }
+type Source = { source: string; lastReceivedAt: string | null; credentialStatus?: string }
 type Connection = { app: string; key: string; expiresAt: string }
 
 const API = '/api/workspace/v1'
-const RULE = 'VC-008'
+/** Separate failed sign-ins raise VC-008. An app that reports a total instead raises VC-002. */
+const RULES = ['VC-008', 'VC-002']
 const KEY_HOURS = 2160
 const time = (value: string) => new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(new Date(value))
 const day = (value: string) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(value))
@@ -35,7 +37,7 @@ function useArrivals(workspaceId: string, app: string | null) {
         const failed = [health, findings].find(reply => !reply.ok)
         setProblem(failed && !failed.ok ? failed.message : '')
         if (health.ok) { const arrived = health.data.sources.find(item => item.source === app)?.lastReceivedAt; if (arrived) setFirst(current => current ?? arrived) }
-        const found = findings.ok ? findings.data.find(item => item.ruleId === RULE && item.source === app && item.status !== 'resolved') : undefined
+        const found = findings.ok ? findings.data.find(item => RULES.includes(item.ruleId) && item.source === app && item.status !== 'resolved') : undefined
         if (found) { setFinding(found); return }
       }
       timer = window.setTimeout(check, checks < 60 ? 5_000 : 15_000)
@@ -71,11 +73,10 @@ function Code({ kind, connection }: { kind: AppKind; connection: Connection }) {
   const files = starterFiles(kind, { origin: window.location.origin, key: connection.key, app: connection.app })
   const [open, setOpen] = useState(0)
   const [copied, setCopied] = useState('')
+  const say = (what: string) => setCopied(`${what} copied.`), blocked = () => setCopied('Copying is blocked in this browser. Select the text and copy it instead.')
   const base = useId()
   const file = files[open]
-  async function copy() {
-    try { await navigator.clipboard.writeText(file.code); setCopied(`${file.name} copied.`) } catch { setCopied('Copying is blocked in this browser. Select the text and copy it instead.') }
-  }
+  async function copy(text: string, what: string) { try { await navigator.clipboard.writeText(text); say(what) } catch { blocked() } }
   return <>
     <div className="start-files" role="tablist" aria-label="Files to add">{files.map((item, index) => <button key={item.name} type="button" role="tab" id={`${base}-${index}`} aria-selected={index === open} aria-controls={`${base}-panel`} tabIndex={index === open ? 0 : -1}
       onClick={() => { setOpen(index); setCopied('') }}
@@ -90,8 +91,11 @@ function Code({ kind, connection }: { kind: AppKind; connection: Connection }) {
       <p>{file.hint}</p>
       {file.secret && <p className="start-secret">This holds your key, which is shown only now. Copy it before you leave this page, and never add it to GitHub.</p>}
       <pre className="start-code" tabIndex={0} aria-label={file.name}><code>{file.code}</code></pre>
-      <div className="devices-tools"><button type="button" className="devices-button" onClick={() => void copy()}>{file.secret ? 'Copy settings' : 'Copy code'}</button>
-        {open < files.length - 1 && <button type="button" className="devices-button" onClick={() => { setOpen(open + 1); setCopied('') }}>Next file</button>}</div>
+      <div className="devices-tools"><button type="button" className="devices-button" onClick={() => void copy(file.code, file.name)}>{file.secret ? 'Copy settings' : 'Copy code'}</button>
+        {file.secret && <button type="button" className="devices-button" onClick={() => void copy(connection.key, 'Your key')}>Copy only the key</button>}
+        {open < files.length - 1 && <button type="button" className="devices-button" onClick={() => { setOpen(open + 1); setCopied('') }}>Next file</button>}
+        {kind === 'wordpress' ? <a className="devices-button" href={`${appConfig.websiteUrl}${appConfig.wordpressPlugin}`} download>Download the plugin</a>
+          : <button type="button" className="devices-button" onClick={() => void copy(assistantText(kind), 'Instructions without your key')}>Copy for an AI assistant</button>}</div>
       <p role="status" className="start-copied">{copied}</p>
     </div>
   </>
@@ -107,7 +111,14 @@ function FindingCard({ finding, practice, children }: { finding: Finding; practi
   </section>
 }
 
-export default function GetStarted({ workspaceId, onOpen }: { workspaceId: string; onOpen: (view: 'overview' | 'findings' | 'uptime') => void }) {
+type Props = { workspaceId: string; onOpen: (view: 'overview' | 'findings' | 'uptime') => void }
+/** Another app starts from an empty page, so nothing of the first one, such as its key or its events, is left in it. */
+export default function GetStarted(props: Props) {
+  const [round, setRound] = useState(0)
+  return <Setup key={round} {...props} again={round > 0} onAgain={() => setRound(value => value + 1)} />
+}
+
+function Setup({ workspaceId, onOpen, again, onAgain }: Props & { again: boolean; onAgain: () => void }) {
   const [enabled, setEnabled] = useState<boolean | null>(null)
   const [kind, setKind] = useState<AppKind>('nextjs')
   const [step, setStep] = useState<Step>(1)
@@ -129,6 +140,8 @@ export default function GetStarted({ workspaceId, onOpen }: { workspaceId: strin
   // Opening the page leaves the focus in the menu. Moving between steps takes it along.
   useEffect(() => { if (shown.current === step) return; shown.current = step; (step === 2 ? nameField : stageTitle).current?.focus() }, [step])
   useEffect(() => { if (arrivals.first) setStep(4) }, [arrivals.first])
+  // The button that was pressed is gone with the finished page.
+  useEffect(() => { if (again) { stageTitle.current?.focus(); window.scrollTo({ top: 0, behavior: 'instant' }) } }, [again])
 
   async function createKey(event: FormEvent) {
     event.preventDefault()
@@ -136,7 +149,11 @@ export default function GetStarted({ workspaceId, onOpen }: { workspaceId: strin
     setPending('key'); setProblem('')
     // Its older events would look like the first ones of this key, so a name is used once here.
     const known = await send<{ sources: Source[] }>(`${API}/source-health`, { headers: scope(workspaceId) }, 'Your connected apps could not be checked.')
-    if (!known.ok || known.data.sources.some(item => item.source === app)) { setProblem(known.ok ? `${app} is already connected. Choose another name, or replace its key on the Account page.` : known.message); setPending(''); return }
+    const used = known.ok && known.data.sources.find(item => item.source === app)
+    if (!known.ok || used) {
+      setProblem(!known.ok ? known.message : used && used.credentialStatus === 'revoked' ? `${app} was disconnected. To connect it again, create its key under Sources, or choose another name.` : `${app} is already connected. Choose another name, or replace its key under Sources.`)
+      setPending(''); return
+    }
     const refused = await confirmAuthenticator(code)
     setCode('')
     if (refused) { setProblem(refused); setPending(''); return }
@@ -168,6 +185,7 @@ export default function GetStarted({ workspaceId, onOpen }: { workspaceId: strin
     <div className="devices-add"><FindingCard finding={arrivals.finding}>
       {!expected && <button type="button" className="devices-button is-go" disabled={pending !== ''} onClick={() => void resolve(arrivals.finding!)}>{pending === 'resolve' ? 'Saving…' : 'This was me testing'}</button>}
       <button type="button" className="devices-button" onClick={() => onOpen('findings')}>Open findings</button>
+      <button type="button" className="devices-button" onClick={onAgain}>Connect another app</button>
       <p role="status" className="start-copied">{problem || (expected ? 'Marked as resolved. A later attack will still raise a new finding.' : '')}</p>
     </FindingCard>
       <aside className="start-side"><section className="devices-panel is-padded"><h2>Next</h2><p>Get told when your website goes down.</p><button type="button" className="devices-button" onClick={() => onOpen('uptime')}>Watch a website</button></section></aside></div>
@@ -200,12 +218,13 @@ export default function GetStarted({ workspaceId, onOpen }: { workspaceId: strin
         <div className="start-stage__foot"><span /><button type="button" className="devices-button is-go" onClick={() => setStep(4)}>I’ve added the code</button></div>
       </div>}
       {connection && step === 4 && <>
-        <div className="start-stage__body"><div><h2 id="start-stage-title" ref={stageTitle} tabIndex={-1}>{arrivals.first ? 'Your first event arrived' : 'Try a wrong password'}</h2>
-          <p>{arrivals.first ? 'Now sign in with a wrong password five times within five minutes. Veycord groups them into one finding.' : 'Start your app and sign in once with a wrong password.'}</p>
-          <div className="start-wait" role="status"><span className="start-dots" aria-hidden="true"><b /><b /><b /></span><strong>{arrivals.first ? 'Connected. Waiting for a finding' : 'Waiting for your first event'}</strong></div>
+        <div className="start-stage__body"><div><h2 id="start-stage-title" ref={stageTitle} tabIndex={-1}>{arrivals.first ? `${connection.app} is connected` : 'Try a wrong password'}</h2>
+          <p>{arrivals.first ? 'Your first event arrived, so you’re done. Veycord now watches for attacks and tells you when something needs you.' : 'Start your app and sign in once with a wrong password.'}</p>
+          <div className={arrivals.first ? 'sr-only' : 'start-wait'} role="status">{!arrivals.first && <span className="start-dots" aria-hidden="true"><b /><b /><b /></span>}<strong>{arrivals.first ? 'Connected' : 'Waiting for your first event'}</strong></div>
           {arrivals.problem && <p className="devices-problem start-retry">{arrivals.problem} Trying again by itself.</p>}</div>
-          <details className="start-help"><summary>Nothing arriving?</summary><ul><li>Restart your app after changing its settings.</li><li>Check that the code runs on your server, not in the browser.</li><li>Look in your app’s log for a line that mentions Veycord.</li></ul></details></div>
-        <div className="start-stage__foot"><button type="button" className="devices-button" onClick={() => setStep(3)}>Back to the code</button>{arrivals.first && <button type="button" className="devices-button" onClick={() => onOpen('overview')}>Go to the dashboard</button>}</div>
+          {arrivals.first ? <details className="start-help"><summary>Want to see it catch something?</summary><p>Sign in with a wrong password five times within five minutes. The finding opens here by itself. If your app sends events in groups, it appears after the next group.</p></details>
+          : <details className="start-help"><summary>Nothing arriving?</summary><ul><li>Restart your app after changing its settings.</li><li>Check that the code runs on your server, not in the browser.</li><li>Look in your app’s log for a line that mentions Veycord.</li><li>401 means the key is wrong or has ended. With 403 or 400, Veycord also says what to change.</li></ul></details>}</div>
+        <div className="start-stage__foot"><button type="button" className="devices-button" onClick={() => setStep(3)}>Back to the code</button>{arrivals.first && <><button type="button" className="devices-button" onClick={onAgain}>Connect another app</button><button type="button" className="devices-button is-go" onClick={() => onOpen('overview')}>Go to the dashboard</button></>}</div>
       </>}
     </section>
     {step === 1 && <section className="start-practice" aria-labelledby="start-practice-title"><div><h2 id="start-practice-title">Just looking?</h2><p>See a made-up finding. Nothing is saved.</p>

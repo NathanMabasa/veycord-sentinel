@@ -806,7 +806,7 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
     })
     await t.test('idle, absolute and stored expiry fail closed; stale MFA cannot change security',async()=>{
       for(const column of ['lastActiveAt','createdAt','expiresAt']){
-        const client=await signIn('viewer');const interval=column==='lastActiveAt'?'31 minutes':'9 hours'
+        const client=await signIn('viewer');const interval=column==='lastActiveAt'?'61 minutes':'13 hours'
         await admin.query(`UPDATE sentinel_identity.session SET "${column}"=now()-interval '${interval}' WHERE "userId"=$1`,[users.viewer.id])
         assert.equal((await client.request('/api/workspace/v1/summary')).status,401)
       }
@@ -977,12 +977,12 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
     await t.test('background refreshes do not keep an unattended session alive',async()=>{
       const client=await signIn('admin')
       const age=async()=>Number((await admin.query('SELECT min(extract(epoch FROM now()-"lastActiveAt")) AS age FROM sentinel_identity.session WHERE "userId"=$1',[users.admin.id])).rows[0].age)
-      const quiet=()=>admin.query(`UPDATE sentinel_identity.session SET "lastActiveAt"=now()-interval '20 minutes' WHERE "userId"=$1`,[users.admin.id])
+      const quiet=()=>admin.query(`UPDATE sentinel_identity.session SET "lastActiveAt"=now()-interval '50 minutes' WHERE "userId"=$1`,[users.admin.id])
       await quiet()
       assert.equal((await client.request('/api/workspace/v1/summary',undefined,{'x-veycord-background':'1'})).status,200)
       assert.ok(await age()>1100,'a page refreshing itself is not a person')
-      assert.equal((await client.request('/api/workspace/v1/summary')).status,200);assert.ok(await age()<1100)
-      await admin.query(`UPDATE sentinel_identity.session SET "lastActiveAt"=now()-interval '31 minutes' WHERE "userId"=$1`,[users.admin.id])
+      assert.equal((await client.request('/api/workspace/v1/summary')).status,200,'fifty minutes away is not too long');assert.ok(await age()<1100)
+      await admin.query(`UPDATE sentinel_identity.session SET "lastActiveAt"=now()-interval '61 minutes' WHERE "userId"=$1`,[users.admin.id])
       assert.equal((await client.request('/api/workspace/v1/summary',undefined,{'x-veycord-background':'1'})).status,401)
     })
     await t.test('identity retention removes only rows past their window',async()=>{
@@ -1094,7 +1094,8 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
     await t.test('password changes and offline MFA recovery revoke sessions',async()=>{
       const a=await signIn('viewer'),b=await signIn('viewer');const user=users.viewer
       const next=randomBytes(24).toString('base64url')
-      assert.equal((await a.request('/api/auth/change-password',{currentPassword:user.password,newPassword:next,revokeOtherSessions:false})).status,200)
+      const realFetch=globalThis.fetch;globalThis.fetch=async()=>{throw new Error('The leaked password list is not asked in tests')}
+      try{assert.equal((await a.request('/api/auth/change-password',{currentPassword:user.password,newPassword:next,revokeOtherSessions:false})).status,200)}finally{globalThis.fetch=realFetch}
       assert.equal((await b.request('/api/workspace/v1/summary')).status,401)
       await resetBudgets();assert.equal((await new Client().request('/api/auth/sign-in/email',{email:user.email,password:user.password})).ok,false)
       user.password=next;const recovered=await signIn('viewer')

@@ -224,7 +224,7 @@ export function Landing() {
       <ul className="vs-proof" aria-label="Project facts">
         <li>Apache-2.0 open source</li>
         <li>Self-hostable</li>
-        <li>WordPress plugin (alpha)</li>
+        <li>WordPress plugin</li>
         <li>Website uptime checks</li>
         <li>Built in South Africa</li>
       </ul>
@@ -446,7 +446,7 @@ const platformTopics = {
     eyebrow:"Platform · Data pipelines",
     title:"Bring app activity into focus.",
     lead:"Connect one server-side source. Choose the events you share. Review them in your workspace.",
-    sections:[["Connect","Use the HTTP API or alpha WordPress adapter."],["Select","Send only the events your team needs."],["Review","See received activity and its source context."]],
+    sections:[["Connect","Use the HTTP API or the WordPress plugin."],["Select","Send only the events your team needs."],["Review","See received activity and its source context."]],
     action:"View integration setup",href:"/integrations",
     visual:"pipeline",
   },
@@ -569,7 +569,7 @@ export function DocsPage() {
           <section id="wordpress">
             <h2>Connect WordPress</h2>
             <p>Install the plugin ZIP, set the private collector URL and credential in wp-config.php, then enable delivery in WordPress settings. Events stay local until the site administrator explicitly enables sending.</p>
-            <a className="button button-primary" href="/downloads/veycord-sentinel-wordpress-1.0.0.zip" download>Download the WordPress plugin <Download size={16}/></a>
+            <a className="button button-primary" href={appConfig.wordpressPlugin} download>Download the WordPress plugin <Download size={16}/></a>
           </section>
           <section id="limits">
             <h2>Know the current limits</h2>

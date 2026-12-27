@@ -61,6 +61,25 @@ export function createVerificationMailer(config: IdentityConfig, fetcher: typeof
           action: { label: 'Open Veycord Sentinel', url: signInUrl }, reason: 'You get this because the password for your Veycord Sentinel account changed.' },
         'Password change notice delivery failed')
     },
+    /** Without a place or device: those are personal data, and the owner knows whether it was them. */
+    async sendSignInChanged(email: string, what: 'new-browser' | 'recovery-code' | 'codes' | 'authenticator') {
+      const [subject, happened] = {
+        'new-browser': ['New sign-in to your account', 'Someone signed in to your account from a browser we do not recognise. They used your password and your authenticator.'],
+        'recovery-code': ['A recovery code was used on your account', 'Someone used your password and one of your recovery codes. That code no longer works.'],
+        codes: ['Your recovery codes were replaced', 'New recovery codes were made for your account. The old ones no longer work.'],
+        authenticator: ['Your authenticator was replaced', 'Your account now uses a new authenticator and new recovery codes. The old ones no longer work, and other browsers were signed out.'],
+      }[what]
+      const when = `${new Date().toISOString().slice(0, 16).replace('T', ' at ')} UTC`
+      const url = new URL('/account', config.origin).toString()
+      // After a replacement the owner's own authenticator no longer works, so only the administrator can finish the recovery.
+      const next = what === 'authenticator' ? 'Then ask the administrator of this installation to reset your authenticator, because your own no longer works.' : 'Then sign in and replace your authenticator on the Account page.'
+      const first = config.turnstile ? 'choose “Forgot password?” on the sign-in page now. A new password signs every browser out.' : 'ask the administrator of this installation for a new password now.'
+      const advice = `If this was you, there is nothing more to do. If it was not, ${first} ${next} Never give a code to anyone who asks for one.`
+      const reason = 'You get this because the sign-in of your Veycord Sentinel account was used or changed.'
+      await deliver(email, subject, `${happened}\n\nWhen: ${when}\n\n${advice}\n\n${url}\n\n${reason}`,
+        { heading: subject, preview: happened, paragraphs: [happened, advice], facts: [['When', when]], action: { label: 'Open Veycord Sentinel', url }, reason },
+        'Sign-in notice delivery failed')
+    },
     async sendAccountDeleted(email: string) {
       const paragraphs = ['Your Veycord Sentinel account was deleted from the account page, with every workspace that only you used. This cannot be undone.', 'Encrypted backups can hold a copy for about 90 days and are then removed automatically.']
       const reason = 'You get this because the account with this address was deleted. If that was not you, tell the administrator of this installation now and change the password of your email account.'

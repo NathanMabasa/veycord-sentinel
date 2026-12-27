@@ -5,7 +5,7 @@ import { endingKeys } from '../src/features/workspace/key-reminders.js'
 import { original, readable } from '../src/features/workspace/readable.js'
 import { parseEventBatch } from '../server/private-validation.js'
 
-const settings = { VEYCORD_URL: 'https://veycord.example.test', VEYCORD_KEY: 'vsc_synthetic', VEYCORD_APP: 'shop' }
+const settings = { VEYCORD_URL: 'https://veycord.example.test', VEYCORD_KEY: 'vsc_synthetic' }
 
 for (const file of ['nextjs/veycord.ts', 'express/veycord.js']) test(`${file} stays light and never breaks a sign-in`, async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
@@ -16,7 +16,8 @@ for (const file of ['nextjs/veycord.ts', 'express/veycord.js']) test(`${file} st
   globalThis.fetch = async (url, init) => { calls.push({ url: String(url), init: init! }); return answer() }
   console.warn = (...parts: unknown[]) => { warnings.push(parts.join(' ')) }
   t.after(() => { globalThis.fetch = realFetch; console.warn = realWarn; for (const name of Object.keys(settings)) delete process.env[name] })
-  const sent = (call: number) => parseEventBatch(JSON.parse(String(calls[call].init.body)))
+  // The server adds the name of the key's app.
+  const sent = (call: number) => parseEventBatch({ events: JSON.parse(String(calls[call].init.body)).events.map((event: object) => ({ source: 'shop', host: 'shop', ...event })) })
   const settle = () => new Promise(resolve => setImmediate(resolve))
   const pass = async (seconds: number) => { t.mock.timers.tick(seconds * 1000); await settle() }
 

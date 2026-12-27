@@ -155,7 +155,7 @@ class FakeStore implements DataStore {
   async listSourceHealth(): Promise<SourceHealth[]> {
     this.calls += 1;
     if (this.fail) throw new Error("database secret");
-    return [{ source: "synthetic-auth", eventsLast24Hours: 2, lastReceivedAt: "2026-12-12T10:00:00.000Z", credentialStatus: "active", credentialExpiresAt: "2027-01-01T00:00:00.000Z" }];
+    return [{ source: "synthetic-auth", eventsLast24Hours: 2, lastReceivedAt: "2026-12-12T10:00:00.000Z", lastEventAt: "2026-12-12T10:00:00.000Z", credentialStatus: "active", credentialExpiresAt: "2027-01-01T00:00:00.000Z" }];
   }
   async listCases(_limit: number): Promise<StoredCase[]> {
     this.calls += 1;
