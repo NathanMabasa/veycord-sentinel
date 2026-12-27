@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import test from 'node:test'
 import { isLeakedPassword } from '../server/identity/leaked-password.js'
 
 test('a password is refused only when the leak list clearly has it, and no answer never blocks anyone', async () => {
-  const password = 'a synthetic password', hash = createHash('sha1').update(password).digest('hex').toUpperCase()
+  // The known SHA-1 of this text, so the test does not repeat the calculation it checks.
+  const password = 'a synthetic password', hash = 'EFA981A76126B93CEF4115ACDA7712FCEE29D9DF'
   const text = (body: string, status = 200) => async () => new Response(body, { status, headers: { 'Content-Type': 'text/plain' } })
   const cases: [string, () => Promise<Response>, boolean][] = [
     ['in the list', text(`${'0'.repeat(35)}:3\r\n${hash.slice(5)}:12\r\n`), true],
