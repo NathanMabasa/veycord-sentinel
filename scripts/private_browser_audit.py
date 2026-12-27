@@ -163,9 +163,12 @@ try:
         expect(page.get_by_role('heading',name='1 event',exact=True)).to_be_visible()
         search('')
         expect(rows).to_have_count(8)
+        def spans(url,hours):
+            asked=parse_qs(urlparse(url).query); return 'from' in asked and (datetime.fromisoformat(asked['to'][0].replace('Z','+00:00'))-datetime.fromisoformat(asked['from'][0].replace('Z','+00:00'))).total_seconds()==hours*3600
         for hours in [1,168,720,24]:
             read_budget(page,4)
-            with page.expect_response(lambda r:'/v1/events?' in r.url and r.request.method=='GET') as ranged, page.expect_response(lambda r:'/v1/event-counts?' in r.url) as counted:
+            # The answer to the search before this one can still arrive, so each wait names its range.
+            with page.expect_response(lambda r:'/v1/events?' in r.url and r.request.method=='GET' and spans(r.url,hours)) as ranged, page.expect_response(lambda r:'/v1/event-counts?' in r.url and spans(r.url,hours)) as counted:
                 page.get_by_role('combobox',name='Time range').select_option(str(hours))
             params=parse_qs(urlparse(ranged.value.url).query)
             elapsed=(datetime.fromisoformat(params['to'][0].replace('Z','+00:00'))-datetime.fromisoformat(params['from'][0].replace('Z','+00:00'))).total_seconds()
