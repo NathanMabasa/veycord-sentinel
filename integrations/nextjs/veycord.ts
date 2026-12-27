@@ -1,5 +1,6 @@
 /**
- * Tells Veycord that a sign-in failed. It sends the time and your app's name, never who tried to sign in.
+ * Tells Veycord that a sign-in failed. It sends the time, never who tried to sign in. Your key says which app it is.
+ * If you run your own Veycord server, it must be from 27 December 2026 or newer.
  * Call it on your server only, and do not wait for it: it never throws and never holds up a sign-in.
  * The first one is sent at once. More that follow within seconds go together in one request, so an attack
  * on your app does not make it send a flood. At most 100 wait in memory, and the oldest make room.
@@ -10,14 +11,12 @@ const MOST_WAITING = 100
 const state = { waiting: new Array(), resting: false }
 
 export async function reportFailedSignIn(): Promise<void> {
-  const { VEYCORD_URL, VEYCORD_KEY, VEYCORD_APP } = process.env
-  if (!VEYCORD_URL || !VEYCORD_KEY || !VEYCORD_APP) return
+  const { VEYCORD_URL, VEYCORD_KEY } = process.env
+  if (!VEYCORD_URL || !VEYCORD_KEY) return
   state.waiting.push({
     eventId: crypto.randomUUID(),
     timestamp: new Date().toISOString(),
     event: 'A sign-in attempt failed',
-    source: VEYCORD_APP,
-    host: VEYCORD_APP,
     severity: 'medium',
     outcome: 'failure',
     attributes: { category: 'authentication', action: 'login_failed' },
@@ -44,14 +43,15 @@ async function send(): Promise<void> {
         headers: { authorization: `Bearer ${process.env.VEYCORD_KEY}`, 'content-type': 'application/json' },
         body: JSON.stringify({ events }),
       })
-      // An unread answer can keep its connection open.
-      response.body?.cancel().catch(() => {})
       if (response.ok) {
         seconds = SECONDS_BETWEEN
+        // An unread answer can keep its connection open.
+        response.body?.cancel().catch(() => {})
       } else {
         // 409 means that your workspace is full. It may make room, so the newest 100 are kept.
         tryAgain = response.status === 408 || response.status === 409 || response.status === 429 || response.status >= 500
-        console.warn(`Veycord did not accept the events (${response.status})`)
+        const answer = await response.json().catch(() => null)
+        console.warn(`Veycord did not accept the events (${response.status}). ${answer?.error?.message ?? ''}`)
       }
     }
   } catch (error) {

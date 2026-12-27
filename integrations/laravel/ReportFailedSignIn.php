@@ -8,7 +8,8 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
- * Tells Veycord that a sign-in failed. It sends the time and your app's name, never who tried to sign in.
+ * Tells Veycord that a sign-in failed. It sends the time, never who tried to sign in. Your key says which app it is.
+ * If you run your own Veycord server, it must be from 27 December 2026 or newer.
  *
  * Do not add ShouldQueue: Laravel's Failed event holds the password that was typed, and a queue would store it.
  */
@@ -18,8 +19,7 @@ class ReportFailedSignIn
     {
         $url = (string) config('services.veycord.url');
         $key = (string) config('services.veycord.key');
-        $app = (string) config('services.veycord.app');
-        if ($url === '' || $key === '' || $app === '') {
+        if ($url === '' || $key === '') {
             return;
         }
         // The key travels with the request, so it must be encrypted. Only your own computer may use plain HTTP.
@@ -34,14 +34,12 @@ class ReportFailedSignIn
                     'eventId' => (string) Str::uuid(),
                     'timestamp' => gmdate('Y-m-d\TH:i:s\Z'),
                     'event' => 'A sign-in attempt failed',
-                    'source' => $app,
-                    'host' => $app,
                     'severity' => 'medium',
                     'outcome' => 'failure',
                     'attributes' => ['category' => 'authentication', 'action' => 'login_failed'],
                 ]]]);
             if (! $response->successful()) {
-                Log::warning('Veycord did not accept the event ('.$response->status().')');
+                Log::warning('Veycord did not accept the event ('.$response->status().'). '.$response->json('error.message'));
             }
         } catch (\Throwable $error) {
             Log::warning('Veycord could not be reached: '.get_class($error));

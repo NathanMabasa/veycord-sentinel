@@ -33,7 +33,7 @@ export type CaseActivity = { id: string; kind: 'created' | 'note' | 'status' | '
 export type CaseReport = { generatedAt: string; case: StoredCase; activity: CaseActivity[]; linkedFinding: StoredFinding | null; linkedEvent: StoredEvent | null }
 export type WorkspaceMember = { id: string; name: string; role: 'admin' | 'analyst' | 'viewer' }
 export type CollectorSource = { id: string; source: string; createdAt: string; expiresAt: string; revokedAt: string | null }
-export type SourceHealth = { source: string; eventsLast24Hours: number; lastReceivedAt: string | null; credentialStatus: 'active' | 'expired' | 'revoked' | 'unmanaged'; /** The latest end date among keys nobody has revoked. */ credentialExpiresAt: string | null }
+export type SourceHealth = { source: string; eventsLast24Hours: number; lastReceivedAt: string | null; /** Unlike lastReceivedAt, not only from the last 24 hours, so a quiet app still counts as connected. */ lastEventAt: string | null; credentialStatus: 'active' | 'expired' | 'revoked' | 'unmanaged'; /** The latest end date among keys nobody has revoked. */ credentialExpiresAt: string | null }
 export type EventQuery = { q?: string; source?: string; severity?: SeverityLevel; from: string; to: string; limit: number; cursor?: string }
 /** How many matching events fall in each equal slice of the asked-for time, oldest first. */
 export type EventCounts = { from: string; to: string; total: number; buckets: { timestamp: string; count: number }[] }

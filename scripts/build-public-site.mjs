@@ -17,14 +17,15 @@ const manifestPath = path.join(clientDirectory, 'manifest.json')
 const { sitemap } = await writePublicPages(clientDirectory, JSON.parse(await readFile(manifestPath, 'utf8')), define)
 await rm(manifestPath)
 // Read by Cloudflare. The old note was replaced by a fuller one.
-await writeFile(path.join(clientDirectory, '_redirects'), '/blog/what-an-experimental-detection-means /blog/security-events-without-the-jargon 301\n')
+await writeFile(path.join(clientDirectory, '_redirects'), '/blog/what-an-experimental-detection-means /blog/security-events-without-the-jargon 301\n/downloads/veycord-sentinel-wordpress-1.0.0.zip /downloads/veycord-sentinel-wordpress-1.1.0.zip 301\n')
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.zip': 'application/zip', '.xml': 'application/xml; charset=utf-8' }
 const publicGuides = ['WEB-APP-INTEGRATION.md', 'WORDPRESS-INTEGRATION.md', 'OSV-SCANNER-INTEGRATION.md', 'COLLECTORS.md', 'PRIVATE-WORKSPACE.md', 'PRIVATE-API.md']
 await mkdir(path.join(clientDirectory, 'docs'), { recursive: true })
 for (const guide of publicGuides) await copyFile(path.resolve('docs', guide), path.join(clientDirectory, 'docs', guide))
 // Built from the committed plugin source so the published download always matches what is reviewed in Git.
-const wordpressDownloadPath = path.join(clientDirectory, 'downloads', 'veycord-sentinel-wordpress-1.0.0.zip')
+const wordpressVersion = (await readFile('integrations/wordpress/veycord-sentinel/veycord-sentinel.php', 'utf8')).match(/^ \* Version: (\d+\.\d+\.\d+)$/m)[1]
+const wordpressDownloadPath = path.join(clientDirectory, 'downloads', `veycord-sentinel-wordpress-${wordpressVersion}.zip`)
 await mkdir(path.dirname(wordpressDownloadPath), { recursive: true })
 await writeFile(wordpressDownloadPath, await zipDirectory('integrations/wordpress/veycord-sentinel', 'veycord-sentinel'))
 types['.md'] = 'text/markdown; charset=utf-8'

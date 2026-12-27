@@ -48,7 +48,7 @@ class Server:
         assert request.headers.get('x-veycord-workspace-id') == synthetic_session()['workspaceId'], 'every request names the chosen workspace'
         page = {'nextCursor': None, 'from': ago(days=1), 'to': ago()}
         fixed = {'/summary': {'eventCount': 1204, 'findingCount': 1, 'openCaseCount': 1, 'latestEventAt': ago(minutes=2), 'storage': {'percent': 42, 'refusedAt': None}}, '/findings': [FINDING], '/cases': [CASE], '/events': [], '/audit': [], '/rules': [], '/operations': None,
-            '/source-health': {'enabled': True, 'windowHours': 24, 'sources': [{'source': 'online-shop', 'eventsLast24Hours': 1204, 'lastReceivedAt': ago(minutes=2), 'credentialStatus': 'active', 'credentialExpiresAt': ago(days=-60)}]},
+            '/source-health': {'enabled': True, 'windowHours': 24, 'sources': [{'source': 'online-shop', 'eventsLast24Hours': 1204, 'lastReceivedAt': ago(minutes=2), 'lastEventAt': ago(minutes=2), 'credentialStatus': 'active', 'credentialExpiresAt': ago(days=-60)}]},
             '/analytics': {'findingTimes': [], 'from': ago(days=1), 'to': ago(), 'buckets': [{'timestamp': ago(hours=hour), 'count': 30 + hour * 3} for hour in range(23, -1, -1)], 'sources': [{'source': 'online-shop', 'count': 1204}], 'severities': [{'severity': 'high', 'count': 1}, {'severity': 'low', 'count': 1203}]},
             '/endpoints': {'enabled': False, 'endpoints': []}, '/uptime': {'enabled': True, 'emailAlerts': True, 'monitors': [], 'alerts': [], 'unread': 0}}
         if path == '/ai':

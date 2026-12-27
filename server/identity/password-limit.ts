@@ -16,6 +16,13 @@ const bucket = (secret: string, kind: Kind, id: string, email?: string): Passwor
 
 export const signedInBucket = (secret: string, userId: string) => bucket(secret, 'signed-in', userId)
 
+/**
+ * Each of these sends an email, so one account must not be able to use up the emails of everyone. With an address, a
+ * password reset clears the count: someone who got in must not leave the owner unable to replace the authenticator.
+ */
+export const SIGN_IN_CHANGES_PER_DAY = 10
+export const signInChangeBucket = (secret: string, userId: string, what: 'changes' | 'new-browser' | 'recovery-code', email?: string): PasswordBucket => ({ key: keyed(secret, `sign-in changes\n${what}\n${userId}`), limit: SIGN_IN_CHANGES_PER_DAY, address: email === undefined ? null : addressKey(secret, email.toLowerCase()) })
+
 const KNOWN_BROWSER = /^([A-Za-z0-9_-]{22})\.([a-f0-9]{64})$/
 const cookieName = (origin: string) => `${origin.startsWith('https:') ? '__Host-' : ''}veycord_known`
 const proof = (secret: string, email: string, id: string) => keyed(secret, `known browser\n${email}\n${id}`)

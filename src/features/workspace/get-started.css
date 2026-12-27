@@ -13,7 +13,7 @@
 .start-stage__body { padding: 30px 0 32px; }
 .start-stage h2 { font-size: 21px; letter-spacing: -.02em; outline: none; }
 .start-stage p { max-width: 70ch; margin: 6px 0 0; color: #aab5c3; }
-.start-stage__foot { display: flex; justify-content: space-between; gap: 12px; padding: 16px 0; border-top: 1px solid var(--line); }
+.start-stage__foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding: 16px 0; border-top: 1px solid var(--line); }
 .start-stage fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .start-stage legend { padding: 0; }
 .start-choices { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 24px 0 0; padding: 0; list-style: none; }

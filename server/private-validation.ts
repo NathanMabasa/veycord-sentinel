@@ -245,6 +245,33 @@ function validateEvent(value: unknown): value is EventInput {
   );
 }
 
+const FIELD_RULES: [string, (event: Record<string, unknown>) => boolean, string][] = [
+  ["eventId", (event) => boundedString(event.eventId, 128, true), "is required: a unique text of at most 128 characters"],
+  ["timestamp", (event) => typeof event.timestamp === "string" && parseRfc3339(event.timestamp) !== null, "is required, like 2026-12-27T10:15:00Z"],
+  ["event", (event) => boundedString(event.event, 500, true), "is required: a short description of at most 500 characters"],
+  ["severity", (event) => ["high", "medium", "low"].includes(event.severity as string), "must be low, medium or high"],
+  ["source", (event) => boundedString(event.source, 80, true), "must be the name of your app"],
+  ["host", (event) => boundedString(event.host, 255, true), "must be a text of at most 255 characters"],
+  ["user", (event) => event.user === undefined || boundedString(event.user, 255), "must be a text of at most 255 characters"],
+  ["srcIp", (event) => event.srcIp === undefined || (boundedString(event.srcIp, 45, true) && isIP(event.srcIp) !== 0), "must be an IP address"],
+  ["outcome", (event) => event.outcome === undefined || boundedString(event.outcome, 80), "must be a text of at most 80 characters"],
+  ["attributes", (event) => event.attributes === undefined || validateAttributes(event.attributes), "must be a flat list of at most 32 short values"],
+];
+
+/** Says what to fix, for the person connecting an app. Names fields and never repeats what was sent. Null when all is well. */
+export function eventBatchProblem(value: unknown): string | null {
+  if (!isRecord(value) || Object.keys(value).length !== 1 || !Array.isArray(value.events)) return 'Send JSON with only one field, "events", which holds a list';
+  if (value.events.length < 1 || value.events.length > MAX_BATCH_EVENTS) return `Send between 1 and ${MAX_BATCH_EVENTS} events at a time`;
+  const index = value.events.findIndex((event) => !validateEvent(event));
+  if (index < 0) return null;
+  const event: unknown = value.events[index], place = `Event ${index + 1}`;
+  if (!isRecord(event)) return `${place} must be an object`;
+  const wrong = FIELD_RULES.find(([, passes]) => !passes(event));
+  if (wrong) return `${place}: ${wrong[0]} ${wrong[2]}`;
+  if (Object.keys(event).some((key) => !EVENT_FIELDS.has(key))) return `${place} has a field Veycord does not know. Allowed: ${[...EVENT_FIELDS].join(", ")}`;
+  return `${place}: raw must be a text of at most 16,384 characters`;
+}
+
 export function parseEventBatch(value: unknown): EventInput[] {
   if (
     !isRecord(value) ||

@@ -68,6 +68,7 @@ class Server:
                          finding(2, 'VC-001', 'Unusual script on a computer', 'medium', 'fin-laptop.example.test', 'office-computers', 'A script ran with its contents hidden.', technique='T1059.001', hours=5),
                          finding(4, 'VC-008', 'Repeated failed sign-ins', 'high', 'shop.example.test', 'online-shop', '9 failed sign-ins.', 'resolved', days=3)] if busy else []
         self.cases = [dict(CASE)] if busy else []
+        self.keys = [] if day == 'empty' else [app_key(51, 'online-shop'), app_key(52, 'office-login'), app_key(53, 'old-website', days=6), app_key(54, 'office-login', days=40)]
         self.events = [] if day == 'empty' else [dict(item) for item in EVENTS]
         self.audit = [{'id': key(90 + number), 'occurredAt': ago(hours=number), 'action': action, 'actor': 'user', 'resourceId': key(70 + number), 'details': {'actorId': who, **details}} for number, (action, who, details) in enumerate([('limits.updated', 'user-1', {'findingEmails': 'off', 'previous': 'medium'}), ('case.updated', 'user-gone', {})])] if busy else []
         self.latest = None if day == 'empty' else ago(days=2) if day == 'silent' else ago(seconds=40)
@@ -99,6 +100,12 @@ class Server:
         if path == '/live':
             assert request.headers.get('x-veycord-background') == '1', 'a waiting screen never keeps a sign-in alive'
             return self.waiting.append(route) if query.get('since') == self.version() else self.reply(route, {'version': self.version(), 'events': self.stored, 'work': self.work})
+        if path == '/sources' and request.method == 'POST':
+            self.keys.insert(0, app_key(60 + len(self.keys), request.post_data_json['source']))
+            return self.reply(route, {**self.keys[0], 'token': 'synthetic-token'}, 201)
+        if path.startswith('/sources/') and request.method == 'DELETE':
+            next(item for item in self.keys if item['id'] == path.split('/')[2])['revokedAt'] = ago()
+            return self.reply(route, {'revoked': True})
         if path == '/finding-alerts' and request.method == 'PATCH':
             self.level = request.post_data_json['level']
             return self.reply(route, {'level': self.level})
@@ -134,8 +141,9 @@ class Server:
         fixed = {'/summary': {'eventCount': 0 if self.day == 'empty' else 21040, 'findingCount': len(self.findings) + self.unloaded, 'openCaseCount': len(self.cases), 'latestEventAt': self.latest, 'storage': {'percent': 42, 'refusedAt': None}}, '/findings': self.findings, '/cases': self.cases, '/audit': self.audit, '/members': [{'id': 'user-1', 'name': 'Thandi Synthetic', 'role': 'admin'}],
             '/rules': [{'id': 'VC-008', 'name': 'Repeated failed sign-ins', 'severity': 'high', 'techniqueId': 'T1110'}, {'id': 'VC-001', 'name': 'Unusual script', 'severity': 'medium', 'techniqueId': 'T1059.001'}, {'id': 'VC-009', 'name': 'New service', 'severity': 'medium', 'techniqueId': 'T1543.003'}],
             '/operations': {'limits': {'maxEvents': 1000000, 'maxEventBytes': 2000000000, 'maxCases': 1000, 'maxAuditEntries': 200000, 'retentionDays': 30}, 'usage': {'eventCount': 21040, 'eventBytes': 9000000, 'caseCount': 1, 'auditCount': 40}, 'retention': {'cutoff': ago(days=30), 'eligibleEvents': 0, 'heldEvents': 0}},
-            '/source-health': {'enabled': True, 'windowHours': 24, 'sources': [] if self.day == 'empty' else [{'source': 'online-shop', 'eventsLast24Hours': 0 if self.day == 'silent' else 804, 'lastReceivedAt': None if self.day == 'silent' else self.latest, 'credentialStatus': 'active', 'credentialExpiresAt': ago(days=-60)},
-                {'source': 'office-login', 'eventsLast24Hours': 0 if self.day == 'silent' else 169, 'lastReceivedAt': None if self.day == 'silent' else self.latest, 'credentialStatus': 'active', 'credentialExpiresAt': ago(days=-60)}] + ([{'source': 'old-website', 'eventsLast24Hours': 0, 'lastReceivedAt': None, 'credentialStatus': 'expired', 'credentialExpiresAt': ago(days=6)}] if self.day == 'busy' else [])},
+            '/source-health': {'enabled': True, 'windowHours': 24, 'sources': [] if self.day == 'empty' else [{'source': 'online-shop', 'eventsLast24Hours': 0 if self.day == 'silent' else 804, 'lastReceivedAt': None if self.day == 'silent' else self.latest, 'lastEventAt': None if self.day == 'silent' else self.latest, 'credentialStatus': 'active', 'credentialExpiresAt': ago(days=-60)},
+                {'source': 'office-login', 'eventsLast24Hours': 0 if self.day == 'silent' else 169, 'lastReceivedAt': None if self.day == 'silent' else self.latest, 'lastEventAt': None if self.day == 'silent' else self.latest, 'credentialStatus': 'active', 'credentialExpiresAt': ago(days=-60)}] + ([{'source': 'old-website', 'eventsLast24Hours': 0, 'lastReceivedAt': None, 'lastEventAt': None, 'credentialStatus': 'expired', 'credentialExpiresAt': ago(days=6)}] if self.day == 'busy' else [])},
+            '/sources': {'enabled': True, 'sources': self.keys},
             '/analytics': {'from': ago(hours=24), 'to': ago(), 'buckets': [{'timestamp': ago(hours=24 - hour), 'count': count} for hour, count in enumerate(self.hours)], 'findingTimes': [{'timestamp': item['timestamp'], 'severity': item['severity'], 'count': 1} for item in self.findings], 'sources': [{'source': 'online-shop', 'count': 804}, {'source': 'office-login', 'count': 169}] if sum(self.hours) else [], 'severities': []},
             '/attack-origins': {'windowDays': 7, 'lookupConfigured': True, 'signInScope': 'workspace', 'countries': [{'country': 'NL', 'sourceEvents': 14, 'signInFailures': 22}, {'country': 'BR', 'sourceEvents': 9, 'signInFailures': 0}], 'other': {'sourceEvents': 2, 'signInFailures': 0, 'countries': 1}, 'unknown': {'sourceEvents': 0, 'signInFailures': 0}},
             '/endpoints': {'enabled': True, 'endpoints': self.devices}, '/uptime': {'enabled': True, 'emailAlerts': True, 'monitors': self.monitors, 'alerts': [], 'unread': 0},
@@ -145,10 +153,14 @@ class Server:
             return self.reply(route, fixed[path], page={'nextCursor': None})
         self.reply(route, {'code': 'UNAVAILABLE', 'message': 'Not part of this audit'}, 503)
 
+def app_key(number, source, **expires):
+    return {'id': key(number), 'source': source, 'createdAt': ago(days=30), 'expiresAt': ago(**(expires or {'days': -60})), 'revokedAt': None}
+
 def visit(browser, server, role='admin', width=1440, height=1000, hurry=False):
     context = browser.new_context(viewport={'width': width, 'height': height}, reduced_motion='reduce', timezone_id=ZONE, locale='en-GB', has_touch=width < 600)
     context.route('**/api/session/v1', lambda route: route.fulfill(status=200, content_type='application/json', body=json.dumps({'data': synthetic_session(role)})))
     context.route('**/api/workspace/v1/**', server.handle)
+    context.route('**/api/auth/two-factor/verify-totp', lambda route: route.fulfill(status=200, content_type='application/json', body='{}'))
     page = context.new_page()
     page.clock.set_fixed_time(NOW)
     if hurry:  # The gaps between refreshes pass sixty times as fast. Time limits on requests stay as they are. Set after the clock, which replaces both.
@@ -525,6 +537,42 @@ with sync_playwright() as play:
     server.day, server.latest, server.hours = 'silent', ago(days=2), [0] * 24
     expect(page.get_by_text('It has gone quiet.')).to_be_visible(timeout=30000)
     check('silence shows on an open dashboard', True)
+    context.close()
+
+    # Connected apps are managed where they are listed. A question names its app, so the wrong one is never ended.
+    server = Server()
+    context, page = visit(browser, server)
+    go(page, 'Sources')
+    panel = page.get_by_role('region', name='Connections and keys')
+    expect(panel.get_by_role('button', name='Disconnect online-shop')).to_be_visible()
+    check('an expired key an app has replaced is history', panel.get_by_role('button', name=re.compile('office-login$')).count() == 2)
+    panel.get_by_role('button', name='Disconnect online-shop').click()
+    expect(panel.get_by_role('heading', name='Disconnect online-shop?')).to_be_visible()
+    panel.get_by_role('button', name='Replace key for office-login').click()
+    check('replacing one key closes the question about another', panel.get_by_role('heading', name=re.compile('^Disconnect')).count() == 0)
+    panel.get_by_label('Current authenticator code').fill('123456')
+    panel.get_by_role('button', name='Create replacement key').click()
+    expect(panel.get_by_label('One-time source key')).to_have_value('synthetic-token')
+    panel.get_by_role('button', name='I updated the app, end the old key').click()
+    panel.get_by_label('Current authenticator code').fill('123456')
+    panel.get_by_role('button', name='End this key', exact=True).click()
+    expect(panel.get_by_text('The old key has ended.')).to_be_visible()
+    panel.get_by_role('button', name='I saved it').click()
+    check('the replacement still works', [item['source'] for item in server.keys if not item['revokedAt']].count('office-login') == 2)
+    panel.get_by_role('button', name='Disconnect old-website').click()
+    panel.get_by_label('Current authenticator code').fill('123456')
+    panel.get_by_role('button', name='Disconnect', exact=True).last.click()
+    expect(panel.get_by_text('old-website is disconnected.')).to_be_visible()
+    check('an app with an expired key can be removed', panel.get_by_role('button', name='Disconnect old-website').count() == 0 and next(item for item in server.keys if item['source'] == 'old-website')['revokedAt'])
+    page.get_by_role('button', name='Create a key', exact=True).click()
+    page.get_by_label('Name of the app').fill('My Shop')
+    check('an app name becomes a safe name the browser accepts', page.get_by_label('Name of the app').input_value() == 'my-shop' and page.get_by_label('Name of the app').evaluate('field => field.checkValidity() && !new RegExp("^(?:" + field.pattern + ")$", "v").test("a b")'))
+    page.locator('.source-create').get_by_role('button', name='Cancel').click()
+    context.close()
+    context, page = visit(browser, Server(), 'viewer')
+    go(page, 'Sources')
+    expect(page.get_by_role('table', name='Apps and tools that send events')).to_be_visible()
+    check('a viewer is not offered keys', page.get_by_role('region', name='Connections and keys').count() == 0)
     context.close()
 
     context, page = visit(browser, Server('empty'), 'viewer')

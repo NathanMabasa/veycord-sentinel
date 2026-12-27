@@ -4,6 +4,6 @@ if (typeof window !== 'undefined') for (const name of ['pointerdown', 'pointermo
 
 /**
  * Pages refresh by themselves. Without this mark, an unattended screen would keep its own sign-in alive past the
- * 30-minute limit. The server only uses it to withhold the extension, so sending it falsely gains nothing.
+ * one-hour limit. The server only uses it to withhold the extension, so sending it falsely gains nothing.
  */
 export const backgroundMark = (now = Date.now()): Record<string, string> => now - lastInput > QUIET_MS ? { 'x-veycord-background': '1' } : {}

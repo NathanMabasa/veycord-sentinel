@@ -1,6 +1,6 @@
 # Veycord Sentinel hosted service: Privacy notice
 
-**Version 2026-12-24.** This notice explains how personal information is handled in the hosted Veycord Sentinel service at app.veycordsentinel.com, under the Protection of Personal Information Act 4 of 2013 (POPIA).
+**Version 2026-12-27.** This notice explains how personal information is handled in the hosted Veycord Sentinel service at app.veycordsentinel.com, under the Protection of Personal Information Act 4 of 2013 (POPIA).
 
 The service is run by **Nathan Mabasa**, an individual software developer in South Africa ("I", "me"). It is not run by a company. If a company takes over the service, account holders will be told by email first.
 
@@ -40,6 +40,7 @@ The lawful basis is performing the agreement with you, and the legitimate intere
 | --- | --- | --- |
 | Rackzar | Server and database hosting | South Africa |
 | Cloudflare | Network protection (Tunnel), bot check (Turnstile), email delivery, encrypted backups, and the AI model behind Veycord AI if your workspace turns it on | Global network, including outside South Africa; backups in Western Europe |
+| [Have I Been Pwned](https://haveibeenpwned.com/Passwords) | Checks whether a new password is in a list of leaked passwords. It gets only the first five characters of a one-way hash of the password, which many passwords share, and nothing that identifies you | Global network, including outside South Africa |
 
 Some information therefore leaves South Africa. This is needed to provide the service you signed up for, and Cloudflare is bound by its [data processing addendum](https://www.cloudflare.com/cloudflare-customer-dpa/) to protect it.
 

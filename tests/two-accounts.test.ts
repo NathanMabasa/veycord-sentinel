@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
 import { execFile as execCallback } from 'node:child_process'
 import { promisify } from 'node:util'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { serve } from '@hono/node-server'
+import { createServer } from 'vite'
 import { createGateway } from '../server/gateway.js'
 import { identityFixture } from './helpers/identity-fixture.js'
 
@@ -362,6 +368,52 @@ test('two people who sign up separately can never read or change each other\'s d
       assert.equal((await admin.query('SELECT count(*) FROM sentinel_identity.memberships WHERE workspace_id=$1', [bob.workspace])).rows[0].count, '1', 'an invitation alone gives no access')
       assert.equal((await bob.request('/api/workspace/v1/invitations', { email: 'bob@strangers.example.test', role: 'admin' }, 'POST', alice.workspace)).status, 403)
       assert.equal((await admin.query('SELECT count(*) FROM sentinel_identity.memberships WHERE workspace_id=$1', [alice.workspace])).rows[0].count, '1')
+    })
+    await t.test('the code shown on Get started connects an app and raises a finding', async () => {
+      type Files = { name: string; code: string }[]
+      // Read as the page reads it, so what is tested is exactly what people copy.
+      const vite = await createServer({ configFile: false, logLevel: 'silent', appType: 'custom', server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true } })
+      const folder = await mkdtemp(join(tmpdir(), 'veycord-apps-'))
+      const listening = await new Promise<ReturnType<typeof serve>>(resolve => { const server = serve({ fetch: gateway.fetch, hostname: '127.0.0.1', port: 0 }, () => resolve(server)) })
+      const address = `http://127.0.0.1:${(listening.address() as AddressInfo).port}`
+      const node = (file: string, settings: string) => (cwd: string) => {
+        const app = `const { reportFailedSignIn } = await import('./${file}'); for (let i = 0; i < 5; i++) reportFailedSignIn(); setTimeout(() => {}, 9000)`
+        return execFile(process.execPath, [`--env-file=${settings}`, '--import', import.meta.resolve('tsx'), '--input-type=module', '-e', app], { cwd, env: { PATH: process.env.PATH } })
+      }
+      const apps: Record<string, (cwd: string, files: Files) => Promise<{ stderr: string }>> = {
+        nextjs: node('lib/veycord.ts', '.env.local'),
+        express: node('veycord.js', '.env'),
+        other: (cwd, files) => execFile('bash', ['-ec', `for i in 1 2 3 4 5; do\n${files[0].code.replace('curl ', 'curl -sS --fail-with-body ')}\ndone`], { cwd, env: { PATH: process.env.PATH } }),
+      }
+      try {
+        const { starterFiles, assistantText } = await vite.ssrLoadModule('/src/features/workspace/starter-code.ts') as { starterFiles: (kind: string, connection: object) => Files; assistantText: (kind: string) => string }
+        for (const kind of ['nextjs', 'express', 'laravel', 'other']) { const text = assistantText(kind); assert.match(text, /login_failed/); assert.doesNotMatch(text, /vsc_|VEYCORD_(URL|KEY)=/) }
+        await resetBudgets()
+        await Promise.all(Object.entries(apps).map(async ([kind, run]) => {
+          const app = `connect-${kind}`, cwd = join(folder, kind)
+          const created = await alice.request('/api/workspace/v1/sources', { source: app, ttlHours: 2160 })
+          assert.equal(created.status, 201)
+          const files = starterFiles(kind, { origin: address, key: (await created.json()).data.token, app })
+          await mkdir(cwd)
+          await writeFile(join(cwd, 'package.json'), '{"type":"module"}')
+          for (const file of files) if (/^[\w./-]+$/.test(file.name)) { await mkdir(dirname(join(cwd, file.name)), { recursive: true }); await writeFile(join(cwd, file.name), file.code) }
+          const { stderr } = await run(cwd, files)
+          assert.equal(stderr, '', `${kind} connects without a complaint`)
+        }))
+        const health = (await (await alice.request('/api/workspace/v1/source-health')).json()).data.sources as { source: string; lastReceivedAt: string | null }[]
+        const findings = (await (await alice.request('/api/workspace/v1/findings')).json()).data as { source: string; ruleId: string }[]
+        await admin.query("UPDATE public.events SET received_at=received_at-interval '3 days' WHERE workspace_id=$1 AND source='connect-express'", [alice.workspace])
+        const quiet = ((await (await alice.request('/api/workspace/v1/source-health')).json()).data.sources as { source: string; lastReceivedAt: string | null; lastEventAt: string | null }[]).find(item => item.source === 'connect-express')!
+        assert.equal(quiet.lastReceivedAt, null)
+        assert.ok(quiet.lastEventAt, 'an app that is quiet for days still counts as connected')
+        for (const kind of Object.keys(apps)) {
+          assert.ok(health.find(item => item.source === `connect-${kind}`)?.lastReceivedAt, `${kind} shows as connected`)
+          assert.deepEqual(findings.filter(item => item.source === `connect-${kind}`).map(item => item.ruleId), ['VC-008'], `${kind} raises one finding`)
+          assert.equal((await admin.query('SELECT count(*)::int AS n FROM public.events WHERE workspace_id=$1 AND source=$2 AND host=$2', [alice.workspace, `connect-${kind}`])).rows[0].n, 5, `${kind} loses nothing`)
+        }
+      } finally {
+        await vite.close(); await new Promise(resolve => listening.close(resolve)); await rm(folder, { recursive: true, force: true })
+      }
     })
     await t.test('deleting an account removes everything of that person and nothing of anyone else', async () => {
       const remove = async (body: unknown, args: string[] = []) => {

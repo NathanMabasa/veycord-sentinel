@@ -34,7 +34,7 @@
     "identity:invite": "node --env-file-if-exists=.env --import tsx db/identity/invite.ts",
     "identity:delete": "node --env-file-if-exists=.env --import tsx db/identity/delete-account.ts",
     "test:load": "tsx tests/load.ts",
-    "test:identity": "tsx --test tests/identity.test.ts tests/two-accounts.test.ts tests/break-in.test.ts",
+    "test:identity": "tsx --test tests/identity.test.ts tests/two-accounts.test.ts tests/authenticator.test.ts tests/break-in.test.ts",
     "collector:operator": "node --env-file-if-exists=.env --import tsx db/collector-operator.ts",
     "collector:sample": "node --import tsx scripts/collector-sample.ts"
   },

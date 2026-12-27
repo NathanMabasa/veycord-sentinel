@@ -13,7 +13,10 @@ const securityHeaders = {
 }
 
 // Same addresses as the _redirects file, which only static hosting reads.
-const moved: Record<string, string> = { '/blog/what-an-experimental-detection-means': '/blog/security-events-without-the-jargon' }
+const moved: Record<string, string> = {
+  '/blog/what-an-experimental-detection-means': '/blog/security-events-without-the-jargon',
+  '/downloads/veycord-sentinel-wordpress-1.0.0.zip': '/downloads/veycord-sentinel-wordpress-1.1.0.zip',
+}
 const decode = (base64: string) => Uint8Array.from(atob(base64), character => character.charCodeAt(0))
 
 // Public website and synthetic fixture API only: deliberately no private gateway, PostgreSQL or env bindings.
@@ -38,10 +41,10 @@ export default {
         response = new Response(page ? decode(page.base64) : 'Not found', { status: 404, headers: { 'Content-Type': page?.contentType ?? 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache' } })
       } else {
         const body = decode(asset.base64)
-        const download = path === '/downloads/veycord-sentinel-wordpress-1.0.0.zip'
+        const download = /^\/downloads\/(veycord-sentinel-wordpress-\d+\.\d+\.\d+\.zip)$/.exec(path)?.[1]
         response = new Response(body, { headers: {
           'Content-Type': asset.contentType,
-          ...(download ? { 'Content-Disposition': 'attachment; filename="veycord-sentinel-wordpress-1.0.0.zip"' } : {}),
+          ...(download ? { 'Content-Disposition': `attachment; filename="${download}"` } : {}),
           'Cache-Control': path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
         } })
       }
