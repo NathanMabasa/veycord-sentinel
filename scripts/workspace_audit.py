@@ -182,6 +182,8 @@ def inspect(page, name, width, full=True):
     if SHOTS:
         SHOTS.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=str(SHOTS / f'{name}-{width}.png'), full_page=full)
+    # The top bar stays in place while a page scrolls, so a button half under it would count as too small.
+    page.evaluate('scrollTo(0, 0)')
     found = page.evaluate("""async () => (await axe.run('.workspace-app', {runOnly: {type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}})).violations.map(v => [v.id, v.nodes.map(n => n.target.join(' ') + ' ' + n.failureSummary)])""")
     check(f'{name} at {width}px has no axe violations: {found}', not found)
     check(f'{name} at {width}px does not scroll sideways', page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
