@@ -17,7 +17,7 @@ with sync_playwright() as p:
     audit = page.get_by_role("region", name="Activity log", exact=True)
     expect(audit.get_by_text("App key created", exact=True)).to_be_visible()
     expect(audit.get_by_text("App key ended", exact=True)).to_be_visible()
-    expect(audit.get_by_text("Collector", exact=True).first).to_be_visible()
+    expect(audit.get_by_text("Connected app", exact=True).first).to_be_visible()
     for width in [1440, 320]:
         page.set_viewport_size({"width": width, "height": 1000})
         audit.scroll_into_view_if_needed()

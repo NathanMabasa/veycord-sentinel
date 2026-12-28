@@ -13,7 +13,7 @@ type Show = 'open' | 'resolved' | 'all'
 const matches = (item: StoredFinding, show: Show) => show === 'all' || (show === 'resolved') === (item.status === 'resolved')
 const STATUS = { new: 'New', investigating: 'Investigating', resolved: 'Resolved' } as const
 
-export default function FindingsView({ findings, moreOpen, total, selected, onSelect, busy, canWrite, status, onTriage, onCreateCase, onExplain, onSearch }: {
+export default function FindingsView({ findings, moreOpen, total, selected, onSelect, busy, canWrite, status, onTriage, onCreateCase, caseId, onOpenCase, onExplain, onSearch }: {
   findings: StoredFinding[]
   /** The list stopped before the last open finding. */
   moreOpen: boolean
@@ -25,6 +25,9 @@ export default function FindingsView({ findings, moreOpen, total, selected, onSe
   status: ReactNode
   onTriage: (finding: StoredFinding, status: StoredFinding['status']) => void
   onCreateCase: (finding: StoredFinding) => void
+  /** A case made from this finding, if one is loaded. */
+  caseId: string | null
+  onOpenCase: (id: string) => void
   onExplain?: (subject: Subject) => void
   onSearch: (query: string) => void
 }) {
@@ -51,11 +54,11 @@ export default function FindingsView({ findings, moreOpen, total, selected, onSe
         : <p className="wk-empty">{inView.length ? 'No findings with this severity.' : !findings.length ? 'No findings yet. They appear when events match a rule.' : show === 'open' ? 'Nothing is waiting. Every loaded finding is resolved.' : cut ? 'Resolved findings are not loaded, because the open ones fill the list.' : 'No resolved findings yet.'}</p>}
       {cut && <p className="wk-note">Showing {findings.length} of {total.toLocaleString()} findings, open and most serious first.{moreOpen ? ' Resolve some to see the rest.' : ''}</p>}
     </section>
-    {selected && <Details finding={selected} onClose={() => onSelect(null)} {...{ busy, canWrite, status, onTriage, onCreateCase, onExplain, onSearch }} />}
+    {selected && <Details finding={selected} onClose={() => onSelect(null)} {...{ busy, canWrite, status, onTriage, onCreateCase, caseId, onOpenCase, onExplain, onSearch }} />}
   </div>
 }
 
-function Details({ finding, onClose, busy, canWrite, status, onTriage, onCreateCase, onExplain, onSearch }: { finding: StoredFinding; onClose: () => void } & Pick<Parameters<typeof FindingsView>[0], 'busy' | 'canWrite' | 'status' | 'onTriage' | 'onCreateCase' | 'onExplain' | 'onSearch'>) {
+function Details({ finding, onClose, busy, canWrite, status, onTriage, onCreateCase, caseId, onOpenCase, onExplain, onSearch }: { finding: StoredFinding; onClose: () => void } & Pick<Parameters<typeof FindingsView>[0], 'busy' | 'canWrite' | 'status' | 'onTriage' | 'onCreateCase' | 'caseId' | 'onOpenCase' | 'onExplain' | 'onSearch'>) {
   const guide = getFindingGuidance(finding.ruleId)
   const locked = busy || !canWrite
   return <SidePanel rowId={finding.id} title={finding.name} onClose={onClose}>
@@ -65,16 +68,17 @@ function Details({ finding, onClose, busy, canWrite, status, onTriage, onCreateC
       {finding.status === 'resolved' ? <button type="button" className="wk-button" disabled={locked} onClick={() => onTriage(finding, 'new')}>Reopen</button> : <>
         {finding.status === 'new' && <button type="button" className="wk-primary" disabled={locked} onClick={() => onTriage(finding, 'investigating')}>Start investigating</button>}
         <button type="button" className={finding.status === 'new' ? 'wk-button' : 'wk-primary'} disabled={locked} onClick={() => onTriage(finding, 'resolved')}>Resolve</button></>}
-      <button type="button" className="wk-button" disabled={locked} onClick={() => onCreateCase(finding)}>Create case</button>
+      {caseId ? <button type="button" className="wk-button" onClick={() => onOpenCase(caseId)}>Open case</button>
+        : <button type="button" className="wk-button" disabled={locked} onClick={() => onCreateCase(finding)}>Create case</button>}
       {onExplain && <button type="button" className="wk-button" onClick={() => onExplain({ kind: 'finding', id: finding.id, name: finding.name, severity: severityName(finding.severity), reason: finding.reason, techniqueId: finding.techniqueId })}>Explain with AI</button>}
     </div>
     <h3>What happened</h3>
     {guide && <><p>{guide.meaning}</p><p>{guide.whyItMatters}</p></>}
-    <p>{finding.reason}</p>
+    {!guide && <p>{finding.reason}</p>}
     {guide && <><h3>What to check next</h3><ol>{guide.nextSteps.map(step => <li key={step}>{step}</li>)}</ol></>}
     {finding.evidence?.length > 0 && <><h3>Evidence</h3><ul>{finding.evidence.slice(0, 20).map((item, index) => <li key={index}>{item}</li>)}</ul></>}
     <details className="wk-more"><summary>More details</summary>
-    {guide && <><h3>It could also be</h3><ul>{guide.benignReasons.map(reason => <li key={reason}>{reason}</li>)}</ul></>}
+    {guide && <><h3>It could also be</h3><ul>{guide.benignReasons.map(reason => <li key={reason}>{reason}</li>)}</ul><h3>What the rule looks for</h3><p>{finding.reason}</p></>}
     <dl className="wk-fields">
       <div><dt>Host</dt><dd>{finding.host ? <button type="button" className="wk-link" title="Search events for this host" onClick={() => onSearch(original(finding).host)}>{finding.host}</button> : 'Unknown'}</dd></div>
       <div><dt>App</dt><dd>{finding.source}</dd></div>

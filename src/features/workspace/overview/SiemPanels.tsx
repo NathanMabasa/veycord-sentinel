@@ -9,9 +9,10 @@ export function AttackMatrix({ rules, findings, onNavigate }: { rules: RuleSumma
   const columns = [...TACTICS, ...(cells.some(cell => cell.tactic === 'Other') ? ['Other' as const] : [])]
   return <section className="overview-card siem-panel siem-matrix" data-entrance="panel" aria-labelledby="siem-matrix-title">
     <header className="siem-panel__head">
-      <h2 id="siem-matrix-title">ATT&amp;CK coverage</h2>
+      <h2 id="siem-matrix-title">What Veycord watches for</h2>
       <span className="siem-panel__meta">{observed} of {cells.length} seen</span>
     </header>
+    <p className="siem-matrix__about">Each box is a method attackers use, under its standard name. A coloured box has an open finding.</p>
     <div className="siem-matrix__grid" role="list" aria-label="Techniques by tactic">
       {columns.map(tactic => {
         const items = cells.filter(cell => cell.tactic === tactic)

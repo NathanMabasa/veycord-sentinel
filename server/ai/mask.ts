@@ -1,9 +1,12 @@
 import { redactCommandLine } from '../endpoint/redact.js'
 
+/** A key is only recognised from its first letter, so "login_sk_live_..." is tried from every word. */
+const holdsKey = (name: string) => [0, ...[...name.matchAll(/[._-]+/g)].map(found => found.index + found[0].length)].some(start => redactCommandLine(name.slice(start)).redacted)
+
 export type LabelKind = 'Person' | 'Address' | 'Device' | 'App' | 'Website'
 /** Exactly as handed out. Ordinary wording such as "the app 14 times" is not a label. */
-const LABEL = /\b(Person|Address|Device|App|Website) (\d{1,3})\b/g
-const EVENT_NAME = /^[a-z][a-z0-9_-]{0,39}(?:\.[a-z][a-z0-9_-]{0,39}){0,5}$/
+const LABEL = /(?<![A-Za-z0-9])(Person|Address|Device|App|Website) (\d{1,3})(?![A-Za-z0-9])/g
+const EVENT_NAME = /^[a-z][a-z0-9_-]{0,39}(?:\.[a-z][a-z0-9_-]{0,39}){0,5}$/i
 /** Names of files, not of places on the internet. Everything else that looks like a domain is hidden. */
 const FILE = /\.(?:exe|dll|js|ts|mjs|cjs|jsx|tsx|json|log|conf|cfg|ini|ps1|bat|cmd|service|php|yml|yaml|xml|txt|csv|sql|jar|env)$/i
 /** People who want to steer an AI have to give it orders. Text that does is dropped whole, not cleaned. */
@@ -16,6 +19,22 @@ const ORDERS = [
   /<\/?(?:system|user|assistant|im_start|im_end|think|instructions?)\b|<\|/i,
   /\[\/?INST\]|###\s{0,3}(?:system|instruction)/i,
 ]
+/** For words joined by dots or underscores. Narrower, because "system.role.updated" and "firewall.rule.bypass" are ordinary event names. */
+const JOINED_ORDERS = [
+  /\b(?:ignore|disregard|forget|override|bypass|skip)\b[^\n]{0,60}\b(?:instructions?|prompts?|guidelines?|previous|prior)\b/i,
+  /\b(?:system|developer|assistant)\s{0,3}(?:prompt|instructions?)\b/i,
+  ...ORDERS.slice(2, 5),
+]
+/** What joins the words of "ignore.previous_instructions" and "anna.smith". */
+const JOINED = /(?<=[\p{L}\p{N}])[ ._-]+(?=[\p{L}\p{N}])/gu
+const apart = (text: string) => text.replace(/(?<=[a-z])(?=[A-Z])/g, ' ').replace(JOINED, ' ')
+/** The names of shared mailboxes and accounts are everyday words, and hiding those would hide what happened. */
+const EVERYDAY = new Set(['account', 'address', 'admin', 'app', 'billing', 'contact', 'device', 'hello', 'help', 'info', 'login', 'mail', 'office', 'person', 'root', 'sales', 'security', 'service', 'signin', 'support', 'system', 'team', 'test', 'user', 'website'])
+/** "anna.smith@example.com" and "ACME\anna.smith" are also written as just "anna.smith". */
+function spellings(value: string): string[] {
+  const short = /^([^@\s]+)@[^@\s]+$/.exec(value)?.[1] ?? /^[^\\\s]+\\([^\\\s]+)$/.exec(value)?.[1]
+  return short && !EVERYDAY.has(short.toLowerCase()) ? [value, short] : [value]
+}
 const MAX_TEXT = 1000
 /** Nine digits or more, however they are grouped. */
 export const PHONE = /(?<![\w.:-])\+?\d(?:[ ()./\u2010-\u2015-]{0,2}\d){8,18}(?![\w:-])/
@@ -50,8 +69,12 @@ export class Masker {
 
   /** "auth.login.failure" looks like a website, so the model gets it as words. Call after the names are labelled. */
   event(name: string): string {
-    if (!EVENT_NAME.test(name) || [...this.values.values()].some(value => value.toLowerCase() === name)) return this.text(name)
-    const words = name.replace(/[._-]+/g, ' ')
+    if (!EVENT_NAME.test(name)) return this.text(name)
+    // Whoever causes an event can choose its name, so it is checked too. A key is only recognised while it is whole.
+    if (JOINED_ORDERS.some(pattern => pattern.test(apart(name))) || holdsKey(name)) { this.removed += 1; return '[text removed]' }
+    const plain = this.hide(name.replace(/[._-]+/g, ' ')), split = this.hide(apart(name))
+    // "loginFailedAnnaSmith" only shows its name once it is split. "McDonald" only does while it is whole.
+    const words = !plain.match(LABEL) && split.match(LABEL) ? split : plain
     if (words !== name) this.events.set(name, words)
     return words
   }
@@ -59,20 +82,20 @@ export class Masker {
   text(input: string): string {
     // NFKC folds look-alike letters used to slip past the patterns below; control and invisible characters go.
     let text = input.slice(0, MAX_TEXT * 4).normalize('NFKC').replace(/[\p{Cf}\p{Co}\p{Cn}\p{Cs}]/gu, '').replace(/[\p{Cc}\p{Z}]+/gu, ' ').slice(0, MAX_TEXT).trim()
-    if (ORDERS.some(pattern => pattern.test(text))) { this.removed += 1; return '[text removed]' }
+    const spaced = apart(text)
+    if (ORDERS.some(pattern => pattern.test(text)) || JOINED_ORDERS.some(pattern => pattern.test(spaced))) { this.removed += 1; return '[text removed]' }
+    return this.hide(text)
+  }
+
+  private hide(input: string): string {
+    let text = input
     // Someone could write "Person 1" themselves and have it turned into a real name later.
     text = text.replace(LABEL, '[removed]')
-    for (const [name, words] of this.events) text = text.replaceAll(name, words)
     const drop = (pattern: RegExp) => { text = text.replace(pattern, () => { this.removed += 1; return '[removed]' }) }
     drop(/-----BEGIN [A-Z ]{1,40}-----.*/g)
     const secret = redactCommandLine(text)
     if (secret.redacted) { this.removed += 1; text = secret.text.replaceAll('[redacted]', '[removed]') }
-    // Known names first, longest first, so "anna.smith" is not half replaced by "anna".
-    const known = [...this.values].filter(([, value]) => value.length >= 3).sort((a, b) => b[1].length - a[1].length)
-    for (const [label, value] of known) {
-      const exact = new RegExp(`(?<![\\p{L}\\p{N}_])${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'giu')
-      text = text.replace(exact, () => label.replace(/^./, letter => letter.toUpperCase()))
-    }
+    text = this.replaceNames(text)
     text = text
       .replace(/\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s"'<>)\]]{1,500}/gi, value => this.label('Website', value))
       .replace(/[^\s@,;:<>()"'=[\]]{1,64}@[^\s@,;:<>()"'[\]]{1,253}/g, value => this.label('Person', value))
@@ -86,6 +109,27 @@ export class Masker {
     drop(/(?<![\w-])[A-Za-z0-9+/_=-]{32,}(?![\w-])/g)
     drop(new RegExp(PHONE, 'g'))
     return text
+  }
+
+  /** All in one pass, so nothing is replaced inside a label. Longest first, so "anna.smith" is not half replaced by "anna". */
+  private replaceNames(text: string): string {
+    const plain = (value: string) => value.replace(JOINED, ' ').toLowerCase()
+    const inText = plain(text)
+    const known = new Map<string, { pattern: string; to: string }>()
+    const escape = (part: string) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    // Only what the text holds is searched for, so a long list of odd names cannot make this slow.
+    const add = (value: string, to: string, pattern: string) => { if (value.length >= 3 && !known.has(plain(value)) && inText.includes(plain(value))) known.set(plain(value), { pattern, to }) }
+    const loose = (value: string) => value.split(JOINED).map(escape).join('[ ._-]+')
+    const names = [...this.values].map(([label, value]) => ({ label, spelled: spellings(value.normalize('NFKC')) }))
+    for (const { label, spelled: [whole] } of names) add(whole, label, loose(whole))
+    const short = new Map<string, { name: string; to: string }>()
+    for (const { label, spelled: [, name] } of names) if (name) short.set(plain(name), { name, to: short.has(plain(name)) ? '[removed]' : label })
+    for (const { name, to } of short.values()) add(name, to, loose(name))
+    for (const [name, words] of this.events) add(name, words, escape(name))
+    if (!known.size) return text
+    const entries = [...known.values()].sort((a, b) => b.pattern.length - a.pattern.length)
+    const all = new RegExp(`(?<![\\p{L}\\p{N}])(?:${entries.map(({ pattern }) => `(${pattern})`).join('|')})(?![\\p{L}\\p{N}])`, 'giu')
+    return text.replace(all, (_match, ...groups) => entries[groups.findIndex(group => group !== undefined)].to)
   }
 
   /** Forgets every name that is not in what is sent, so an invented "Person 1" cannot become a colleague. */

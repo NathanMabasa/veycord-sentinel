@@ -19,7 +19,7 @@ PASSWORD = 'synthetic words for this test'
 TURNSTILE = '''window.turnstile={render:(el,o)=>{window.__turnstile={action:o.action,appearance:o.appearance};setTimeout(()=>o.callback('synthetic-token'),60);return 'w'},remove:()=>{}}'''
 OPEN = {'signupEnabled': True, 'openSignup': True, 'passwordResetEnabled': True, 'termsVersion': 'synthetic', 'turnstileSiteKey': 'synthetic-site-key-0000'}
 CLOSED = {'signupEnabled': False, 'openSignup': False, 'passwordResetEnabled': False, 'termsVersion': 'synthetic', 'turnstileSiteKey': None}
-SESSION = {'name': 'Thandi', 'email': 'thandi@example.test', 'enrolled': False, 'mfa': False, 'role': None, 'workspaceId': None, 'workspaces': []}
+SESSION = {'name': 'Thandi', 'email': 'thandi@example.test', 'enrolled': False, 'mfa': False, 'role': None, 'workspaceId': None, 'workspaces': [{'workspaceId': '11111111-1111-4111-8111-111111111111', 'workspaceName': 'Synthetic shop', 'role': 'admin'}]}
 
 def open_page(browser, config, width=1440, height=900, motion='reduce', turnstile='ok', fail=(), session=None, invited=False):
     context = browser.new_context(viewport={'width': width, 'height': height}, reduced_motion=motion)
@@ -82,6 +82,7 @@ with sync_playwright() as p:
     page.get_by_label('Confirmation code', exact=True).fill('0123 4567')
     page.get_by_role('button', name='Confirm and continue', exact=True).click()
     expect(page.get_by_role('img', name='Authenticator setup code', exact=True)).to_be_visible()
+    check('setting up the authenticator does not ask for a workspace', page.get_by_role('combobox').count() == 0)
     confirmed, signed_in, enrolled = state['posts'][-3:]
     check('the code confirms the address that signed up', confirmed == ('/confirm-email', {'email': 'thandi@example.test', 'code': '01234567'}))
     check('confirming goes straight on to the authenticator', signed_in[0] == '/sign-in/email' and signed_in[1]['password'] == PASSWORD and enrolled[0] == '/two-factor/enable')

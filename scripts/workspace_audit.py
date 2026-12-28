@@ -170,6 +170,10 @@ def visit(browser, server, role='admin', width=1440, height=1000, hurry=False):
     expect(page.get_by_role('navigation', name='Main navigation', include_hidden=True)).to_have_count(1, timeout=20000)
     return context, page
 
+def listed(server):
+    # The chart asks separately, in any order, so the last request of all may be an older one from the chart.
+    return [query for path, query in server.queries if path == '/events'][-1]
+
 def go(page, name):
     menu = page.get_by_role('button', name='Open navigation')
     expect(menu.or_(page.get_by_role('navigation', name='Main navigation')).first).to_be_visible()  # Either, once the page is drawn.
@@ -182,6 +186,8 @@ def inspect(page, name, width, full=True):
     if SHOTS:
         SHOTS.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=str(SHOTS / f'{name}-{width}.png'), full_page=full)
+    # The top bar stays in place while a page scrolls, so a button half under it would count as too small.
+    page.evaluate('scrollTo(0, 0)')
     found = page.evaluate("""async () => (await axe.run('.workspace-app', {runOnly: {type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}})).violations.map(v => [v.id, v.nodes.map(n => n.target.join(' ') + ' ' + n.failureSummary)])""")
     check(f'{name} at {width}px has no axe violations: {found}', not found)
     check(f'{name} at {width}px does not scroll sideways', page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
@@ -299,7 +305,7 @@ with sync_playwright() as play:
     page.locator('.wk-chart__slot').nth(14).click()
     expect(page.get_by_role('heading', level=1, name='Events')).to_be_visible()
     expect(page.get_by_role('button', name=re.compile('^Remove filter'))).to_have_count(1)
-    picked = [query for path, query in server.queries if path == '/events'][-1]  # The chart asks separately, in any order.
+    picked = listed(server)
     check('one bar is one hour', (picked['from'], picked['to']) == (ago(hours=10), stamp(NOW - timedelta(hours=9, milliseconds=1))))
     go(page, 'Dashboard')
     page.get_by_text('Show as a list').click()
@@ -313,7 +319,7 @@ with sync_playwright() as play:
     page.get_by_role('button', name='office-login', exact=True).click()
     expect(page.get_by_role('heading', level=1, name='Events')).to_be_visible()
     expect(page.get_by_role('heading', name='2 events', exact=True)).to_be_visible()
-    check('choosing an app shows only its events', server.queries[-1][1].get('source') == 'office-login')
+    check('choosing an app shows only its events', listed(server).get('source') == 'office-login')
     menu = page.get_by_role('navigation', name='Main navigation')
     check('every page is one click away', [' '.join(name.split()) for name in menu.get_by_role('button').all_inner_texts()] == ['Dashboard', 'Attack map', 'Events', 'Devices', 'Uptime 1 down', 'Sources', 'Findings', 'Cases', 'Review a URL', 'Reports', 'Veycord AI', 'AI Firewall', 'Operations'])
     context.close()
@@ -390,12 +396,13 @@ with sync_playwright() as play:
     go(page, 'Dashboard')
     page.get_by_role('button', name='events in 24 hours').click()
     expect(page.get_by_role('button', name=re.compile('^Remove filter'))).to_have_count(0)
-    check('the dashboard number opens an unfiltered day', page.get_by_role('combobox', name='Search events').input_value() == '' and not {'q', 'source', 'severity'} & set(server.queries[-1][1]))
+    expect(page.get_by_role('combobox', name='Search events')).to_have_value('')
+    check('the dashboard number opens an unfiltered day', not {'q', 'source', 'severity'} & set(listed(server)))
     page.get_by_role('button', name='Details Odd sign-in').click()
     page.get_by_role('dialog').get_by_role('button', name='eve').click()
     expect(page.get_by_role('dialog')).to_have_count(0)
     expect(page.get_by_role('table', name='Matching events, newest first').locator('tbody tr')).to_have_count(1)
-    check('a name with a hidden mark is searched as it was stored', server.queries[-1][1]['q'] == 'eve\u202egpj')
+    check('a name with a hidden mark is searched as it was stored', listed(server)['q'] == 'eve\u202egpj')
 
     # Two people on one case: nothing is overwritten without being shown first.
     go(page, 'Cases')
@@ -581,7 +588,10 @@ with sync_playwright() as play:
     context.close()
     context, page = visit(browser, Server(), 'viewer')
     page.get_by_role('button', name='Review the first one').click()
-    check('a viewer cannot change a finding', page.get_by_role('button', name='Resolve', exact=True).is_disabled() and page.get_by_role('button', name='Create case').is_disabled())
+    check('a viewer cannot change a finding', page.get_by_role('button', name='Resolve', exact=True).is_disabled() and page.get_by_role('button', name='Open case').is_enabled())
+    page.keyboard.press('Escape')
+    page.get_by_role('button', name='Review Unusual script on a computer').click()
+    check('a viewer cannot make a case', page.get_by_role('button', name='Create case').is_disabled())
     context.close()
     browser.close()
 
