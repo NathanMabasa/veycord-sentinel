@@ -581,7 +581,10 @@ with sync_playwright() as play:
     context.close()
     context, page = visit(browser, Server(), 'viewer')
     page.get_by_role('button', name='Review the first one').click()
-    check('a viewer cannot change a finding', page.get_by_role('button', name='Resolve', exact=True).is_disabled() and page.get_by_role('button', name='Create case').is_disabled())
+    check('a viewer cannot change a finding', page.get_by_role('button', name='Resolve', exact=True).is_disabled() and page.get_by_role('button', name='Open case').is_enabled())
+    page.keyboard.press('Escape')
+    page.get_by_role('button', name='Review Unusual script on a computer').click()
+    check('a viewer cannot make a case', page.get_by_role('button', name='Create case').is_disabled())
     context.close()
     browser.close()
 

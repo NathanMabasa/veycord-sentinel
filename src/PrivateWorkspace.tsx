@@ -733,7 +733,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
             onSelect={setSelectedEvent} onQuery={(next) => void runEventQuery(next)} onMore={() => void loadMoreEvents()} onSamples={() => void addSyntheticSamples()} loadCounts={loadCounts} />}
 
           {view === "findings" && <FindingsView findings={findings} moreOpen={moreOpen} total={summary?.findingCount ?? findings.length} selected={selectedFinding} onSelect={setFindingId} busy={pending !== null} canWrite={canWrite} status={message}
-            onTriage={(finding, status) => void triageFinding(finding, status)} onCreateCase={(finding) => { setCaseFinding(finding); setCaseTitle(`Review: ${finding.name}`); setCaseNote(""); }} onExplain={onExplain} onSearch={(host) => { if (!saving) showEvents({ q: host.slice(0, 120) }); }} />}
+            onTriage={(finding, status) => void triageFinding(finding, status)} onCreateCase={(finding) => { setCaseFinding(finding); setCaseTitle(`Review: ${finding.name}`); setCaseNote(""); }} caseId={cases.find((item) => item.findingId === selectedFinding?.id)?.id ?? null} onOpenCase={(id) => { setCaseId(id); onNavigate("cases"); }} onExplain={onExplain} onSearch={(host) => { if (!saving) showEvents({ q: host.slice(0, 120) }); }} />}
 
           {view === "cases" && <CasesView cases={cases} findings={findings} drafts={caseDrafts} onNote={(id, note) => setCaseDrafts((drafts) => ({ ...drafts, [id]: { note, from: drafts[id]?.from ?? cases.find((item) => item.id === id)?.note ?? "" } }))} selected={selectedCase} onSelect={setCaseId} saving={pending === `case:${caseId}`} busy={pending !== null} canWrite={canWrite} status={message}
             onSave={(item, status) => void updateCase(item, status)} onExplain={onExplain} onFinding={openFinding} />}
@@ -762,7 +762,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
             {audit.length ? <ol className="private-workspace__audit-list">
               {audit.map((entry) => <li key={entry.id}>
                 <div><strong>{activityText(entry)}</strong><time dateTime={entry.occurredAt}>{isoDate(entry.occurredAt)}</time></div>
-                <span>{entry.actor === "user" ? personName(entry.details.actorId, members) : entry.actor === "operator-service" ? "Service operator" : entry.actor === "collector" ? "Collector" : entry.actor === "endpoint" ? "Device" : "Maintenance"}</span>
+                <span>{entry.actor === "user" ? personName(entry.details.actorId, members) : entry.actor === "operator-service" ? "Service operator" : entry.actor === "collector" ? "Connected app" : entry.actor === "endpoint" ? "Device" : "Maintenance"}</span>
                 {entry.resourceId && !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(entry.resourceId) && <code>{entry.resourceId}</code>}
               </li>)}
             </ol> : <p className="private-workspace__operation-caveat">{auditError ? "The log could not be loaded. Refresh to try again." : "Nothing yet. Changes your team makes are listed here."}</p>}

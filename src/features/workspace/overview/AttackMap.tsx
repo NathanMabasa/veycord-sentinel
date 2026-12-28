@@ -36,8 +36,8 @@ const total = (row: { sourceEvents: number; signInFailures: number }) => row.sou
 
 export default function AttackMap({ origins, error }: { origins: AttackOrigins | null; error: boolean }) {
   const scopeText = origins?.signInScope === 'workspace'
-      ? 'Refused sign-ins to accounts in this workspace and attack events reported by its sources.'
-      : 'Attack events reported by this workspace’s sources.'
+      ? 'Refused sign-ins to accounts in this workspace and suspicious events from your apps.'
+      : 'Suspicious events from your apps.'
   const countries = origins?.countries ?? []
   const peak = Math.max(1, ...countries.map(total))
   const allAttempts = countries.reduce((sum, row) => sum + total(row), 0) + (origins ? total(origins.other) + total(origins.unknown) : 0)
@@ -82,7 +82,7 @@ export default function AttackMap({ origins, error }: { origins: AttackOrigins |
           {countries[0] && <p className="overview-map__lead"><span>Most attempts</span><strong>{countryName(countries[0].country)}</strong><small>{total(countries[0]).toLocaleString()} of {allAttempts.toLocaleString()}</small></p>}
           <ul className="overview-legend overview-map__legend" aria-label="Map legend">
             <li><span className="is-sign-in" aria-hidden="true" />Refused sign-ins to Veycord</li>
-            <li><span className="is-source" aria-hidden="true" />Attack events from sources</li>
+            <li><span className="is-source" aria-hidden="true" />Suspicious events from your apps</li>
           </ul>
           </div>
           <figcaption>Approximate network location, not a person's. VPNs and cloud hosts can hide the real origin. {origins?.lookupConfigured && <>IP geolocation by <a href="https://db-ip.com" target="_blank" rel="noreferrer">DB-IP</a>.</>}</figcaption>
@@ -99,7 +99,7 @@ export default function AttackMap({ origins, error }: { origins: AttackOrigins |
               <small>{row.signInFailures.toLocaleString()} refused {row.signInFailures === 1 ? 'sign-in' : 'sign-ins'}, {row.sourceEvents.toLocaleString()} source {row.sourceEvents === 1 ? 'event' : 'events'}</small>
               </button>
             </li>)}
-          </ol></> : <div className="overview-map__quiet"><Globe2 size={20} aria-hidden="true" /><p><strong>No located attempts in this window.</strong><span>{origins.lookupConfigured ? 'Refused sign-ins and attack events with a known country will appear here.' : 'Location lookup is not configured on this installation, so attempts are counted as unknown.'}</span></p></div>}
+          </ol></> : <div className="overview-map__quiet"><Globe2 size={20} aria-hidden="true" /><p><strong>Nothing to place on the map yet.</strong><span>{origins.lookupConfigured ? 'Only events that include an internet address can be placed. The starter code leaves addresses out for privacy.' : 'Country lookup is switched off on this installation, so attempts count as unknown.'}</span></p></div>}
           {(countries.length > 5 || total(origins.other) > 0 || total(origins.unknown) > 0) && <p className="overview-map__note">
             {countries.length > 5 && <>{(countries.length - 5).toLocaleString()} more {countries.length - 5 === 1 ? 'country is' : 'countries are'} in the table below. </>}
             {total(origins.other) > 0 && (origins.other.countries > 0

@@ -146,11 +146,17 @@ test('report CSV cells cannot start a spreadsheet formula and keep quoting intac
     const cell = csvCell(hostile)
     assert.doesNotMatch(cell.replace(/^"/, ''), /^[=+\-@\t\r]/, hostile)
   }
+  // Some language versions of a spreadsheet read the wide forms as formulas too.
+  for (const hostile of ['＝1+1', '＋1', '－1', '＠SUM(A1)']) assert.equal(csvCell(hostile), `"'${hostile}"`, hostile)
   assert.equal(csvCell('plain host'), 'plain host')
   assert.equal(csvCell('a,b'), '"a,b"')
   assert.equal(csvCell('say "hi"'), '"say ""hi"""')
-  assert.equal(csvCell('a;=1+1'), '"a;=1+1"')
-  assert.equal(csvCell('\n=1+1'), '"\'\n=1+1"')
+  // Where a semicolon separates columns, quotes in the middle of a line do not hold a cell together.
+  assert.equal(csvCell('a;=1+1'), '"a;\'=1+1"')
+  assert.equal(csvCell('a; =1+1;@x'), '"a;\' =1+1;\'@x"')
+  assert.equal(csvCell('\n=1+1'), '"\'\n\'=1+1"')
+  assert.equal(csvCell('web;"=1+1;z'), '"web;\'""=1+1;z"')
+  assert.equal(csvCell('web; second host'), '"web; second host"')
   assert.equal(csvCell(null), '')
   assert.equal(csvCell(42), '42')
   assert.equal(csvCell('bell\u0007char'), 'bellchar')

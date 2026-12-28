@@ -79,7 +79,7 @@ export default function ReportView({ workspaceName, generatedBy, summary, findin
 
     <section className="report__section" aria-labelledby="report-findings">
       <h3 id="report-findings">Findings by severity and status</h3>
-      <p className="report__scope">Based on {findings.length.toLocaleString()} findings{summary ? ` of ${summary.findingCount.toLocaleString()} recorded, open and most serious first` : ''}.</p>
+      {summary && summary.findingCount > findings.length && <p className="report__scope">Counts {findings.length.toLocaleString()} of {summary.findingCount.toLocaleString()} findings, open and most serious first.</p>}
       <div className="report__table-wrap" role="region" aria-label="Findings by severity and status" tabIndex={0}><table className="report__table">
         <thead><tr><th scope="col">Severity</th>{STATUSES.map(status => <th scope="col" key={status}>{label(status)}</th>)}<th scope="col">Total</th></tr></thead>
         <tbody>{grid.map(row => <tr key={row.severity}><th scope="row">{label(row.severity)}</th>{row.counts.map((count, index) => <td key={STATUSES[index]}>{count}</td>)}<td>{row.counts.reduce((a, b) => a + b, 0)}</td></tr>)}</tbody>
@@ -95,16 +95,16 @@ export default function ReportView({ workspaceName, generatedBy, summary, findin
     </section>
 
     <section className="report__section" aria-labelledby="report-sources">
-      <h3 id="report-sources">Source delivery, last 24 hours</h3>
-      {sources?.length ? <div className="report__table-wrap" role="region" aria-label="Source delivery" tabIndex={0}><table className="report__table">
-        <thead><tr><th scope="col">Source</th><th scope="col">Events</th><th scope="col">Last received</th><th scope="col">Key</th></tr></thead>
+      <h3 id="report-sources">Connected apps, last 24 hours</h3>
+      {sources?.length ? <div className="report__table-wrap" role="region" aria-label="Connected apps" tabIndex={0}><table className="report__table">
+        <thead><tr><th scope="col">App</th><th scope="col">Events</th><th scope="col">Last received</th><th scope="col">Key</th></tr></thead>
         <tbody>{sources.map(item => <tr key={item.source}><td>{item.source}</td><td>{item.eventsLast24Hours.toLocaleString()}</td><td>{item.lastReceivedAt ? utc(item.lastReceivedAt) : 'Not in 24 hours'}</td><td>{label(item.credentialStatus)}</td></tr>)}</tbody>
-      </table></div> : <p className="report__scope">No source data available.</p>}
+      </table></div> : <p className="report__scope">{sources ? 'No apps are connected.' : 'App data is not available.'}</p>}
     </section>
 
     <section className="report__section" aria-labelledby="report-cases">
       <h3 id="report-cases">Cases</h3>
-      <p className="report__scope">{openCases.length} open, {cases.length - openCases.length} closed, of the latest {cases.length} loaded.</p>
+      <p className="report__scope">{cases.length ? `${openCases.length} open, ${cases.length - openCases.length} closed${cases.length >= 100 ? `, of the latest ${cases.length}` : ''}.` : 'No cases yet.'}</p>
       {openCases.length > 0 && <div className="report__table-wrap" role="region" aria-label="Open cases" tabIndex={0}><table className="report__table">
         <thead><tr><th scope="col">Title</th><th scope="col">Disposition</th><th scope="col">Assignee</th><th scope="col">Updated</th></tr></thead>
         <tbody>{openCases.map(item => <tr key={item.id}><td>{item.title}</td><td>{label(item.disposition)}</td><td>{item.assigneeName ?? 'Unassigned'}</td><td>{utc(item.updatedAt)}</td></tr>)}</tbody>
@@ -113,14 +113,14 @@ export default function ReportView({ workspaceName, generatedBy, summary, findin
 
     <div className="report__pair">
       <section className="report__section" aria-labelledby="report-techniques">
-        <h3 id="report-techniques">ATT&amp;CK techniques seen</h3>
+        <h3 id="report-techniques">What the open findings point to</h3>
         {seen.length ? <ul className="report__list">{seen.map(cell => <li key={cell.techniqueId}><span>{cell.techniqueId} {cell.name}</span><b>{cell.findings}</b></li>)}</ul>
-          : <p className="report__scope">No unresolved findings map to a technique.</p>}
+          : <p className="report__scope">No open findings with a known technique.</p>}
       </section>
       <section className="report__section" aria-labelledby="report-origins">
         <h3 id="report-origins">Attack origins, last {origins?.windowDays ?? 7} days</h3>
         {countries.length ? <ul className="report__list">{countries.map(row => <li key={row.country}><span>{countryName(row.country)}</span><b>{(row.sourceEvents + row.signInFailures).toLocaleString()}</b></li>)}</ul>
-          : <p className="report__scope">No located attempts.</p>}
+          : <p className="report__scope">No attempts with a known country.</p>}
         <p className="report__scope">Approximate network location, not a person's.{origins?.lookupConfigured ? ' IP geolocation by DB-IP (db-ip.com).' : ''}</p>
       </section>
     </div>
