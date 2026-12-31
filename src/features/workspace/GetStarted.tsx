@@ -124,6 +124,9 @@ function Setup({ workspaceId, onOpen, again, onAgain }: Props & { again: boolean
   const [step, setStep] = useState<Step>(1)
   const [app, setApp] = useState('')
   const [code, setCode] = useState('')
+  /** Signing in with an authenticator counts for five minutes, and a code works once. So one is asked for only when the server wants it. */
+  const [needsCode, setNeedsCode] = useState(false)
+  const codeField = useRef<HTMLInputElement>(null)
   const [connection, setConnection] = useState<Connection | null>(null)
   const [practice, setPractice] = useState<Finding | null>(null)
   const [pending, setPending] = useState<'' | 'key' | 'practice' | 'resolve'>('')
@@ -139,6 +142,7 @@ function Setup({ workspaceId, onOpen, again, onAgain }: Props & { again: boolean
   useEffect(() => { void send<{ enabled: boolean }>(`${API}/source-health`, { headers: scope(workspaceId) }, '').then(reply => setEnabled(reply.ok ? reply.data.enabled : true)) }, [workspaceId])
   // Opening the page leaves the focus in the menu. Moving between steps takes it along.
   useEffect(() => { if (shown.current === step) return; shown.current = step; (step === 2 ? nameField : stageTitle).current?.focus() }, [step])
+  useEffect(() => { if (needsCode) codeField.current?.focus() }, [needsCode])
   useEffect(() => { if (arrivals.first) setStep(4) }, [arrivals.first])
   // The button that was pressed is gone with the finished page.
   useEffect(() => { if (again) { stageTitle.current?.focus(); window.scrollTo({ top: 0, behavior: 'instant' }) } }, [again])
@@ -154,12 +158,13 @@ function Setup({ workspaceId, onOpen, again, onAgain }: Props & { again: boolean
       setProblem(!known.ok ? known.message : used && used.credentialStatus === 'revoked' ? `${app} was disconnected. To connect it again, create its key under Sources, or choose another name.` : `${app} is already connected. Choose another name, or replace its key under Sources.`)
       setPending(''); return
     }
-    const refused = await confirmAuthenticator(code)
+    const refused = needsCode ? await confirmAuthenticator(code) : null
     setCode('')
     if (refused) { setProblem(refused); setPending(''); return }
+    setNeedsCode(false)
     const reply = await send<{ source: string; token: string; expiresAt: string }>(`${API}/sources`, { method: 'POST', headers: { ...scope(workspaceId), 'Content-Type': 'application/json' }, body: JSON.stringify({ source: app, ttlHours: KEY_HOURS }) }, 'The key could not be created.')
     setPending('')
-    if (!reply.ok) { setProblem(reply.message); return }
+    if (!reply.ok) { if (reply.code === 'FRESH_MFA_REQUIRED' && !needsCode) setNeedsCode(true); else setProblem(reply.message); return }
     setConnection({ app: reply.data.source, key: reply.data.token, expiresAt: reply.data.expiresAt }); setStep(3)
   }
   async function runPractice() {
@@ -205,8 +210,9 @@ function Setup({ workspaceId, onOpen, again, onAgain }: Props & { again: boolean
         <div className="start-stage__body"><div className="start-key"><h2 id="start-stage-title">Create a key for your {chosen.id === 'other' ? '' : `${chosen.name} `}app</h2>
           <label htmlFor="start-app">Name of the app</label>
           <input ref={nameField} id="start-app" value={app} onChange={event => setApp(event.target.value.toLowerCase().replace(/\s+/g, '-'))} required maxLength={80} pattern="[a-z][a-z0-9._\-]*" title="Start with a letter. Use letters, numbers, dots and dashes." placeholder="shop-production" autoComplete="off" autoCapitalize="none" spellCheck={false} />
-          <label htmlFor="start-code">Current authenticator code</label>
-          <input id="start-code" className="start-code-input" value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ''))} required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" />
+          {needsCode && <><label htmlFor="start-code">Current authenticator code</label>
+          <input ref={codeField} id="start-code" className="start-code-input" value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ''))} required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" />
+          <p className="devices-hint">You signed in a while ago, so confirm that it’s you.</p></>}
           <p className="devices-hint">The key can only send events. It lasts 90 days.</p>
           <p role="alert" className="devices-problem">{problem}</p></div></div>
         <div className="start-stage__foot"><button type="button" className="devices-button" disabled={pending !== ''} onClick={() => setStep(1)}>Back</button><button type="submit" className="devices-button is-go" disabled={pending !== ''}>{pending === 'key' ? 'Creating…' : 'Create key'}</button></div>
@@ -214,12 +220,12 @@ function Setup({ workspaceId, onOpen, again, onAgain }: Props & { again: boolean
       {connection && <div hidden={step !== 3}>
         <div className="start-stage__body"><h2 id={step === 3 ? 'start-stage-title' : undefined} ref={step === 3 ? stageTitle : undefined} tabIndex={-1}>Add the code to {connection.app}</h2>
           <Code kind={kind} connection={connection} />
-          <p className="start-sent">It reports failed sign-ins only, never passwords, names or email addresses. The key works until {day(connection.expiresAt)}.</p></div>
+          <p className="start-sent">{kind === 'wordpress' ? 'It reports sign-ins and important site changes' : 'It reports failed sign-ins only'}, never passwords, names or email addresses. The key works until {day(connection.expiresAt)}.</p></div>
         <div className="start-stage__foot"><span /><button type="button" className="devices-button is-go" onClick={() => setStep(4)}>I’ve added the code</button></div>
       </div>}
       {connection && step === 4 && <>
         <div className="start-stage__body"><div><h2 id="start-stage-title" ref={stageTitle} tabIndex={-1}>{arrivals.first ? `${connection.app} is connected` : 'Try a wrong password'}</h2>
-          <p>{arrivals.first ? 'Your first event arrived, so you’re done. Veycord now watches for attacks and tells you when something needs you.' : 'Start your app and sign in once with a wrong password.'}</p>
+          <p>{arrivals.first ? 'Your first event arrived, so you’re done. Veycord now watches what this app sends and tells you when something needs you.' : 'Start your app and sign in once with a wrong password.'}</p>
           <div className={arrivals.first ? 'sr-only' : 'start-wait'} role="status">{!arrivals.first && <span className="start-dots" aria-hidden="true"><b /><b /><b /></span>}<strong>{arrivals.first ? 'Connected' : 'Waiting for your first event'}</strong></div>
           {arrivals.problem && <p className="devices-problem start-retry">{arrivals.problem} Trying again by itself.</p>}</div>
           {arrivals.first ? <details className="start-help"><summary>Want to see it catch something?</summary><p>Sign in with a wrong password five times within five minutes. The finding opens here by itself. If your app sends events in groups, it appears after the next group.</p></details>

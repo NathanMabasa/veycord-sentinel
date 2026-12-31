@@ -13,7 +13,7 @@ Follow [private workspace setup](PRIVATE-WORKSPACE.md) and [collector setup](COL
 
 ## Install and connect
 
-Download the plugin ZIP from [veycordsentinel.com/downloads/veycord-sentinel-wordpress-1.1.0.zip](https://veycordsentinel.com/downloads/veycord-sentinel-wordpress-1.1.0.zip) (built from `integrations/wordpress/veycord-sentinel/` by `npm run build:public`), then install it from **Plugins → Add New → Upload Plugin**. The ZIP contains a standard `veycord-sentinel/` plugin directory. You can also copy `integrations/wordpress/veycord-sentinel/` into `wp-content/plugins/veycord-sentinel/` and activate it. Add the address and your key to `wp-config.php`, above the stop-editing line:
+Download the plugin ZIP from [veycordsentinel.com/downloads/veycord-sentinel-wordpress-1.2.0.zip](https://veycordsentinel.com/downloads/veycord-sentinel-wordpress-1.2.0.zip) (built from `integrations/wordpress/veycord-sentinel/` by `npm run build:public`), then install it from **Plugins → Add New → Upload Plugin**. The ZIP contains a standard `veycord-sentinel/` plugin directory. You can also copy `integrations/wordpress/veycord-sentinel/` into `wp-content/plugins/veycord-sentinel/` and activate it. Add the address and your key to `wp-config.php`, above the stop-editing line:
 
 ```php
 define( 'VEYCORD_SENTINEL_URL', 'https://app.veycordsentinel.com/api/collector/v1/events' );
@@ -29,6 +29,12 @@ Open **Settings → Veycord Sentinel**, review what is sent, allow sending and s
 When enabled, the plugin reports failed/successful sign-ins, password resets, password and email changes, new application passwords, account creation/deletion, new administrators, plugin installation/activation/deactivation/deletion, theme changes, dashboard file edit attempts, and completed WordPress updates. A file edit is reported before WordPress saves it, so it means an attempt. Changes made directly in the database or over SSH are not seen. Events contain a generated retry ID, UTC timestamp, configured source slug, site hostname, fixed event description, and small category/action/outcome fields. It deliberately excludes usernames, email addresses, user IDs, visitor IPs, request URLs, referrers, passwords, post content, plugin names, and raw request data.
 
 In standalone mode, events are kept only in a local WordPress option with a cap of 100 recent summaries. In connected mode, a separate queue capped at 100 events is delivered in batches through WordPress Cron. When the queue is full, the oldest failed sign-ins make room first, and the dropped count is shown in settings. Temporary delivery errors keep the queue and retry. A wrong key or source name also keeps the queue until an administrator corrects it. A single event that Sentinel can never accept is dropped, so it does not hold up the others. Low-traffic sites need a real system scheduler for timely Cron execution. This is best-effort delivery, not a durable source journal or a guarantee that every event reaches Sentinel.
+
+### Attack stories (off until you allow them)
+
+With **Attack stories** on, each event also carries `personCode` and `visitorCode`. They are keyed hashes (HMAC-SHA256, 32 hex characters) of the account number and of the visitor's address, or its /64 for IPv6. The key is the site's own WordPress secret, so Veycord cannot turn a code back into a name or address, and codes from two sites do not match unless the sites share those secrets, as a cloned site does. What someone types as a username is only looked up on the site and never sent. Private addresses are left out. When a proxy header is present, no visitor code is sent and events are linked by account only. Behind a proxy or Cloudflare, set `VEYCORD_SENTINEL_VISITOR_HEADER` as the plugin's readme explains. The codes can still count as personal information. Switching the setting off also removes them from events that are still waiting.
+
+WordPress does not tell plugins about a successful sign-in through XML-RPC, so a password that was guessed there raises no story. Block `xmlrpc.php` if nothing you use needs it.
 
 Five failed sign-ins within five minutes make one finding (rule VC-008, see [the detection rules](DETECTION-RULES.md)). The adapter only reports events; one event alone is not an attack.
 

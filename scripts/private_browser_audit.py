@@ -89,7 +89,7 @@ try:
         check('an app name becomes a safe source name',page.get_by_label('Name of the app').input_value()=='test-shop')
         new_screen(page,'create-key','.start')
         arrived['sources']=[{'source':'test-shop','lastReceivedAt':None}]
-        page.get_by_label('Current authenticator code').fill('123456')
+        check('a code is asked for only when the server wants one',page.get_by_label('Current authenticator code').count()==0)
         page.get_by_role('button',name='Create key',exact=True).click()
         expect(page.get_by_text('test-shop is already connected.')).to_be_visible()
         arrived['sources']=[{'source':'test-shop','lastReceivedAt':None,'credentialStatus':'revoked'}]

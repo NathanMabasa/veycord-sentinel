@@ -43,6 +43,6 @@ test('only the email logo can be embedded by webmail, and it exists', async () =
 });
 
 test('only addresses with a page are answered as found', () => {
-  for (const path of ['/', '/account', '/account/', '/workspace', '/login']) assert.equal(isApplicationPage(path), true, path);
-  for (const path of ['/nope', '/account/extra', '/workspace.html', '/.env', '//evil.example', '/wp-admin']) assert.equal(isApplicationPage(path), false, path);
+  for (const path of ['/', '/account', '/account/', '/workspace', '/login', '/signup', '/sign-up', '/register']) assert.equal(isApplicationPage(path), true, path);
+  for (const path of ['/nope', '/account/extra', '/signup/extra', '/registered', '/workspace.html', '/.env', '//evil.example', '/wp-admin']) assert.equal(isApplicationPage(path), false, path);
 });

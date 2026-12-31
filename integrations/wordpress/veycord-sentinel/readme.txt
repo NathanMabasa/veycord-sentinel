@@ -4,7 +4,7 @@ Tags: security, monitoring, activity log, login, alerts
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.1.0
+Stable tag: 1.2.0
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -22,6 +22,8 @@ Neither mode scans WordPress files, identifies all vulnerabilities, or automatic
 Automatic event delivery stays off until an administrator configures the collector and enables it in Settings > Veycord Sentinel. No request is made on plugin activation. Allowing delivery sends one test event right away. The collector token is defined in wp-config.php and is never stored in WordPress options. Standalone local activity capture is enabled by default, can be disabled, and stores at most 100 recent event summaries. The “Send a test event” button makes one explicit outbound request when clicked, even before regular delivery is enabled.
 
 Events exclude usernames, email addresses, user IDs, visitor IP addresses, request URLs, referrers, passwords, post content, plugin names, and raw request data. Events include the WordPress site's hostname, a generated event ID, event time, a fixed event description, and a small category/action/outcome value. A test event can also be sent manually from the settings page.
+
+If an administrator also allows attack stories, each event includes two scrambled codes: one for the account and one for the visitor's network address. The same account or visitor always gives the same code, so Veycord can see that a guessed password worked and what was changed afterwards. The codes are keyed hashes. The secret that makes them stays on this site, so neither a name nor an address can be read from them or looked up in Veycord. This is off until you switch it on.
 
 The plugin queues at most 100 events in the local WordPress database and sends batches using WordPress Cron. Events may be delayed on low-traffic sites. When the queue is full, the oldest failed sign-ins make room first, and the number of dropped events is shown. This is best-effort delivery, not a durable audit archive. Configure a real system scheduler for low-traffic WordPress installations.
 
@@ -63,11 +65,28 @@ The local capture/connection settings, recent activity summaries (up to 100), qu
 
 == Privacy ==
 
-After an administrator configures a private collector and explicitly enables delivery, this plugin sends the event fields described above from the WordPress server to the URL configured in wp-config.php. The Sentinel operator controls that server's access, retention, backups, and privacy terms. The plugin itself does not send personal account identifiers or visitor IP addresses. A site's hostname may still identify the site or its operator.
+After an administrator configures a private collector and explicitly enables delivery, this plugin sends the event fields described above from the WordPress server to the URL configured in wp-config.php. The Sentinel operator controls that server's access, retention, backups, and privacy terms. The plugin itself does not send usernames, email addresses, account numbers or visitor IP addresses. With attack stories allowed, it sends codes that recognise the same account or visitor again. These can count as personal information under laws such as POPIA and the GDPR. A site's hostname may still identify the site or its operator.
 
 Add the following to your site's privacy policy if applicable: “This site sends selected WordPress security activity, including event times and the site hostname, to our configured Veycord Sentinel security monitoring server. The site administrator controls the server and its retention settings.”
 
+If you allow attack stories, add: “These events include codes that show whether they came from the same account or the same visitor. The codes contain no name or address, but they can recognise the same account or visitor again. We use them to detect break-ins and keep them for [the retention period of your Veycord workspace].”
+
+== Attack stories behind a proxy or Cloudflare ==
+
+If visitors reach your site through a proxy, WordPress may see the proxy's address instead of the visitor's. The plugin then sends no visitor code, and events are linked by account only. To link by visitor as well, tell the plugin which header your proxy sets, in wp-config.php:
+
+`define( 'VEYCORD_SENTINEL_VISITOR_HEADER', 'HTTP_CF_CONNECTING_IP' );`
+
+If your site has no proxy, use `REMOTE_ADDR` as the value. Visitors then cannot leave out their own code by adding a proxy header to their request.
+
+`HTTP_X_REAL_IP` and `HTTP_TRUE_CLIENT_IP` also work. Set this only when your server accepts visitors from that proxy alone, because otherwise anyone can write the header themselves.
+
 == Changelog ==
+
+= 1.2.0 =
+* New, and off until you allow it: attack stories. Veycord can warn you when a sign-in worked after repeated failures, and show what was changed afterwards.
+* Fixed: when many sign-ins happened at the same moment, some events were lost.
+* Event times are exact to the millisecond, so events keep their order.
 
 = 1.1.0 =
 * Only an address and a key are needed. The key says which site is sending. The old line with the name still works.

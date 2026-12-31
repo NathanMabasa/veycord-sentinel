@@ -27,6 +27,9 @@ export type DetectionMatch = {
 }
 export type StoredEvent = EventInput & { id: string; receivedAt: string }
 export type StoredFinding = DetectionMatch & { id: string; eventId: string; timestamp: string; host: string; source: string; status: 'new' | 'investigating' | 'resolved' }
+/** What the same account or visitor did around a finding. Names and addresses stay out of it. */
+export type StoryStep = { what: string; source: string; by: 'person' | 'visitor' | 'both'; count: number; first: string; last: string; /** The event that raised the finding. */ trigger: boolean }
+export type FindingStory = { steps: StoryStep[]; /** There was more than is shown. */ more: boolean }
 export type CaseDisposition = 'undetermined' | 'benign' | 'confirmed' | 'escalated'
 export type StoredCase = { id: string; title: string; note: string; status: 'open' | 'closed'; disposition: CaseDisposition; assigneeId: string | null; assigneeName: string | null; version: number; findingId: string | null; createdAt: string; updatedAt: string }
 export type CaseActivity = { id: string; kind: 'created' | 'note' | 'status' | 'disposition' | 'assignment' | 'evidence'; actorId: string | null; actorName: string; occurredAt: string; summary: string; findingId: string | null; eventId: string | null }
@@ -51,6 +54,8 @@ export interface DataStore {
   listEvents(query: EventQuery): Promise<PageResult<StoredEvent>>
   countEvents(query: EventQuery): Promise<EventCounts>
   listFindings(limit: number): Promise<StoredFinding[]>
+  /** Null when the finding does not exist. */
+  findingStory(id: string): Promise<FindingStory | null>
   updateFindingStatus(id: string, status: StoredFinding['status']): Promise<StoredFinding | null>
   listCases(limit: number): Promise<StoredCase[]>
   listMembers(): Promise<WorkspaceMember[]>

@@ -27,6 +27,7 @@ const WORKSPACE_READ = new Set(['/health', '/rules', '/summary', '/analytics', '
 const CASE_ITEM = /^\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ENDPOINT_PROCESSES = /^\/endpoints\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/processes$/i
 const FINDING_ITEM = /^\/findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const FINDING_STORY = /^\/findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/story$/i
 const BODY_TIMEOUT_MS = 5000
 const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/request-password-reset','/reset-password','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions','/recovery-codes','/authenticator/start','/authenticator/confirm','/delete-account/preview','/delete-account'])
 export type WorkspaceRole = 'admin' | 'analyst' | 'viewer'
@@ -514,7 +515,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
     // Everyone may ask about what they can already read. Case activity is for analysts, so a case summary is too.
     const askAi = request.method === 'POST' && (path === '/ai/briefing' || AI_FINDING.test(path) || (member.role === 'analyst' && AI_CASE.test(path)))
     const readAlerts = request.method === 'POST' && (path === '/uptime/alerts/read' || path === '/finding-alerts/read')
-    const permitted = member.role === 'admin' || askAi || readAlerts || (read && WORKSPACE_READ.has(path)) || (member.role === 'analyst' && (caseWrite || caseReport || endpointProcesses))
+    const permitted = member.role === 'admin' || askAi || readAlerts || (read && (WORKSPACE_READ.has(path) || FINDING_STORY.test(path))) || (member.role === 'analyst' && (caseWrite || caseReport || endpointProcesses))
     if (!permitted) {
       // security_audit has an installation-wide cap, so unthrottled denials from one viewer could fill it and block every sign-in audit.
       if (!(await overBudget([{ key: createHash('sha256').update(`workspace-denied-audit\n${member.userId}`).digest('hex'), limit: 1, phase: 'account' }]))) await audit('workspace.denied', member.userId, false)

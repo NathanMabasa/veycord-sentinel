@@ -365,6 +365,14 @@ export function createPrivateApi({
     return result instanceof Response ? result : c.json({ data: result });
   });
 
+  app.get(`${PREFIX}/findings/:id/story`, rateLimit("read"), async (c) => {
+    const id = c.req.param("id");
+    if (new URL(c.req.url).search || !isUuid(id)) throw new ValidationError();
+    const result = await withStore(c, () => store.findingStory(id));
+    if (result instanceof Response) return result;
+    return result ? c.json({ data: result }) : errorResponse(c, 404, "NOT_FOUND", "Finding was not found");
+  });
+
   app.get(`${PREFIX}/source-health`, rateLimit("read"), async (c) => {
     if (new URL(c.req.url).search) throw new ValidationError();
     const result = await withStore(c, () => store.listSourceHealth());
@@ -754,7 +762,7 @@ export function createPrivateApi({
       (issueInvitation && path === `${PREFIX}/invitations`) ||
       (team && TEAM_ROUTES.has(path)) ||
       new RegExp(`^${PREFIX}/cases/[^/]+/report$`).test(path) ||
-      new RegExp(`^${PREFIX}/findings/[^/]+$`).test(path) ||
+      new RegExp(`^${PREFIX}/findings/[^/]+(?:/story)?$`).test(path) ||
       new RegExp(`^${PREFIX}/cases/[^/]+$`).test(path);
     if (!known)
       return errorResponse(c, 404, "NOT_FOUND", "API route not found");
@@ -764,7 +772,7 @@ export function createPrivateApi({
         ? "GET, HEAD, POST"
         : path === `${PREFIX}/cases`
           ? "GET, HEAD, POST"
-          : new RegExp(`^${PREFIX}/cases/[^/]+/report$`).test(path)
+          : new RegExp(`^${PREFIX}/(?:cases/[^/]+/report|findings/[^/]+/story)$`).test(path)
             ? "GET, HEAD"
             : UPTIME_MONITOR.test(path)
               ? "DELETE"

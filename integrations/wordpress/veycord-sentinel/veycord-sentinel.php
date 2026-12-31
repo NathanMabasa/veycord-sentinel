@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Veycord Sentinel
  * Description: Keep a small local WordPress activity log, or connect selected security events to your own Veycord Sentinel workspace.
- * Version: 1.1.0
+ * Version: 1.2.0
  * Requires at least: 6.4
  * Requires PHP: 7.4
  * License: GPL-3.0-or-later
@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'VEYCORD_SENTINEL_PLUGIN_VERSION', '1.1.0' );
+define( 'VEYCORD_SENTINEL_PLUGIN_VERSION', '1.2.0' );
 define( 'VEYCORD_SENTINEL_OPTION', 'veycord_sentinel_settings' );
 define( 'VEYCORD_SENTINEL_HISTORY_OPTION', 'veycord_sentinel_local_history' );
 define( 'VEYCORD_SENTINEL_QUEUE_OPTION', 'veycord_sentinel_event_queue' );
@@ -70,7 +70,7 @@ function veycord_sentinel_register_settings() {
 		VEYCORD_SENTINEL_OPTION,
 		array(
 			'type'              => 'array',
-			'default'           => array( 'local_enabled' => true, 'send_enabled' => false ),
+			'default'           => array( 'local_enabled' => true, 'send_enabled' => false, 'link_enabled' => false ),
 			'sanitize_callback' => 'veycord_sentinel_sanitize_settings',
 		)
 	);
@@ -94,12 +94,20 @@ function veycord_sentinel_register_settings() {
 		'veycord-sentinel',
 		'veycord_sentinel_connection'
 	);
+	add_settings_field(
+		'veycord_sentinel_link_enabled',
+		__( 'Attack stories', 'veycord-sentinel' ),
+		'veycord_sentinel_render_link_field',
+		'veycord-sentinel',
+		'veycord_sentinel_connection'
+	);
 }
 
 function veycord_sentinel_sanitize_settings( $input ) {
 	$settings = array(
 		'local_enabled' => is_array( $input ) && isset( $input['local_enabled'] ) && '1' === (string) $input['local_enabled'],
 		'send_enabled' => is_array( $input ) && isset( $input['send_enabled'] ) && '1' === (string) $input['send_enabled'],
+		'link_enabled' => is_array( $input ) && isset( $input['link_enabled'] ) && '1' === (string) $input['link_enabled'],
 	);
 	if ( $settings['send_enabled'] ) {
 		veycord_sentinel_schedule_flush( 60 );
@@ -123,6 +131,12 @@ function veycord_sentinel_is_enabled() {
 	return is_array( $settings ) && ! empty( $settings['send_enabled'] );
 }
 
+/** Off until the site owner agrees, because a code that means "the same person again" can be personal information. */
+function veycord_sentinel_is_link_enabled() {
+	$settings = get_option( VEYCORD_SENTINEL_OPTION, array() );
+	return is_array( $settings ) && ! empty( $settings['link_enabled'] );
+}
+
 function veycord_sentinel_is_local_enabled() {
 	$settings = get_option( VEYCORD_SENTINEL_OPTION, array( 'local_enabled' => true ) );
 	if ( ! is_array( $settings ) || ! array_key_exists( 'local_enabled', $settings ) ) {
@@ -135,7 +149,7 @@ function veycord_sentinel_register_privacy_policy_content() {
 	if ( function_exists( 'wp_add_privacy_policy_content' ) ) {
 		wp_add_privacy_policy_content(
 			__( 'Veycord Sentinel', 'veycord-sentinel' ),
-			'<p>' . esc_html__( 'When an administrator configures a private Sentinel collector and enables delivery, this plugin sends selected WordPress sign-in and administration event summaries, their timestamps, the source name, and this site hostname to that configured server. It does not send usernames, email addresses, visitor IP addresses, request URLs, passwords, post content, or raw request data. The Sentinel operator controls access, retention, backups, and privacy terms for that server.', 'veycord-sentinel' ) . '</p>'
+			'<p>' . esc_html__( 'When an administrator configures a private Sentinel collector and enables delivery, this plugin sends selected WordPress sign-in and administration event summaries, their timestamps, the source name, and this site hostname to that configured server. It does not send usernames, email addresses, visitor IP addresses, request URLs, passwords, post content, or raw request data. If the administrator also allows attack stories, events include two scrambled codes that show whether events came from the same account or the same visitor. The codes are made with a secret that stays on this site. The Sentinel operator controls access, retention, backups, and privacy terms for that server.', 'veycord-sentinel' ) . '</p>'
 		);
 	}
 }
@@ -223,6 +237,16 @@ function veycord_sentinel_render_send_field() {
 	}
 }
 
+function veycord_sentinel_render_link_field() {
+	printf(
+		'<label><input type="checkbox" name="%1$s[link_enabled]" value="1" %2$s> %3$s</label>',
+		esc_attr( VEYCORD_SENTINEL_OPTION ),
+		checked( veycord_sentinel_is_link_enabled(), true, false ),
+		esc_html__( 'Let Veycord see which events belong together.', 'veycord-sentinel' )
+	);
+	echo '<p class="description">' . esc_html__( 'Veycord can then warn you when a guessed password worked, and show what that person changed. Each event gets two scrambled codes: one for the account and one for the visitor. They never contain a name or an address, and the secret that makes them stays on this site. They can still count as personal information, so mention them in your privacy policy.', 'veycord-sentinel' ) . '</p>';
+}
+
 function veycord_sentinel_render_settings_page() {
 	if ( ! current_user_can( 'manage_options' ) ) {
 		return;
@@ -308,15 +332,30 @@ function veycord_sentinel_render_settings_page() {
 }
 
 function veycord_sentinel_login_failed( $username ) {
-	veycord_sentinel_queue_event( 'A sign-in attempt failed', 'medium', 'authentication', 'login_failed', 'failure' );
+	veycord_sentinel_queue_event( 'A sign-in attempt failed', 'medium', 'authentication', 'login_failed', 'failure', veycord_sentinel_account_named( $username ) );
+}
+
+/**
+ * The account that a failed sign-in was for, or 0. What was typed is only looked up and never kept, because people
+ * sometimes type their password in the wrong field.
+ */
+function veycord_sentinel_account_named( $username ) {
+	if ( ! is_string( $username ) || '' === $username || ! veycord_sentinel_is_link_enabled() ) {
+		return 0;
+	}
+	$user = get_user_by( 'login', $username );
+	if ( ! $user && is_email( $username ) ) {
+		$user = get_user_by( 'email', $username );
+	}
+	return $user ? (int) $user->ID : 0;
 }
 
 function veycord_sentinel_login_succeeded( $username, $user ) {
-	veycord_sentinel_queue_event( 'A sign-in succeeded', 'low', 'authentication', 'login_succeeded', 'success' );
+	veycord_sentinel_queue_event( 'A sign-in succeeded', 'low', 'authentication', 'login_succeeded', 'success', $user instanceof WP_User ? (int) $user->ID : 0 );
 }
 
 function veycord_sentinel_password_reset( $user, $new_pass ) {
-	veycord_sentinel_queue_event( 'An account password was reset', 'medium', 'account', 'password_reset', 'success' );
+	veycord_sentinel_queue_event( 'An account password was reset', 'medium', 'account', 'password_reset', 'success', $user instanceof WP_User ? (int) $user->ID : 0 );
 }
 
 function veycord_sentinel_user_registered( $user_id ) {
@@ -342,22 +381,30 @@ function veycord_sentinel_plugin_deactivated( $plugin, $network_wide ) {
 	veycord_sentinel_queue_event( 'A WordPress plugin was deactivated', 'medium', 'site_change', 'plugin_deactivated', 'success' );
 }
 
-/** On its own, because a delivery that is already running or a long queue would hold it back. */
+/**
+ * With everything that still waits, because the sign-in just before it may be what matters. When that fails, the
+ * report goes on its own: one bad event must not hold it back. Veycord ignores events that it already has.
+ */
 function veycord_sentinel_report_deactivation() {
 	$config = veycord_sentinel_configuration();
-	$queue  = get_option( VEYCORD_SENTINEL_QUEUE_OPTION, array() );
-	$event  = is_array( $queue ) ? end( $queue ) : false;
+	$queue  = veycord_sentinel_fresh_list( VEYCORD_SENTINEL_QUEUE_OPTION );
+	$event  = end( $queue );
 	if ( ! veycord_sentinel_is_enabled() || is_wp_error( $config ) || ! $event || 'monitoring_deactivated' !== $event['attributes']['action'] ) {
 		return;
 	}
-	$result = veycord_sentinel_post_events( $config, array( $event ) );
-	if ( is_wp_error( $result ) || 202 !== (int) wp_remote_retrieve_response_code( $result ) || ! veycord_sentinel_acquire_lock( VEYCORD_SENTINEL_QUEUE_LOCK, 3 ) ) {
+	$sent   = array_values( $queue );
+	$result = veycord_sentinel_post_events( $config, $sent );
+	if ( 202 !== (int) wp_remote_retrieve_response_code( $result ) && count( $sent ) > 1 ) {
+		$sent   = array( $event );
+		$result = veycord_sentinel_post_events( $config, $sent );
+	}
+	if ( is_wp_error( $result ) || 202 !== (int) wp_remote_retrieve_response_code( $result ) || ! veycord_sentinel_acquire_lock( VEYCORD_SENTINEL_QUEUE_LOCK, 100 ) ) {
 		return;
 	}
+	$sent_ids = array_column( $sent, 'eventId' );
 	try {
-		$current = get_option( VEYCORD_SENTINEL_QUEUE_OPTION, array() );
-		update_option( VEYCORD_SENTINEL_QUEUE_OPTION, array_values( array_filter( is_array( $current ) ? $current : array(), function ( $item ) use ( $event ) {
-			return ! isset( $item['eventId'] ) || $item['eventId'] !== $event['eventId'];
+		update_option( VEYCORD_SENTINEL_QUEUE_OPTION, array_values( array_filter( veycord_sentinel_fresh_list( VEYCORD_SENTINEL_QUEUE_OPTION ), function ( $item ) use ( $sent_ids ) {
+			return ! isset( $item['eventId'] ) || ! in_array( $item['eventId'], $sent_ids, true );
 		} ) ), false );
 	} finally {
 		delete_option( VEYCORD_SENTINEL_QUEUE_LOCK );
@@ -431,7 +478,65 @@ function veycord_sentinel_action_links( $links ) {
 	return $links;
 }
 
-function veycord_sentinel_queue_event( $event_name, $severity, $category, $action, $outcome ) {
+/** A keyed hash. Without this site's secret nobody can test whether a code belongs to a certain account or address. */
+function veycord_sentinel_code( $kind, $value ) {
+	return substr( hash_hmac( 'sha256', 'veycord|' . $kind . '|' . $value, wp_salt( 'auth' ) ), 0, 32 );
+}
+
+/**
+ * The network address of the visitor, or an empty string when it says nothing about who that is. Headers such as
+ * X-Forwarded-For are used only when the site owner names one in wp-config.php, because any visitor can write them.
+ */
+function veycord_sentinel_visitor_address() {
+	$name = 'REMOTE_ADDR';
+	if ( defined( 'VEYCORD_SENTINEL_VISITOR_HEADER' ) ) {
+		$chosen = constant( 'VEYCORD_SENTINEL_VISITOR_HEADER' );
+		if ( ! in_array( $chosen, array( 'REMOTE_ADDR', 'HTTP_CF_CONNECTING_IP', 'HTTP_X_REAL_IP', 'HTTP_TRUE_CLIENT_IP' ), true ) ) {
+			return '';
+		}
+		$name = $chosen;
+	} else {
+		// These mean that a proxy stands in between. Its address would make strangers look like one visitor.
+		foreach ( array( 'HTTP_X_FORWARDED_FOR', 'HTTP_FORWARDED', 'HTTP_CF_CONNECTING_IP', 'HTTP_X_REAL_IP', 'HTTP_TRUE_CLIENT_IP' ) as $header ) {
+			if ( ! empty( $_SERVER[ $header ] ) ) {
+				return '';
+			}
+		}
+	}
+	$address = isset( $_SERVER[ $name ] ) && is_string( $_SERVER[ $name ] ) ? trim( sanitize_text_field( wp_unslash( $_SERVER[ $name ] ) ) ) : '';
+	// An IPv4 address can be written as an IPv6 one. All of those start alike, so they would share one code.
+	$packed = filter_var( $address, FILTER_VALIDATE_IP ) ? inet_pton( $address ) : false;
+	if ( is_string( $packed ) && 16 === strlen( $packed ) && str_repeat( "\0", 10 ) . "\xff\xff" === substr( $packed, 0, 12 ) ) {
+		$address = (string) inet_ntop( substr( $packed, 12 ) );
+	}
+	// Behind a proxy every visitor has a private address, and strangers would look like one person.
+	if ( ! filter_var( $address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) ) {
+		return '';
+	}
+	if ( false === strpos( $address, ':' ) ) {
+		return $address;
+	}
+	// One home or phone moves around inside a /64.
+	$packed = inet_pton( $address );
+	return false === $packed ? '' : bin2hex( substr( $packed, 0, 8 ) );
+}
+
+/** Who caused this event, in codes. Something WordPress does by itself has neither. */
+function veycord_sentinel_link_codes( $user_id ) {
+	$codes = array();
+	$user_id = null === $user_id ? get_current_user_id() : (int) $user_id;
+	if ( $user_id > 0 ) {
+		$codes['personCode'] = veycord_sentinel_code( 'person', $user_id );
+	}
+	$address = veycord_sentinel_visitor_address();
+	if ( '' !== $address ) {
+		$codes['visitorCode'] = veycord_sentinel_code( 'visitor', $address );
+	}
+	return $codes;
+}
+
+/** $user_id is who did it, when that is not the account signed in to this request. 0 means unknown. */
+function veycord_sentinel_queue_event( $event_name, $severity, $category, $action, $outcome, $user_id = null ) {
 	$local_enabled = veycord_sentinel_is_local_enabled();
 	$send_enabled = veycord_sentinel_is_enabled();
 	$config = $send_enabled ? veycord_sentinel_configuration() : null;
@@ -443,7 +548,8 @@ function veycord_sentinel_queue_event( $event_name, $severity, $category, $actio
 	}
 	$event = array(
 		'eventId'   => wp_generate_uuid4(),
-		'timestamp' => gmdate( 'c' ),
+		// To the millisecond, so events within one second keep their order.
+		'timestamp' => ( new DateTimeImmutable( 'now', new DateTimeZone( 'UTC' ) ) )->format( 'Y-m-d\TH:i:s.v\Z' ),
 		'event'     => $event_name,
 		'host'      => substr( (string) wp_parse_url( home_url(), PHP_URL_HOST ), 0, 255 ),
 		'severity'  => $severity,
@@ -457,21 +563,24 @@ function veycord_sentinel_queue_event( $event_name, $severity, $category, $actio
 	if ( '' === $event['host'] ) {
 		$event['host'] = 'wordpress-site';
 	}
-	if ( ! veycord_sentinel_acquire_lock( VEYCORD_SENTINEL_QUEUE_LOCK, 3 ) ) {
+	// Failed sign-ins are easy to cause in numbers, so they give way. Anything else waits about a second for its turn.
+	if ( ! veycord_sentinel_acquire_lock( VEYCORD_SENTINEL_QUEUE_LOCK, 'login_failed' === $action ? 20 : 100 ) ) {
 		veycord_sentinel_increment_dropped();
 		veycord_sentinel_schedule_flush( 60 );
 		return;
 	}
 	try {
 		if ( $local_enabled ) {
-			$history = get_option( VEYCORD_SENTINEL_HISTORY_OPTION, array() );
-			$history = is_array( $history ) ? $history : array();
+			$history = veycord_sentinel_fresh_list( VEYCORD_SENTINEL_HISTORY_OPTION );
 			$history[] = $event;
 			update_option( VEYCORD_SENTINEL_HISTORY_OPTION, veycord_sentinel_make_room( $history ), false );
 		}
 		if ( $send_enabled ) {
-			$queue = get_option( VEYCORD_SENTINEL_QUEUE_OPTION, array() );
-			$queue = is_array( $queue ) ? $queue : array();
+			$queue = veycord_sentinel_fresh_list( VEYCORD_SENTINEL_QUEUE_OPTION );
+			// Only in what is sent. The list on this site has no use for them.
+			if ( veycord_sentinel_is_link_enabled() ) {
+				$event['attributes'] = array_merge( $event['attributes'], veycord_sentinel_link_codes( $user_id ) );
+			}
 			$queue[] = $event;
 			if ( count( $queue ) > VEYCORD_SENTINEL_MAX_QUEUE ) {
 				veycord_sentinel_increment_dropped();
@@ -492,30 +601,52 @@ function veycord_sentinel_queue_event( $event_name, $severity, $category, $actio
  */
 function veycord_sentinel_make_room( $events ) {
 	while ( count( $events ) > VEYCORD_SENTINEL_MAX_QUEUE ) {
-		$oldest = 0;
+		$made_up = null;
+		$failed = null;
 		foreach ( $events as $index => $event ) {
-			if ( isset( $event['attributes']['action'] ) && 'login_failed' === $event['attributes']['action'] ) {
-				$oldest = $index;
+			if ( ! isset( $event['attributes']['action'] ) || 'login_failed' !== $event['attributes']['action'] ) {
+				continue;
+			}
+			$failed = null === $failed ? $index : $failed;
+			// An attempt on a name that does not exist goes before one on a real account.
+			if ( empty( $event['attributes']['personCode'] ) ) {
+				$made_up = $index;
 				break;
 			}
 		}
-		array_splice( $events, $oldest, 1 );
+		array_splice( $events, $made_up ?? $failed ?? 0, 1 );
 	}
 	return $events;
 }
 
+/**
+ * The same way WordPress locks its own updates. add_option() cannot do this: after one refusal it answers from memory,
+ * so trying again never helps, and two requests can both be told that they were first.
+ */
 function veycord_sentinel_acquire_lock( $name, $attempts = 1 ) {
+	global $wpdb;
 	for ( $attempt = 0; $attempt < $attempts; $attempt++ ) {
-		if ( add_option( $name, time(), '', false ) ) {
+		if ( $attempt > 0 ) {
+			usleep( 10000 );
+		}
+		if ( $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `$wpdb->options` ( `option_name`, `option_value`, `autoload` ) VALUES (%s, %s, 'no')", $name, time() ) ) ) {
 			return true;
 		}
-		$locked_at = (int) get_option( $name, 0 );
-		if ( $locked_at > 0 && time() - $locked_at > 30 ) {
-			delete_option( $name );
+		// Left behind by a request that was cut off. Only this old one, not one that somebody has just taken.
+		$locked_at = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM `$wpdb->options` WHERE option_name = %s", $name ) );
+		if ( null !== $locked_at && time() - (int) $locked_at > 30 ) {
+			$wpdb->query( $wpdb->prepare( "DELETE FROM `$wpdb->options` WHERE option_name = %s AND option_value = %s", $name, $locked_at ) );
 		}
-		usleep( 10000 );
 	}
 	return false;
+}
+
+/** A list as it is now. This request may remember it from before it was its turn, and would undo what others added. */
+function veycord_sentinel_fresh_list( $name ) {
+	wp_cache_delete( $name, 'options' );
+	wp_cache_delete( 'notoptions', 'options' );
+	$list = get_option( $name, array() );
+	return is_array( $list ) ? $list : array();
 }
 
 function veycord_sentinel_set_batch_size( $size ) {
@@ -543,6 +674,10 @@ function veycord_sentinel_post_events( $config, $events ) {
 	// An event can have waited since before the key changed, and an old name would hold up everything behind it.
 	foreach ( $events as $index => $event ) {
 		unset( $events[ $index ]['source'] );
+		// It can also have waited since before the site owner switched attack stories off.
+		if ( ! veycord_sentinel_is_link_enabled() ) {
+			unset( $events[ $index ]['attributes']['personCode'], $events[ $index ]['attributes']['visitorCode'] );
+		}
 		if ( '' !== $config['source'] ) {
 			$events[ $index ]['source'] = $config['source'];
 		}
@@ -570,8 +705,8 @@ function veycord_sentinel_flush_queue() {
 	}
 	try {
 		$config = veycord_sentinel_configuration();
-		$queue  = get_option( VEYCORD_SENTINEL_QUEUE_OPTION, array() );
-		if ( is_wp_error( $config ) || ! is_array( $queue ) || empty( $queue ) ) {
+		$queue  = veycord_sentinel_fresh_list( VEYCORD_SENTINEL_QUEUE_OPTION );
+		if ( is_wp_error( $config ) || empty( $queue ) ) {
 			return;
 		}
 		$status = get_option( VEYCORD_SENTINEL_STATUS_OPTION, array() );
@@ -606,10 +741,9 @@ function veycord_sentinel_flush_queue() {
 		}
 		$sent_ids = array_column( $batch, 'eventId' );
 		$remaining = $queue;
-		if ( veycord_sentinel_acquire_lock( VEYCORD_SENTINEL_QUEUE_LOCK, 3 ) ) {
+		if ( veycord_sentinel_acquire_lock( VEYCORD_SENTINEL_QUEUE_LOCK, 100 ) ) {
 			try {
-				$current = get_option( VEYCORD_SENTINEL_QUEUE_OPTION, array() );
-				$current = is_array( $current ) ? $current : array();
+				$current = veycord_sentinel_fresh_list( VEYCORD_SENTINEL_QUEUE_OPTION );
 				$remaining = array_values( array_filter( $current, function ( $event ) use ( $sent_ids ) {
 					return ! isset( $event['eventId'] ) || ! in_array( $event['eventId'], $sent_ids, true );
 				} ) );

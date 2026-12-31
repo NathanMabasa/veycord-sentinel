@@ -44,6 +44,7 @@ import type {
   FindingAlertStore,
   FindingEmail,
   FindingEmailLevel,
+  FindingStory,
 } from '../data-model.js'
 import { COLLECTOR_SOURCE_PATTERN } from '../collector-contract.js'
 import { endpointCondition } from '../endpoint/condition.js'
@@ -53,6 +54,8 @@ import type { AiStyle, AiTask } from '../ai/client.js'
 import type { AiClaim, AiFinish, AiOverview, AiStore } from '../ai/desk.js'
 import type { BriefingItem, CaseFacts, FactEvent, FindingFacts } from '../ai/facts.js'
 import { FAILED_SIGN_IN_WINDOW_MINUTES, failedSignInRule } from '../detections.js'
+import { linkKeys } from '../stories.js'
+import { raiseStories, readStory } from './stories.js'
 
 const MAX_BATCH = 200
 const MAX_BATCH_BYTES = 1_048_576
@@ -653,9 +656,10 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
         skipped += 1
         continue
       }
+      const { person, visitor } = linkKeys(this.workspaceId, input)
       const inserted = await client.query<{ id: string; quota_bytes: string }>(
-        `INSERT INTO events (id, workspace_id, event_id, timestamp, event, source, host, event_user, src_ip, severity, outcome, attributes, raw, src_country, quota_bytes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14,
+        `INSERT INTO events (id, workspace_id, event_id, timestamp, event, source, host, event_user, src_ip, severity, outcome, attributes, raw, src_country, person_key, visitor_key, quota_bytes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16,
            octet_length(jsonb_build_object(
              'eventId', $3::varchar,
              'timestamp', to_char($4 AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
@@ -666,7 +670,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
          RETURNING id, quota_bytes`,
         [randomUUID(), this.workspaceId, input.eventId, input.timestamp, input.event, input.source, input.host,
           input.user ?? null, input.srcIp ?? null, input.severity, input.outcome ?? null,
-          JSON.stringify(input.attributes ?? {}), input.raw ?? null, this.resolveCountry(input.srcIp)],
+          JSON.stringify(input.attributes ?? {}), input.raw ?? null, this.resolveCountry(input.srcIp), person, visitor],
       )
       if (inserted.rowCount === 0) {
         duplicates += 1
@@ -705,6 +709,9 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
     const signIns = await this.raiseFailedSignIns(client, stored)
     findings += signIns.length
     raised.push(...signIns)
+    const stories = await raiseStories(client, this.workspaceId, stored)
+    findings += stories.length
+    raised.push(...stories)
     // Not for what a signed-in person adds, such as sample events or the practice attack: they are looking at it already.
     if (raised.length > 0 && !this.actorContext.getStore()) await client.query('SELECT public.raise_finding_alerts($1::uuid[])', [raised])
     if (accepted > 0 && collectorId && Math.max(eventCount / limits.maxEvents, eventBytes / limits.maxEventBytes) > WARN_AT) await client.query("SELECT public.raise_storage_alert('low')")
@@ -900,6 +907,11 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
       )
       return result.rows.map(findingFromRow)
     })
+  }
+
+  async findingStory(id: string): Promise<FindingStory | null> {
+    if (!isUuid(id)) throw new StoreInputError()
+    return this.heavyRead(client => readStory(client, this.workspaceId, id))
   }
 
   async updateFindingStatus(id: string, status: StoredFinding['status']): Promise<StoredFinding | null> {

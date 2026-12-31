@@ -332,6 +332,7 @@ test('PostgreSQL backup restores a synthetic Sentinel workspace and restricted r
     const targetAdmin = new Pool({ connectionString: targetUrl, ssl: false, max: 1 });
     try {
       assert.equal((await targetAdmin.query('SELECT 1 FROM endpoint_enrolments WHERE used_at IS NULL')).rowCount, 0, 'recovery spends unused enrolment codes');
+      assert.ok((await targetAdmin.query("SELECT 1 FROM pg_stats WHERE schemaname = 'public' AND tablename = 'events'")).rowCount, 'recovery refreshes the statistics that keep deliveries quick');
       const exposed = await targetAdmin.query(`SELECT p.oid::regprocedure::text AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace,
         LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) acl
         WHERE p.prosecdef AND n.nspname IN ('public', 'sentinel_identity') AND acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'`);

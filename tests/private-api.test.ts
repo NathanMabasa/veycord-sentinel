@@ -18,6 +18,7 @@ import type {
   StoredCase,
   StoredEvent,
   StoredFinding,
+  FindingStory,
   SourceHealth,
   StoreSummary,
   WorkspaceAnalytics,
@@ -138,6 +139,11 @@ class FakeStore implements DataStore {
     this.calls += 1;
     if (this.fail) throw new Error("database secret");
     return [];
+  }
+  async findingStory(id: string): Promise<FindingStory | null> {
+    this.calls += 1;
+    if (this.fail) throw new Error("database secret");
+    return id === FINDING_ID ? { steps: [], more: false } : null;
   }
   triaged: { id: string; status: StoredFinding["status"] }[] = [];
   async updateFindingStatus(id: string, status: StoredFinding["status"]): Promise<StoredFinding | null> {
@@ -617,7 +623,7 @@ test("rule catalog is authenticated, bounded, non-executable, uncached, and reje
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
   const { data } = await response.json();
-  assert.equal(data.length, 7);
+  assert.equal(data.length, 9);
   assert.ok(data.every((rule: Record<string, unknown>) => rule.version === "1.0.0" && !("matches" in rule)));
   assert.equal(store.calls, 0);
   for (let index = 0; index < 59; index++) await api.fetch(request("/api/private/v1/rules", { headers: auth }));
@@ -697,6 +703,25 @@ test("attack origins return country aggregates only, fold small counts and rejec
   assert.equal(filtered.status, 400);
   store.fail = true;
   const failed = await api.fetch(request("/api/private/v1/attack-origins", { headers: auth }));
+  assert.equal(failed.status, 503);
+  assert.doesNotMatch(await failed.text(), /database secret/);
+});
+
+test("a finding's story can be read, and only by its id", async () => {
+  const store = new FakeStore();
+  const api = createPrivateApi({ store, token: TOKEN });
+  const read = (path: string, headers: HeadersInit = auth) => api.fetch(request(`/api/private/v1/findings/${path}`, { headers }));
+  const ok = await read(`${FINDING_ID}/story`);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { data: { steps: [], more: false } });
+  assert.equal((await read("00000000-0000-4000-8000-0000000000ff/story")).status, 404);
+  assert.equal((await read("not-a-uuid/story")).status, 400);
+  assert.equal((await read(`${FINDING_ID}/story?workspace=other`)).status, 400);
+  assert.equal((await read(`${FINDING_ID}/story`, {})).status, 401);
+  const written = await api.fetch(request(`/api/private/v1/findings/${FINDING_ID}/story`, { ...json({}), method: "POST" }));
+  assert.deepEqual([written.status, written.headers.get("allow")], [405, "GET, HEAD"]);
+  store.fail = true;
+  const failed = await read(`${FINDING_ID}/story`);
   assert.equal(failed.status, 503);
   assert.doesNotMatch(await failed.text(), /database secret/);
 });

@@ -15,7 +15,8 @@ const securityHeaders = {
 // Same addresses as the _redirects file, which only static hosting reads.
 const moved: Record<string, string> = {
   '/blog/what-an-experimental-detection-means': '/blog/security-events-without-the-jargon',
-  '/downloads/veycord-sentinel-wordpress-1.0.0.zip': '/downloads/veycord-sentinel-wordpress-1.1.0.zip',
+  '/downloads/veycord-sentinel-wordpress-1.0.0.zip': '/downloads/veycord-sentinel-wordpress-1.2.0.zip',
+  '/downloads/veycord-sentinel-wordpress-1.1.0.zip': '/downloads/veycord-sentinel-wordpress-1.2.0.zip',
 }
 const decode = (base64: string) => Uint8Array.from(atob(base64), character => character.charCodeAt(0))
 
