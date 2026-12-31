@@ -22,7 +22,7 @@ Giving your name and email address is voluntary, but without them there can be n
 - To protect the service from abuse: rate limits and bot checks.
 - To keep a record that you accepted the Terms.
 - To show workspace administrators who is in their team, what they changed, and how many failed sign-ins the team's accounts had, by country.
-- To send service emails: confirmation and password links, security notices, and, if you are a workspace administrator, alerts about websites your workspace monitors and about new findings. A finding alert names the rule, the app, the severity, a time and a count, not the people or addresses involved. An administrator can turn finding alerts off. There is no marketing email.
+- To send service emails: confirmation and password links, security notices, and, if you are a workspace administrator, alerts about websites your workspace monitors about new findings, and about connected apps that stop sending or whose key ends. A finding alert names the rule, the app, the severity, a time and a count, not the people or addresses involved. An alert about a connected app names the app and a time. An administrator can turn both off. There is no marketing email.
 
 The lawful basis is performing the agreement with you, and the legitimate interest in keeping the service secure. Account data is not sold.
 

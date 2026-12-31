@@ -11,7 +11,7 @@ import { COLLECTOR_PREFIX } from './collector-contract.js'
 import { KevCatalog } from './kev-catalog.js'
 import { aiSettings, createAiClient } from './ai/client.js'
 import { createAiDesk } from './ai/desk.js'
-import { createFindingMailer, createLevelNotice } from './finding-alerts.js'
+import { createConnectionWatch, createFindingMailer, createLevelNotice } from './finding-alerts.js'
 import { createLiveSignals } from './live.js'
 import { checkerUrl, createCheckerClient, createUptimeSchedule, operatorAlerts } from './uptime/schedule.js'
 import { geoLookupFromEnvironment } from './geo/country-lookup.js'
@@ -39,6 +39,7 @@ export function createGateway(env: ServerEnvironment = process.env) {
   let stopKevRefresh: (() => void) | undefined
   let stopUptime: (() => Promise<void>) | undefined
   let stopFindingEmails: (() => Promise<void>) | undefined
+  let stopConnectionWatch: (() => Promise<void>) | undefined
   const live = createLiveSignals()
   const aiConnection = aiSettings(env)
   if (aiConnection && (!identity || env.SENTINEL_PRIVATE_ENABLED !== 'true')) throw new Error('Veycord AI requires accounts and the private workspace')
@@ -65,6 +66,7 @@ export function createGateway(env: ServerEnvironment = process.env) {
     const checkWebsite = uptimeChecker ? createCheckerClient(uptimeChecker) : null
     if (checkWebsite) stopUptime = createUptimeSchedule({ store, check: checkWebsite, alert: operatorAlerts(), notify: identity?.email ? async email => (await getIdentity()).sendUptimeAlert(email) : null }).start()
     if (identity?.email) stopFindingEmails = createFindingMailer({ store, alert: operatorAlerts(), notify: async email => (await getIdentity()).sendFindingAlert(email) }).start()
+    if (identity && env.SENTINEL_COLLECTOR_ENABLED === 'true') stopConnectionWatch = createConnectionWatch({ store, alert: operatorAlerts() }).start()
     if (identity) workspaceApp = createPrivateApi({store,token,prefix:'/api/workspace/v1',authenticate:async(c,next)=>{
       try {
         const authorization = await (await getIdentity()).authorize(c.req.raw)
@@ -114,6 +116,6 @@ export function createGateway(env: ServerEnvironment = process.env) {
     },
     /** First thing on shutdown: waiting screens would keep the server open, and an email started now might be sent twice. */
     prepareToClose() { live.close(); void stopFindingEmails?.() },
-    async close() { live.close(); stopKevRefresh?.(); await stopUptime?.(); await stopFindingEmails?.(); await store?.close(); if(identityService) await (await identityService).close() },
+    async close() { live.close(); stopKevRefresh?.(); await stopUptime?.(); await stopFindingEmails?.(); await stopConnectionWatch?.(); await store?.close(); if(identityService) await (await identityService).close() },
   }
 }

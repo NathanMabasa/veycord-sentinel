@@ -6,10 +6,15 @@ import { duration, markRead, moment, why, type Alert, type Uptime } from './upti
 import './devices.css'
 import './uptime.css'
 
-const STORAGE: Record<string, string> = {
+const PLAIN: Record<string, string> = {
   'VC-STORAGE-FULL': 'Some events were refused and not checked. An administrator can see the space in Operations.',
   'VC-STORAGE-SHARE': 'It filled the 80% of the space that one app may use, so some of its events were refused and not checked.',
   'VC-STORAGE-LOW': 'The oldest failed sign-ins are removed first when the space runs out.',
+}
+const CONNECTION: Record<string, (app: string) => [string, string]> = {
+  'VC-APP-QUIET': app => [`${app} went quiet`, 'It has sent nothing for longer than usual. Check that it is running and still connected.'],
+  'VC-KEY-ENDING': app => [`The key for ${app} ends soon`, 'An administrator can replace it under Sources.'],
+  'VC-KEY-ENDED': app => [`The key for ${app} has ended`, 'Its events are refused until an administrator replaces the key under Sources.'],
 }
 type Row = { id: string; kind: string; title: string; text: string; createdAt: string; unread: boolean; high?: boolean }
 
@@ -18,7 +23,7 @@ function website(alert: Alert, now: number): [string, string] {
   if (alert.kind === 'up') return [`${alert.host} is back up`, alert.outage?.endedAt ? `It was down for ${duration(alert.outage.startedAt, Date.parse(alert.outage.endedAt))}.` : '']
   return [`${alert.host} went down`, alert.outage ? `Two checks failed: ${why(alert.outage)}.` : '']
 }
-const finding = (alert: FindingAlert): [string, string] => alert.ruleId in STORAGE ? [alert.name, STORAGE[alert.ruleId]] : [`${alert.severity === 'high' ? 'High' : 'Medium'}: ${alert.name}`,
+const finding = (alert: FindingAlert): [string, string] => Object.hasOwn(PLAIN, alert.ruleId) ? [alert.name, PLAIN[alert.ruleId]] : Object.hasOwn(CONNECTION, alert.ruleId) ? CONNECTION[alert.ruleId](alert.source) : [`${alert.severity === 'high' ? 'High' : 'Medium'}: ${alert.name}`,
   `${visible(alert.source)}${alert.count > 1 ? `, ${alert.count.toLocaleString()} findings` : ''}.${alert.emailedAt ? ` Emailed to ${alert.emailCount} ${alert.emailCount === 1 ? 'administrator' : 'administrators'}.` : ''}`]
 
 export default function AlertBell({ uptime, findings, workspaceId, onFindings, onUptime }: { uptime: Uptime; findings: FindingAlerts; workspaceId: string | null; onFindings: () => void; onUptime: () => void }) {
@@ -58,7 +63,7 @@ export default function AlertBell({ uptime, findings, workspaceId, onFindings, o
     <span className="devices-visually-hidden" role="status">{unread > 0 ? `${unread} new ${unread === 1 ? 'alert' : 'alerts'}` : ''}</span>
     {open && <section id="alert-bell-list" className="alert-bell__list" aria-label="Alerts">
       {rows.length ? <ul>{rows.filter((row, index) => index < 6 || isNew(row)).map(row => <li key={row.id} className={`is-${row.kind}${fresh.has(row.id) ? ' is-fresh' : ''}`}><strong>{row.title}{fresh.has(row.id) && <span className="devices-visually-hidden"> (new)</span>}</strong><p>{row.text}</p><time dateTime={row.createdAt}>{moment(row.createdAt, now)}</time></li>)}</ul>
-        : <p className="alert-bell__empty">No alerts yet. You will see one here when a finding needs a look or a website stops working.</p>}
+        : <p className="alert-bell__empty">No alerts yet. You will see one here when a finding needs a look, or an app or website stops working.</p>}
       <button type="button" className="alert-bell__all" onClick={() => leave(onFindings)}>Open Findings</button>
       {sites && <button type="button" className="alert-bell__all" onClick={() => leave(onUptime)}>Open Uptime</button>}
     </section>}

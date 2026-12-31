@@ -39,6 +39,7 @@ import type {
   UptimeSchedule,
   UptimeState,
   UptimeStore,
+  ConnectionWatchStore,
   FindingAlert,
   FindingAlertSchedule,
   FindingAlertStore,
@@ -366,7 +367,7 @@ export function makePoolOptions(connectionString: string, allowLocalInsecure: bo
   }
 }
 
-export class PostgresStore implements DataStore, EndpointStore, UptimeStore, UptimeSchedule, AiStore, FindingAlertStore, FindingAlertSchedule {
+export class PostgresStore implements DataStore, EndpointStore, UptimeStore, UptimeSchedule, AiStore, FindingAlertStore, FindingAlertSchedule, ConnectionWatchStore {
   private readonly pool: Pool
   // The pool has eight connections, so two always stay free for ordinary pages however busy searches and writes are.
   private readonly heavyReads = new HeavyReads({ total: 3, perWorkspace: 2, waiting: 60, waitMs: 3000 })
@@ -1358,6 +1359,10 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
   }
   async readFindingAlerts(until: string): Promise<boolean> {
     return this.withWorkspace(async client => (await client.query<{ done: boolean }>('SELECT public.read_finding_alerts($1,$2) AS done', [this.actorContext.getStore() ?? null, until])).rows[0].done)
+  }
+  async raiseConnectionAlerts(): Promise<void> {
+    const changed = await this.withWorkspace(async client => (await client.query<{ workspace_key: string }>('SELECT * FROM public.raise_connection_alerts()')).rows)
+    for (const row of changed) this.onChange(row.workspace_key, { work: true })
   }
   async claimFindingEmails(limit: number): Promise<FindingEmail[]> {
     return this.withWorkspace(async client => (await client.query<{ workspace_key: string; alert_id: string; alert_rule: string; alert_name: string; alert_severity: 'high' | 'medium'; alert_source: string; first_seen: Date; found: number }>('SELECT * FROM public.claim_finding_emails($1)', [limit])).rows

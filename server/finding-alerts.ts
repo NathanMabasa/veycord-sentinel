@@ -1,12 +1,14 @@
-import type { FindingAlertSchedule, FindingEmail, FindingEmailLevel } from './data-model.js'
+import type { ConnectionWatchStore, FindingAlertSchedule, FindingEmail, FindingEmailLevel } from './data-model.js'
 import { getFindingGuidance } from './finding-guidance.js'
 
 const TICK_MS = 5_000
 const BATCH = 10
+/** The first look waits as long, so that after an outage of ours the apps come back before anyone is told that they are quiet. */
+const WATCH_MS = 30 * 60_000
 /** One workspace whose address stopped working must not hold up the others. Several in a row means email itself is down. */
 const MOST_FAILURES = 3
 
-export type FindingMessage = { subject: string; preview: string; heading: string; paragraphs: string[]; facts: [label: string, value: string][]; note: string; text: string; /** Findings, unless something else is meant. */ page?: 'operations' }
+export type FindingMessage = { subject: string; preview: string; heading: string; paragraphs: string[]; facts: [label: string, value: string][]; note: string; text: string; /** Findings, unless something else is meant. */ page?: 'operations' | 'sources' }
 
 const at = (value: string) => `${value.slice(0, 10)} at ${value.slice(11, 16)} UTC`
 
@@ -24,11 +26,26 @@ function storageMessage(what: string, heading: string): FindingMessage {
   return { subject: heading, preview: paragraphs[0], heading, paragraphs, facts: [], note: '', text: [heading, ...paragraphs].join('\n\n'), page: 'operations' }
 }
 
+const UNCHECKED = 'While nothing arrives, Veycord cannot notice an attack on this app.'
+type ConnectionText = { heading: (app: string) => string; moment: string; what: string; first: string }
+const CONNECTION: Record<string, ConnectionText> = {
+  'VC-APP-QUIET': { heading: app => `${app} went quiet`, moment: 'Last contact', what: `This app has sent nothing for longer than usual. ${UNCHECKED} It can also be harmless, for example when nobody used the app.`, first: 'check that the app is running and that its connection to Veycord is still switched on. Then sign in to the app once and see whether an event arrives.' },
+  'VC-KEY-ENDING': { heading: app => `The key for ${app} ends soon`, moment: 'Key ends', what: 'This app uses a key to send events to Veycord. When the key ends, its events are refused.', first: 'open Sources, choose Replace key for this app, and put the new key in the app.' },
+  'VC-KEY-ENDED': { heading: app => `The key for ${app} has ended`, moment: 'Key ended', what: `Events from this app are now refused. ${UNCHECKED}`, first: 'open Sources, choose Replace key for this app, and put the new key in the app. If you no longer use the app, you can ignore this email.' },
+}
+function connectionMessage(text: ConnectionText, app: string, moment: string): FindingMessage {
+  const heading = text.heading(app)
+  const paragraphs = [text.what, `What to do first: ${text.first}`]
+  const facts: [string, string][] = [['App', app], [text.moment, at(moment)]]
+  return { subject: heading, preview: paragraphs[0], heading, paragraphs, facts, note: '', text: [heading, ...paragraphs, facts.map(([label, value]) => `${label}: ${value}`).join('\n')].join('\n\n'), page: 'sources' }
+}
+
 /** Our own words, the app's name and a count. Addresses, account names and event text stay in the workspace. */
 export function findingMessage({ ruleId, name, severity, source, firstSeenAt, count }: FindingEmail): FindingMessage {
   if (Object.hasOwn(STORAGE, ruleId)) return storageMessage(STORAGE[ruleId], name)
-  const guidance = getFindingGuidance(ruleId)
   const app = source.replace(/\p{C}/gu, '')
+  if (Object.hasOwn(CONNECTION, ruleId)) return connectionMessage(CONNECTION[ruleId], app, firstSeenAt)
+  const guidance = getFindingGuidance(ruleId)
   const level = severity === 'high' ? 'High' : 'Medium'
   const paragraphs = guidance ? [`${guidance.meaning} ${guidance.whyItMatters}`, `What to do first: ${guidance.nextSteps[0]}`] : ['One of your rules noticed something. A finding is a reason to look, not proof of an attack.']
   const facts: [string, string][] = [['App', app], ['Severity', level], ['First seen', at(firstSeenAt)], ['Findings', count.toLocaleString('en')]]
@@ -77,6 +94,19 @@ export function createFindingMailer({ store, notify, alert = () => {} }: { store
       const timer = setInterval(() => { void tick() }, TICK_MS)
       timer.unref()
       return async () => { stopping = true; clearInterval(timer); await running }
+    },
+  }
+}
+
+/** Runs without email as well, because the alerts also appear under the bell. */
+export function createConnectionWatch({ store, alert = () => {} }: { store: ConnectionWatchStore; alert?: (event: string) => void }) {
+  let running: Promise<void> | null = null
+  const tick = () => running ??= store.raiseConnectionAlerts().catch(() => { alert('connections.schedule_failed') }).finally(() => { running = null })
+  return {
+    start() {
+      const timer = setInterval(() => { void tick() }, WATCH_MS)
+      timer.unref()
+      return async () => { clearInterval(timer); await running }
     },
   }
 }
