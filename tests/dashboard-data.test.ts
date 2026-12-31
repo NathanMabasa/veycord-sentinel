@@ -176,7 +176,7 @@ test('short times stay clear: today, yesterday, this year, another year', () => 
 test('the headline puts the most serious thing first and never claims calm it has not checked', () => {
   const now = Date.parse('2026-11-18T12:00:00.000Z')
   const finding = (id: string, severity: 'high' | 'medium' | 'low', status: 'new' | 'investigating' | 'resolved' = 'new', timestamp = '2026-11-18T10:00:00.000Z') => ({ id, name: `Finding ${id}`, severity, status, timestamp })
-  const calm: BriefInput = { findings: [], moreOpen: false, sitesDown: [], devicesWaiting: [], loading: [], failed: [], quietApps: [], outdated: false, eventsToday: 12, latestEventAt: '2026-11-18T11:59:00.000Z', storage: { percent: 40, refusedAt: null }, now }
+  const calm: BriefInput = { findings: [], moreOpen: false, sitesDown: [], devicesWaiting: [], loading: [], failed: [], quietApps: [], apps: 1, outdated: false, eventsToday: 12, latestEventAt: '2026-11-18T11:59:00.000Z', storage: { percent: 40, refusedAt: null }, now }
   assert.match(writeBrief(calm).title, /^Nothing needs you today\.$/)
   assert.equal(writeBrief(calm).action, null)
 
@@ -197,6 +197,8 @@ test('the headline puts the most serious thing first and never claims calm it ha
   assert.equal(writeBrief({ ...calm, storage: { percent: 84, refusedAt: null } }).title, 'Your workspace is 84% full.')
   assert.match(writeBrief({ ...calm, storage: { percent: 40, refusedAt: '2026-11-16T01:00:00.000Z' } }).title, /^Nothing needs you today/)
   assert.match(writeBrief({ ...calm, findings: [finding('a', 'low')], failed: ['websites'] }).detail, /websites could not be checked/)
+  assert.equal(writeBrief({ ...calm, eventsToday: 0, apps: 0 }).title, 'No app is connected.')
+  assert.equal(writeBrief({ ...calm, eventsToday: 0, apps: null }).title, 'It has gone quiet.')
   assert.match(writeBrief({ ...calm, quietApps: ['online-shop', 'office-login'] }).detail, /^online-shop and office-login sent nothing in the last 24 hours\.$/)
 })
 

@@ -84,7 +84,7 @@ function Details({ workspaceId, finding, onClose, busy, canWrite, status, onTria
     {guide && <><h3>It could also be</h3><ul>{guide.benignReasons.map(reason => <li key={reason}>{reason}</li>)}</ul><h3>What the rule looks for</h3><p>{finding.reason}</p></>}
     <dl className="wk-fields">
       <div><dt>Host</dt><dd>{finding.host ? <button type="button" className="wk-link" title="Search events for this host" onClick={() => onSearch(original(finding).host)}>{finding.host}</button> : 'Unknown'}</dd></div>
-      <div><dt>App</dt><dd>{finding.source}</dd></div>
+      <div><dt>{finding.source.startsWith('Device: ') ? 'Source' : 'App'}</dt><dd>{finding.source}</dd></div>
       <div><dt>Rule</dt><dd>{finding.ruleId}, {finding.ruleVersion ? `v${finding.ruleVersion}` : 'version unknown'}</dd></div>
       <div><dt>{finding.ruleId === 'VC-007' ? 'CVE' : 'Technique'}</dt><dd>{finding.techniqueId || 'Not set'}</dd></div>
       <div><dt>Event</dt><dd>{finding.eventId}</dd></div>
