@@ -174,6 +174,8 @@ test('stories link what one account or visitor did, and never strangers', async 
       SELECT gen_random_uuid(),workspace_id,event_id||n,timestamp + n * interval '1 millisecond',event,source,host,severity,outcome,attributes,person_key,visitor_key,quota_bytes FROM events, generate_series(1,5000) n WHERE workspace_id=$1 RETURNING id)
       INSERT INTO findings (id,workspace_id,event_uuid,rule_id,name,severity,technique_id,reason,evidence,rule_version,status,created_at)
       SELECT gen_random_uuid(),$1,id,rule,'Synthetic','medium','T1110','Synthetic','[]'::jsonb,'1.0.0','resolved',now()-interval '1 day' FROM old, unnest(ARRAY['VC-009','VC-010']) rule`, [workspaceId])
+    // The database does this by itself, but not in the moment after so many rows arrive at once.
+    await admin.query('ANALYZE events, findings')
     await send(...fails(1, ALICE, THIEF))
     const started = Date.now()
     await send(...Array.from({ length: 100 }, (_, index) => event(2 + index / 100, 'in', ALICE, THIEF)), ...Array.from({ length: 100 }, (_, index) => event(4 + index / 100, 'administrator_added', ALICE, THIEF)))

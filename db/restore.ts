@@ -299,6 +299,8 @@ export async function restoreDatabaseBackup(options: {
     if (definerAccess.trim() !== 'restricted') {
       throw new Error('Backup restore left a privileged database function executable by every role; quarantine the target database and do not resume service');
     }
+    // An archive carries no statistics. Without them the first deliveries can take seconds and be refused.
+    await runTool('psql', ['--no-password', '--quiet', '--set=ON_ERROR_STOP=1', '--command', 'ANALYZE'], env, 1024 * 1024);
   } catch (error) {
     if (error instanceof Error && /^(Backup|Encrypted|Restore refused|The target cluster|PostgreSQL)/.test(error.message)) throw error;
     throw new Error('Could not restore the authenticated archive to the empty target database');
