@@ -2,7 +2,7 @@ name: veycord-sentinel
 
 services:
   database:
-    image: postgres:16.15-bookworm
+    image: postgres:19.0-bookworm
     restart: unless-stopped
     network_mode: host
     environment:
