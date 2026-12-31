@@ -5,8 +5,8 @@ import { readPreferences } from '../preferences'
 const gsapModule = import('gsap').catch(() => null)
 
 /**
- * One entrance per view load, run once `ready` becomes true: panels rise in, the activity line draws, bars and
- * map points grow. Nothing loops and no number counts up, so motion never suggests live telemetry. Content is
+ * One entrance per view load, run once `ready` becomes true: the activity line draws, bars and map points grow. Panels
+ * are never hidden first, because an empty page before every section feels like a black screen. Nothing loops and no number counts up, so motion never suggests live telemetry. Content is
  * already rendered and visible; with reduced motion, or if GSAP fails to load, it simply stays as it is.
  */
 export function useEntrance(scope: RefObject<HTMLElement | null>, ready: boolean) {
@@ -24,8 +24,6 @@ export function useEntrance(scope: RefObject<HTMLElement | null>, ready: boolean
       const media = gsap.matchMedia()
       media.add('(prefers-reduced-motion: no-preference)', () => {
         const timeline = gsap.timeline({ defaults: { ease: 'power2.out' } })
-        const panels = root.querySelectorAll('[data-entrance="panel"]')
-        if (panels.length) timeline.from(panels, { autoAlpha: 0, y: 14, duration: 0.42, stagger: 0.05, clearProps: 'opacity,visibility,transform' })
         root.querySelectorAll<SVGPathElement>('[data-entrance="line"]').forEach(path => {
           const length = path.getTotalLength()
           if (length > 0) timeline.fromTo(path, { strokeDasharray: length, strokeDashoffset: length }, { strokeDashoffset: 0, duration: 0.9, ease: 'power1.inOut', clearProps: 'strokeDasharray,strokeDashoffset' }, 0.2)

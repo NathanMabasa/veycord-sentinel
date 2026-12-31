@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, type ComponentType } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Landing, PageFrame, ProductPage, DocsPage, RoadmapPage, SecurityPage, CommunityPage, SolutionsPage, BlogPage, BlogArticlePage, CompanyPage, ThreatBriefingsPage, PlatformTopicPage } from "./features/site/SitePages";
 import WorkspacePage from "./features/workspace/WorkspacePage";
@@ -6,7 +6,18 @@ import ApiExplorer from "./ApiExplorer";
 import { appConfig } from "./config";
 import NotFound from "./components/NotFound";
 import { GetStartedPage, ConnectionsPage, HttpSetupPage } from "./features/site/OnboardingPages";
-const AccountPage = lazy(() => import('./features/account/AccountPage'));
+let LoadedAccount: ComponentType | null = null;
+const loadAccount = () => import('./features/account/AccountPage').then(module => { LoadedAccount = module.default; return module; });
+const LazyAccount = lazy(loadAccount);
+/** lazy() shows its fallback for a moment even when the code is already here. */
+function AccountPage() { return LoadedAccount ? <LoadedAccount /> : <LazyAccount />; }
+
+/** What the first page needs before the opening screen leaves. If it fails here, the page itself reports it. */
+export async function prepare() {
+  if (appConfig.publicDemo) return;
+  const account = loadAccount().catch(() => {});
+  if (/^\/(account|login)\/?$/.test(window.location.pathname)) await account;
+}
 const Console = lazy(() => import('./features/demo/Console'));
 
 function RoutePosition() {

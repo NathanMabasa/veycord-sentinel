@@ -1,4 +1,6 @@
 import { backgroundMark } from "./features/workspace/activity";
+import { forgetSession } from "./features/account/session";
+import { LoadingShapes } from "./features/workspace/WorkspaceLoading";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import CasesView, { type CaseDrafts } from "./features/workspace/CasesView";
@@ -152,6 +154,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
   const canWrite = sessionAccess.role !== 'viewer';
   const requestJson = useCallback(<T,>(path:string,signal:AbortSignal,init?:RequestInit) => fetchWorkspace<T>(path,signal,init,sessionAccess.workspaceId),[sessionAccess.workspaceId]);
   const [sessionEnded, setSessionEnded] = useState(false);
+  useEffect(() => { if (sessionEnded) forgetSession(); }, [sessionEnded]);
   const [summary, setSummary] = useState<StoreSummary | null>(null);
   const [operations, setOperations] = useState<OperationsStatus | null>(null);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
@@ -677,9 +680,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
   const message = error ? <p className="private-workspace__message is-error" role="alert"><CircleAlert size={17} aria-hidden="true" />{error}</p>
     : notice ? <p className="private-workspace__message is-success" role="status"><Check size={17} aria-hidden="true" />{notice}</p> : null;
   const panelOpen = Boolean((view === "findings" && selectedFinding) || (view === "cases" && selectedCase) || (view === "events" && openEvent));
-  const connectionLabel = workspaceState === "ready" ? "Workspace data available"
-    : workspaceState === "loading" ? "Loading workspace data…"
-    : "Workspace data unavailable";
+  const connectionLabel = "Workspace data unavailable";
   // A disconnected app leaves the list once its last events are a day old.
   const connected = (sourceHealth?.sources ?? []).filter((item) => item.credentialStatus !== "revoked" || item.eventsLast24Hours > 0);
   const reloadSources = () => { requestJson<ApiData<{ enabled: boolean; windowHours: number; sources: SourceHealth[] }>>("/source-health", new AbortController().signal).then((result) => { setSourceHealth(result.data); setSourceHealthError(false); }, () => setSourceHealthError(true)); };
@@ -687,7 +688,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
 
   return (
     <section className="private-workspace" id="workspace-overview" aria-label="Private investigation workspace">
-      {workspaceState !== "ready" && <header className="private-workspace__header">
+      {workspaceState === "error" && <header className="private-workspace__header">
         <div className="private-workspace__connection" role="status">
           <Database size={18} aria-hidden="true" />
           <span>{connectionLabel}</span>
@@ -697,12 +698,12 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
       {/* While details are open they may cover the page, so the message is shown inside them instead. */}
       <div className="private-workspace__status">{!(panelOpen && workspaceState === "ready") && message}</div>
 
-      {workspaceState !== "ready" ? (
+      {workspaceState === "loading" ? <LoadingShapes /> : workspaceState === "error" ? (
         <section className="private-workspace__empty" aria-labelledby="private-data-state-title">
           <div className="private-workspace__empty-symbol"><Database size={27} /></div>
-          <h2 id="private-data-state-title">{workspaceState === "loading" ? "Loading your workspace" : sessionEnded ? "Sign in again" : "Workspace data is unavailable"}</h2>
-          <p>{workspaceState === "loading" ? "This takes a few seconds." : sessionEnded ? "This happens after an hour away or 12 hours in all, and keeps your workspace private. Your saved work is still here." : "Try again in a moment."}</p>
-          {workspaceState === "error" && (sessionEnded ? <Link className="private-workspace__button is-primary" to="/account" state={{ page: window.location.hash }}>Sign in</Link> : <button className="private-workspace__button is-secondary" type="button" onClick={()=>void refreshWorkspace()} disabled={pending!==null}><RefreshCw size={16}/>Try again</button>)}
+          <h2 id="private-data-state-title">{sessionEnded ? "Sign in again" : "Workspace data is unavailable"}</h2>
+          <p>{sessionEnded ? "This happens after an hour away or 12 hours in all, and keeps your workspace private. Your saved work is still here." : "Try again in a moment."}</p>
+          {sessionEnded ? <Link className="private-workspace__button is-primary" to="/account" state={{ page: window.location.hash }}>Sign in</Link> : <button className="private-workspace__button is-secondary" type="button" onClick={()=>void refreshWorkspace()} disabled={pending!==null}><RefreshCw size={16}/>Try again</button>}
         </section>
       ) : (
         <div className="private-workspace__content">

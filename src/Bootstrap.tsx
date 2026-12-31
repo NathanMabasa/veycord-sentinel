@@ -25,7 +25,8 @@ export default function Bootstrap() {
 
   useEffect(() => {
     let active = true
-    void import('./App').then(module => {
+    void import('./App').then(async module => {
+      await module.prepare()
       if (active) setApplication(() => module.default)
     }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }

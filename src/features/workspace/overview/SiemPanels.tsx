@@ -7,7 +7,7 @@ export function AttackMatrix({ rules, findings, onNavigate }: { rules: RuleSumma
   const cells = useMemo(() => buildMatrix(rules, findings), [rules, findings])
   const observed = cells.filter(cell => cell.findings > 0).length
   const columns = [...TACTICS, ...(cells.some(cell => cell.tactic === 'Other') ? ['Other' as const] : [])]
-  return <section className="overview-card siem-panel siem-matrix" data-entrance="panel" aria-labelledby="siem-matrix-title">
+  return <section className="overview-card siem-panel siem-matrix" aria-labelledby="siem-matrix-title">
     <header className="siem-panel__head">
       <h2 id="siem-matrix-title">What Veycord watches for</h2>
       <span className="siem-panel__meta">{observed} of {cells.length} seen</span>

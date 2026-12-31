@@ -48,7 +48,7 @@ export default function AttackMap({ origins, error }: { origins: AttackOrigins |
   const activeRow = countries.find(row => row.country === active) ?? null
   const activePoint = activeRow && COUNTRY_CENTROIDS[activeRow.country] ? project(COUNTRY_CENTROIDS[activeRow.country][0], COUNTRY_CENTROIDS[activeRow.country][1]) : null
 
-  return <section className="overview-card overview-map" data-entrance="panel" aria-labelledby="overview-map-title">
+  return <section className="overview-card overview-map" aria-labelledby="overview-map-title">
     <header className="overview-card__head">
       <h2 id="overview-map-title">Attack origins</h2>
       <span className="overview-meta" title={scopeText}>{allAttempts.toLocaleString()} {allAttempts === 1 ? 'attempt' : 'attempts'} in {origins?.windowDays ?? 7} days</span>
