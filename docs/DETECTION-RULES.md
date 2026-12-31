@@ -1,6 +1,6 @@
 # Authored detection catalog and revision policy
 
-Batch005 implements the metadata/revision slice of SEN-209C. Six experimental authored rules run synchronously against each accepted event. A seventh, VC-008, counts failed sign-ins (see below). These are deterministic examples, not a comprehensive detection engine. The public demo has a separate presentation catalog; it does not run this PostgreSQL pipeline.
+Batch005 implements the metadata/revision slice of SEN-209C. Six experimental authored rules run synchronously against each accepted event. A seventh, VC-008, counts failed sign-ins. VC-009 and VC-010 link events into stories (see below). These are deterministic examples, not a comprehensive detection engine. The public demo has a separate presentation catalog; it does not run this PostgreSQL pipeline.
 
 ## Inspect what runs
 
@@ -13,6 +13,25 @@ Each record includes ID, per-rule semantic version (numeric major.minor.patch on
 One finding is raised when one connected app reports five failed sign-ins within five minutes. A failed sign-in is an event with the attribute `category: authentication` and either the outcome `failure`, `failed` or `denied`, or the action `login_failed`. Events that already carry a `failureCount` are left to VC-002. Counting happens inside the same transaction that saves the events, for the app that owns the key, and never across workspaces. While an attack continues, no second finding is created for the same period.
 
 An administrator can raise the number to at most 25 under **Settings**, for the whole workspace. The rule cannot say which account was targeted, because the connection code sends no personal details. **Practice attack** on the Get started page sends clearly labelled made-up events through the same path.
+
+## Attack stories (VC-009 and VC-010)
+
+Two rules link events by who caused them. An event is linked only when its sender says who that was:
+
+| Link | Comes from | Valid in |
+|---|---|---|
+| Same account | `attributes.personCode`, or `user` | One app |
+| Same visitor | `attributes.visitorCode` | One app |
+| Same visitor | `srcIp` (an IPv4 address, or a /64 for IPv6) | Every app of the workspace |
+
+Codes are 16 to 64 lowercase hexadecimal characters. Events at the same time are never linked for that reason. Private addresses are ignored. When more than three named accounts signed in to one app from one visitor within a day, that visitor is treated as an office or proxy and only the account counts. Links are stored as hashes, never cross workspaces, and never appear in a finding, alert or email.
+
+- **VC-009, medium:** a sign-in worked after at least the workspace limit of failures within an hour. An open finding covers the same account and visitor for twelve hours, and nothing when the visitor is unknown. Signing in to another account in between does not start the count again.
+- **VC-010, high:** within a day of an open VC-009, the same account or visitor added an administrator or application password, changed an email address, installed or removed a plugin or theme, tried to edit a file, deleted an account or switched monitoring off.
+
+An open VC-010 covers later changes by the same account and visitor for a day (one hour when the visitor is unknown), unless a later one is worse: a new administrator, an application password, or monitoring switched off. One attack usually raises three alerts: guessing, getting in, and changing something. `GET /api/private/v1/findings/:id/story` returns up to 40 steps within a day of a finding.
+
+Limits: the starter code for Next.js, Express and Laravel reports failed sign-ins only and says nothing about who, so it raises no stories. An attack slower than the limit within an hour is missed, and so is a change that arrives before its sign-in. When a workspace is more than half full, some failed sign-ins are not kept and a story can be missed. Attackers who share an address with more than three people, or who sign in to more than three accounts of their own, are linked by account only. An app that sends addresses but no accounts can link colleagues in one office. Linking may take 1.5 seconds per delivery; after that it is skipped, `stories.skipped` is logged, and the events are stored.
 
 ## Preserve historical evidence
 

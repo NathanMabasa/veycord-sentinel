@@ -54,6 +54,18 @@ const guidance: Record<string, FindingGuidance> = {
     nextSteps: ["If this was you testing, resolve it.", "If not, check in your app whether a sign-in worked straight afterwards."],
     benignReasons: ["Someone who forgot their password", "An app or service still using an old password"],
   },
+  "VC-009": {
+    meaning: "The same account or visitor failed to sign in several times, and then a sign-in worked.",
+    whyItMatters: "This is what a guessed password looks like. It is also what a person who forgot their password looks like, so ask before you act.",
+    nextSteps: ["Ask the account owner whether they just signed in.", "If they did not, change the password, sign out every device and turn on two-step sign-in.", "Look at the story for what happened after the sign-in."],
+    benignReasons: ["Someone who remembered their password after several tries", "The real owner signing in while someone else guesses their password", "A few people who share one internet connection"],
+  },
+  "VC-010": {
+    meaning: "Someone signed in after repeated failures, and then made a change that can keep or widen access.",
+    whyItMatters: "People who break in often add an administrator, install a plugin or switch off monitoring first, so they can come back later.",
+    nextSteps: ["Ask the administrator whether they made this change.", "If they did not, remove the change, change the password and sign out every device.", "Look at the story for anything else that was changed."],
+    benignReasons: ["An administrator who mistyped their password and then did ordinary work"],
+  },
   "VC-WEB-001": {
     meaning: "Your web server started a program that is not on the list of programs it normally starts.",
     whyItMatters: "An attacker who finds a hole in a website often uses it to start programs on the server.",

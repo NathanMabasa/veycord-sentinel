@@ -85,13 +85,15 @@ test('security policy covers pages, assets and API errors; no inline script allo
 })
 
 test('plugin ZIP download has a safe content contract', async () => {
-  const response = await request('/downloads/veycord-sentinel-wordpress-1.1.0.zip')
+  const response = await request('/downloads/veycord-sentinel-wordpress-1.2.0.zip')
   assert.equal(response.status, 200)
   assert.match(response.headers.get('content-type'), /application\/zip/)
   assert.match(response.headers.get('content-disposition'), /attachment/)
   assert.equal((await response.arrayBuffer()).byteLength > 0, true)
-  const old = await request('/downloads/veycord-sentinel-wordpress-1.0.0.zip')
-  assert.deepEqual([old.status, old.headers.get('location')], [301, '/downloads/veycord-sentinel-wordpress-1.1.0.zip'], 'links to the first version still work')
+  for (const version of ['1.0.0', '1.1.0']) {
+    const old = await request(`/downloads/veycord-sentinel-wordpress-${version}.zip`)
+    assert.deepEqual([old.status, old.headers.get('location')], [301, '/downloads/veycord-sentinel-wordpress-1.2.0.zip'], `links to ${version} still work`)
+  }
 })
 
 test('HEAD, unsupported page methods and oversized URLs are bounded', async () => {

@@ -15,4 +15,4 @@ export function securityHeaders(options:{hsts:boolean}):MiddlewareHandler{
 }
 
 /** The addresses src/App.tsx has a page for. Anything else shows its "not found" page and must say so in the status. */
-export const isApplicationPage=(path:string)=>/^\/(?:login|account|workspace)?\/?$/.test(path)
+export const isApplicationPage=(path:string)=>/^\/(?:login|signup|sign-up|register|account|workspace)?\/?$/.test(path)

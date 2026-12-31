@@ -42,9 +42,27 @@ export const failedSignInRule: RuleDescription = {
   references: ['https://attack.mitre.org/techniques/T1110/'],
 }
 
+export const SUSPICIOUS_SIGN_IN_MINUTES = 60
+export const STORY_HOURS = 24
+/** These two link events by who caused them (server/storage/stories.ts). They say nothing about apps that do not send that. */
+export const suspiciousSignInRule: RuleDescription = {
+  ...authored, version: '1.0.0', id: 'VC-009', name: 'Sign-in worked after repeated failures', severity: 'medium', techniqueId: 'T1110',
+  evaluation: 'multi-event', requiredFields: ['category', 'outcome'],
+  rationale: 'One account or visitor failed to sign in as often as the workspace limit within an hour, and then a sign-in worked. This can be a guessed password. It is also what a person who forgot theirs looks like.',
+  falsePositives: ['Someone who remembered their password after several tries', 'The owner of an account that someone else is guessing', 'A few people who share one internet connection'],
+  references: ['https://attack.mitre.org/techniques/T1110/'],
+}
+export const siteChangeRule: RuleDescription = {
+  ...authored, version: '1.0.0', id: 'VC-010', name: 'Sensitive change after a suspicious sign-in', severity: 'high', techniqueId: 'T1078',
+  evaluation: 'multi-event', requiredFields: ['category', 'action'],
+  rationale: 'The account or visitor from a sign-in that worked after repeated failures made a change within a day that can keep or widen access. This can be someone taking over the site.',
+  falsePositives: ['An administrator who mistyped their password several times and then did ordinary work'],
+  references: ['https://attack.mitre.org/techniques/T1078/'],
+}
+
 /** Explicit serialization keeps executable predicates out of the API contract. */
 export function listRuleCatalog() {
-  return [...starterRules.map(({ matches: _predicate, ...metadata }) => metadata), failedSignInRule].map(metadata => ({
+  return [...starterRules.map(({ matches: _predicate, ...metadata }) => metadata), failedSignInRule, suspiciousSignInRule, siteChangeRule].map(metadata => ({
     ...metadata,
     requiredFields: [...metadata.requiredFields],
     falsePositives: [...metadata.falsePositives],

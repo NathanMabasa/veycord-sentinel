@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { forgetSession, knownEmpty, lastSession, loadSession, noteEmpty } from '../src/features/account/session.ts'
+import { pendingSignup, rememberSignup } from '../src/features/account/pending-signup.ts'
 
 const DEFAULT = '11111111-1111-4111-8111-111111111111', A = '22222222-2222-4222-8222-222222222222', B = '33333333-3333-4333-8333-333333333333'
 const original = globalThis.fetch
@@ -54,4 +55,23 @@ test('an empty workspace is remembered for that workspace, until signing out', (
   noteEmpty(A, true); assert.equal(knownEmpty(A), true); assert.equal(knownEmpty(B), false); assert.equal(knownEmpty(null), false)
   noteEmpty(A, false); assert.equal(knownEmpty(A), false)
   noteEmpty(A, true); forgetSession(); assert.equal(knownEmpty(A), false)
+})
+
+test('a sign-up that waits for its code survives a reload, without the password, for one hour', t => {
+  const kept = new Map<string, string>()
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value) }, removeItem: (key: string) => { kept.delete(key) } } })
+  t.after(() => { if (real) Object.defineProperty(globalThis, 'sessionStorage', real); else delete (globalThis as { sessionStorage?: unknown }).sessionStorage })
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  assert.equal(pendingSignup(), null)
+  rememberSignup('person@example.test')
+  assert.equal(pendingSignup(), 'person@example.test')
+  assert.deepEqual(Object.keys(JSON.parse([...kept.values()][0])), ['email', 'at'])
+  t.mock.timers.setTime(1_000_000 + 3_600_000)
+  assert.equal(pendingSignup(), null, 'an old one is ignored')
+  assert.equal(kept.size, 0, 'and forgotten')
+  t.mock.timers.setTime(1_000_000)
+  rememberSignup(null)
+  assert.equal(kept.size, 0)
+  for (const broken of ['nonsense', 'null', '{"email":5,"at":1000000}']) { kept.set('veycord.signup.waiting.v1', broken); assert.equal(pendingSignup(), null, broken); assert.equal(kept.size, 0, broken) }
 })

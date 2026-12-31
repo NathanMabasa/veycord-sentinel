@@ -40,6 +40,10 @@ Views use native links under `/demo?view=events`, `alerts`, `cases`, `guide`, `d
 
 The public `/get-started` page now leads with the sample web app and local project checks, then presents private runtime monitoring and self-hosting as separate next steps. The synthetic demo navigation groups learning/checks, example activity, and reference/settings separately. Sample security activity remains synthetic and is not attributed to TinyCart. The private authenticated workspace remains its own application and is not implied to be an open public signup service.
 
+## Sign-up first (2026-12-31)
+
+Sign-up has been open since 2026-12-25 (D-063), so the website's one primary action is **Create free account**, as `DESIGN.md` already asked, and `/get-started` leads with connecting your own app. The sample comes second and self-hosting third. This replaces the order in the section above.
+
 ## VPN scope candidate (2026-12-14)
 
 The integrations page may list VPN connection activity as a future connector candidate. It must state that this would ingest selected logs from a VPN the customer already operates; it would not provide a VPN service or route the user's internet traffic. No VPN adapter or VPN service is implemented. Prioritize the existing learn/check, account, source setup, and review journeys before building this connector.

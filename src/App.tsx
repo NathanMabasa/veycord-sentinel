@@ -73,6 +73,7 @@ export function AppRoutes() {
   </Routes> : <Routes>
     <Route path="/" element={<Navigate to="/workspace" replace />} />
     <Route path="/login" element={<Navigate to="/account" replace />} />
+    {['/signup', '/sign-up', '/register'].map(path => <Route key={path} path={path} element={<Navigate to="/account?mode=signup" replace />} />)}
     <Route path="/account" element={<Suspense fallback={<p role="status">Loading account access…</p>}><AccountPage/></Suspense>} />
     <Route path="/workspace" element={<WorkspacePage />} />
     <Route path="*" element={<NotFound />} />

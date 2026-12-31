@@ -204,6 +204,8 @@ p.wk-watch__all { color: var(--wk-muted); }
 
 /* The list keeps its essential columns when the panel takes space from it. */
 @container (max-width: 860px) { .is-events :is(th, td):nth-child(3), .is-findings:has(.wk-state) :is(th, td):nth-child(4) { display: none; } }
+/* The open panel names the app, so a narrow list beside it can leave that out. */
+@media (min-width: 1180px) { @container (max-width: 560px) { .has-panel .is-findings :is(th, td):nth-child(3) { display: none; } } }
 @container (max-width: 700px) {
   .wk-search { flex-wrap: wrap; }
   .wk-search__box { flex: 1 0 100%; }
@@ -303,3 +305,12 @@ p.wk-watch__all { color: var(--wk-muted); }
 .loading-shapes i { display: block; height: 44px; border-radius: 6px; background: #0f1823; }
 .loading-shapes .is-title { width: min(420px, 70%); height: 34px; margin-top: 22px; }
 .loading-shapes .is-lead { width: min(560px, 90%); height: 20px; margin-bottom: 26px; }
+
+.wk-panel .wk-story { margin: 10px 0 0; padding: 0; list-style: none; }
+.wk-panel .wk-story li { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 12px; margin: 0; padding: 9px 0 9px 12px; border-left: 2px solid var(--wk-line-strong); }
+.wk-panel .wk-story li.is-trigger { border-left-color: var(--wk-link); }
+.wk-story__time { color: var(--wk-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.wk-story strong { color: #f1f4f8; font-weight: 600; }
+.wk-story b { color: #e3e9f1; font-weight: 500; }
+.wk-story small { display: block; margin-top: 2px; color: var(--wk-muted); font-size: 13px; }
+.wk-story em { color: #e3e9f1; font-style: normal; }

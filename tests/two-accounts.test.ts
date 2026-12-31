@@ -172,7 +172,7 @@ test('two people who sign up separately can never read or change each other\'s d
     await t.test('the other person\'s identifiers change nothing and look like unknown ones', async () => {
       const before = await rows(alice.workspace)
       const attempts = (ids: Record<string, string>): [string, string, unknown?][] => [
-        ['PATCH', `findings/${ids.finding}`, { status: 'resolved' }], ['PATCH', `cases/${ids.case}`, { note: 'changed', version: 1 }], ['GET', `cases/${ids.case}/report`],
+        ['PATCH', `findings/${ids.finding}`, { status: 'resolved' }], ['GET', `findings/${ids.finding}/story`], ['PATCH', `cases/${ids.case}`, { note: 'changed', version: 1 }], ['GET', `cases/${ids.case}/report`],
         ['POST', 'cases', { title: 'Borrowed finding', note: '', findingId: ids.finding }], ['DELETE', `sources/${ids.source}`],
         ['GET', `endpoints/${ids.endpoint}/processes`], ['POST', `endpoints/${ids.endpoint}/approve`], ['POST', `endpoints/${ids.endpoint}/revoke`],
         ['DELETE', `uptime/monitors/${ids.monitor}`], ['POST', 'uptime/alerts/read', { newest: ids.alert }],

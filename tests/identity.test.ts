@@ -781,6 +781,12 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       assert.ok(entries.some(r=>r.details.actorId===users.admin.id));assert.ok(entries.some(r=>r.details.actorId===users.analyst.id));assert.ok(entries.every(r=>r.details.actorId!==users.viewer.id))
       assert.equal((await users.admin.client.request('/api/workspace/v1/cases',{title:'Spoof actor',findingId,actorId:users.viewer.id})).status,400)
     })
+    await t.test('every member can read the story of a finding, and nobody else',async()=>{
+      const path=`/api/workspace/v1/findings/${(await (await users.admin.client.request('/api/workspace/v1/findings')).json()).data[0].id}/story`
+      for(const role of ['admin','analyst','viewer']){const answer=await users[role].client.request(path);assert.equal(answer.status,200,role);assert.deepEqual(Object.keys((await answer.json()).data),['steps','more'])}
+      assert.equal((await new Client().request(path)).status,401)
+      assert.equal((await users.viewer.client.request(path.replace('/story','/stories'))).ok,false)
+    })
     await t.test('recovery code is one-use, including simultaneous challenges',async()=>{
       const user=users.admin;const a=new Client(),b=new Client()
       for(const client of [a,b])assert.equal((await client.request('/api/auth/sign-in/email',{email:user.email,password:user.password})).status,200)

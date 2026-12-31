@@ -14,6 +14,7 @@ import { LiveRail, ProductTour } from "./HomeShowcase";
 import { SignalField } from "./SignalField";
 
 const signInUrl = "https://app.veycordsentinel.com/account";
+const signUpUrl = `${signInUrl}?mode=signup`;
 
 // The private application still renders this header around its account and workspace states.
 
@@ -94,13 +95,15 @@ function PublicHeader() {
         </nav>
         <div className="vs-header__actions">
           <a href={signInUrl} className="vs-link-quiet">Sign in</a>
-          <a href={appConfig.githubUrl} target="_blank" rel="noreferrer" className="vs-btn vs-btn--primary"><Github size={16} aria-hidden="true" />View on GitHub</a>
+          <a href={signUpUrl} className="vs-btn vs-btn--primary">Create free account</a>
         </div>
         <details className="vs-mobile-nav">
           <summary aria-label="Open navigation menu">
             <Menu size={21} />
           </summary>
           <nav aria-label="Mobile navigation">
+            <a href={signUpUrl} className="vs-btn vs-btn--primary">Create free account</a>
+            <a href={signInUrl} className="vs-btn vs-btn--ghost">Sign in</a>
             <NavLink to="/product">Platform overview</NavLink>
             <NavLink to="/platform/data-pipelines">Data pipelines</NavLink>
             <NavLink to="/platform/investigations">Investigations</NavLink>
@@ -115,8 +118,6 @@ function PublicHeader() {
             <NavLink to="/security">Security</NavLink>
             <NavLink to="/company">Company</NavLink>
             <NavLink to="/community">Community</NavLink>
-            <a href={signInUrl} className="vs-btn vs-btn--ghost">Sign in</a>
-            <a href={appConfig.githubUrl} target="_blank" rel="noreferrer" className="vs-btn vs-btn--primary"><Github size={16} aria-hidden="true" />View on GitHub</a>
           </nav>
         </details>
       </header>
@@ -216,7 +217,7 @@ export function Landing() {
         <h1 id="home-title">Understand your web app’s security.</h1>
         <p className="vs-hero__lede">Veycord Sentinel watches the events you choose from your web app or WordPress site and tells you, in plain English, what needs a closer look.</p>
         <div className="vs-actions">
-          <a href={appConfig.githubUrl} target="_blank" rel="noreferrer" className="vs-btn vs-btn--primary vs-btn--large"><Github size={17} aria-hidden="true" />View on GitHub</a>
+          <a href={signUpUrl} className="vs-btn vs-btn--primary vs-btn--large">Create free account</a>
           <Link to="/demo" className="vs-btn vs-btn--ghost vs-btn--large">Try the demo</Link>
         </div>
       </section>
@@ -237,7 +238,7 @@ export function Landing() {
             <h3>Hosted pilot</h3>
             <p>Create a free account at app.veycordsentinel.com during the pilot. Email confirmation and an authenticator app protect access before any workspace data is shown.</p>
             <div className="vs-actions">
-              <a href={`${signInUrl}?mode=signup`} className="vs-btn vs-btn--ghost">Create an account <ArrowRight size={16} /></a>
+              <a href={signUpUrl} className="vs-btn vs-btn--ghost">Create an account <ArrowRight size={16} /></a>
               <Link to="/get-started" className="vs-more">How to get started <ArrowRight size={14} aria-hidden="true" /></Link>
             </div>
           </article>
@@ -288,7 +289,7 @@ export function Landing() {
       <SignalField className="vs-cta" labelledBy="cta-title">
         <h2 id="cta-title">See what your app is telling you.</h2>
         <div className="vs-actions">
-          <a href={appConfig.githubUrl} target="_blank" rel="noreferrer" className="vs-btn vs-btn--primary vs-btn--large"><Github size={17} aria-hidden="true" />View on GitHub</a>
+          <a href={signUpUrl} className="vs-btn vs-btn--primary vs-btn--large">Create free account</a>
           <Link to="/demo" className="vs-btn vs-btn--ghost vs-btn--large">Try the demo</Link>
         </div>
       </SignalField>

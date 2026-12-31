@@ -35,7 +35,8 @@ export function createVerificationMailer(config: IdentityConfig, fetcher: typeof
     },
     async sendCode(email: string, code: string) {
       if (!/^[0-9]{8}$/.test(code)) throw new Error('Confirmation code rejected')
-      const pageUrl = new URL('/account', config.origin).toString()
+      // Opened from a phone's mail app, this is a new page, so it says which screen it needs.
+      const pageUrl = new URL('/account?mode=code', config.origin).toString()
       const paragraphs = ['Type this code on the page where you signed up. It works for 15 minutes, in the browser you used.']
       const reason = 'You get this because someone used this address to create a Veycord Sentinel account. If that was not you, ignore this message and do not give the code to anyone. We never ask for it by phone, email or chat.'
       await deliver(email, 'Confirm your Veycord Sentinel email', `Your confirmation code is ${code}\n\n${paragraphs[0]}\n${pageUrl}\n\n${reason}`,
