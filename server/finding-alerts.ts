@@ -31,7 +31,7 @@ type ConnectionText = { heading: (app: string) => string; moment: string; what: 
 const CONNECTION: Record<string, ConnectionText> = {
   'VC-APP-QUIET': { heading: app => `${app} went quiet`, moment: 'Last contact', what: `This app has sent nothing for longer than usual. ${UNCHECKED} It can also be harmless, for example when nobody used the app.`, first: 'check that the app is running and that its connection to Veycord is still switched on. Then sign in to the app once and see whether an event arrives.' },
   'VC-KEY-ENDING': { heading: app => `The key for ${app} ends soon`, moment: 'Key ends', what: 'This app uses a key to send events to Veycord. When the key ends, its events are refused.', first: 'open Sources, choose Replace key for this app, and put the new key in the app.' },
-  'VC-KEY-ENDED': { heading: app => `The key for ${app} has ended`, moment: 'Key ended', what: `Events from this app are now refused. ${UNCHECKED}`, first: 'open Sources, choose Replace key for this app, and put the new key in the app. If you no longer use the app, you can ignore this email.' },
+  'VC-KEY-ENDED': { heading: app => `The key for ${app} has ended`, moment: 'Key ended', what: `Events from this app are now refused. ${UNCHECKED}`, first: 'open Sources, choose Replace key for this app, and put the new key in the app. If you already made a new key, check that the app uses it. If you no longer use the app, you can ignore this email.' },
 }
 function connectionMessage(text: ConnectionText, app: string, moment: string): FindingMessage {
   const heading = text.heading(app)
@@ -58,7 +58,7 @@ export const isLower = (next: FindingEmailLevel, previous: FindingEmailLevel) =>
 /** Tells every administrator, so nobody can quietly switch off the warnings before an attack. */
 export function levelMessage(level: FindingEmailLevel): FindingMessage {
   const heading = level === 'off' ? 'Finding emails were turned off' : 'Finding emails were reduced'
-  const paragraphs = [level === 'off' ? 'An administrator turned off emails about findings for your workspace. Findings still appear in the workspace and under the bell.' : 'An administrator changed your workspace to send emails about high severity findings only.', 'If nobody on your team did this, turn them back on in Settings, then check the activity log in Operations to see which account it was.']
+  const paragraphs = [level === 'off' ? 'An administrator turned off emails about findings and connected apps for your workspace. They still appear in the workspace and under the bell.' : 'An administrator changed your workspace to send emails about high severity findings and apps that stopped only.', 'If nobody on your team did this, turn them back on in Settings, then check the activity log in Operations to see which account it was.']
   const facts: [string, string][] = [['Emails now', level === 'off' ? 'Off' : 'High only']]
   return { subject: heading, preview: paragraphs[0], heading, paragraphs, facts, note: '', text: [heading, ...paragraphs, `${facts[0][0]}: ${facts[0][1]}`].join('\n\n') }
 }

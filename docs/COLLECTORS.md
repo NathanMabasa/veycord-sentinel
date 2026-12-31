@@ -79,11 +79,11 @@ The server looks every 30 minutes and tells administrators, under the bell and b
 
 | What | When |
 |---|---|
-| An app went quiet | After a day if it sent something on each of the seven days before, after three days if it did on four to six of them, otherwise after seven days and at most once in 30 days |
+| An app went quiet | After 36 hours if it sent something on each of the seven days before, after three days if it did on four to six of them, otherwise after seven days and at most once in 30 days |
 | A key ends soon | Within the last seven days of a key that lasts longer than eight days |
-| A key has ended | Within a day of its end |
+| A key has ended | Within a week after the key that the app last used has ended, also when a new key was made but not installed |
 
-Contact means that the app used one of its keys, also when its events were not kept. Someone who holds a stolen key can therefore keep an app looking alive. An app that never used its key, or whose key was cancelled, is not reported. The email setting and daily limits for findings apply: with "High only", a quiet app that did not send every day and a key that ends soon are shown under the bell only.
+A new key starts the wait for a quiet app again. Contact means that the app used one of its keys, also when its events were not kept. Someone who holds a stolen key can therefore keep an app looking alive. An app that never used its key, or whose key was cancelled, is not reported. At most five of these emails go out in a day for a workspace, apart from those about findings. The email setting for findings applies: with "High only", a quiet app that did not send every day and a key that ends soon are shown under the bell only.
 
 ## Evidence and remaining work
 
