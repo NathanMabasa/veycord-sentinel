@@ -20,6 +20,15 @@ services:
       - /var/run/postgresql:mode=1777
       - /tmp:mode=1777,noexec,nosuid,size=64m
     shm_size: 256mb
+    # The image starts as root to prepare its folder and then becomes the postgres user, which holds none of these.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     security_opt:
       - no-new-privileges:true
     # Every service has a memory ceiling, so one that misbehaves is restarted instead of taking the whole server down.

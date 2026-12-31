@@ -68,6 +68,16 @@ Expected: the allowed origins include `noble-security`, both units `enabled`, cl
 
 After the first automatic reboot, confirm the stack recovered: `sudo docker ps --format '{{.Names}} {{.Status}}'` and `systemctl is-active cloudflared`.
 
+The Cloudflare connector comes from its own package source, which the settings above leave out, and it refuses to update itself when it was installed with apt. Give its daily job a command that works:
+
+```bash
+bash scripts/tunnel-update.sh --install
+bash scripts/job-alerts.sh --install <email> cloudflared-update.service
+sudo systemctl start cloudflared-update.service; sudo journalctl -u cloudflared-update -n 20 -o cat | grep TUNNEL
+```
+
+Expected: `TUNNEL-UP-TO-DATE` or `TUNNEL-UPDATED`. An update interrupts the site for a few seconds. If the tunnel does not reconnect within a few minutes, the previous program is put back and the job fails, which sends the email.
+
 ## Part 3: brute-force noise and audit logging
 
 With key-only SSH, brute force cannot succeed, so this is about log noise and evidence, not a primary control.
@@ -131,6 +141,12 @@ sudo docker ps --format '{{.Names}} {{.Status}}'
 ```
 
 Expected: `true`, `OPERATOR` is **not** in the `docker` group (membership is root-equivalent; keep using `sudo docker`), and both containers healthy.
+
+A release that changes the `database` service in `infra/compose.production.yml` restarts the database, so the app answers with errors for a few seconds. The deployment cannot undo that change by itself. If the database does not start, put the previous `infra/compose.production.yml` back from the copy made before the release, then run:
+
+```bash
+sudo docker compose -f infra/compose.production.yml up -d --wait database
+```
 
 ## Part 5: encrypted off-server backups
 
