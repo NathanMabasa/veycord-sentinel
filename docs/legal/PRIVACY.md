@@ -1,6 +1,6 @@
 # Veycord Sentinel hosted service: Privacy notice
 
-**Version 2026-12-27.** This notice explains how personal information is handled in the hosted Veycord Sentinel service at app.veycordsentinel.com, under the Protection of Personal Information Act 4 of 2013 (POPIA).
+**Version 2026-12-31.** This notice explains how personal information is handled in the hosted Veycord Sentinel service at app.veycordsentinel.com, under the Protection of Personal Information Act 4 of 2013 (POPIA).
 
 The service is run by **Nathan Mabasa**, an individual software developer in South Africa ("I", "me"). It is not run by a company. If a company takes over the service, account holders will be told by email first.
 
@@ -12,7 +12,7 @@ You may also complain to the Information Regulator: https://inforegulator.org.za
 ## 1. Two kinds of data
 
 1. **Account data.** I am the responsible party for this. It covers your name, email address, team name, password hash, encrypted authenticator secret and recovery codes, sign-in sessions with a description of the browser you used, bug reports you send, the Terms version you accepted and when if you signed up yourself, and security records of account actions. It comes from you, or from the person who invited you.
-2. **Workspace data.** This is the security events your organisation sends, and the cases and notes your team writes. Your organisation is the responsible party and decides what is sent. I am its operator and process the data only to provide the service, as section 4 of the Terms sets out.
+2. **Workspace data.** This is the security events your organisation sends, and the cases and notes your team writes. This can include codes that show whether events came from the same account or the same visitor. A WordPress site sends them only after its owner allows it. They contain no name or address, but they can recognise the same account or visitor again. If a connected app sends usernames or IP addresses, the service also makes codes like these from them, to link related events. Your organisation is the responsible party and decides what is sent. I am its operator and process the data only to provide the service, as section 4 of the Terms sets out.
 
 Giving your name and email address is voluntary, but without them there can be no account.
 
