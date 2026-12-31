@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { DataStore, FindingAlertStore, FindingEmail } from '../server/data-model.js'
-import { createFindingMailer, createLevelNotice, findingMessage } from '../server/finding-alerts.js'
+import { createConnectionWatch, createFindingMailer, createLevelNotice, findingMessage } from '../server/finding-alerts.js'
 import { createVerificationMailer } from '../server/identity/email.js'
 import { createLiveSignals, LIVE_LIMITS, LIVE_VERSION } from '../server/live.js'
 import { createPrivateApi } from '../server/private-api.js'
@@ -93,6 +93,29 @@ test('the email uses our own words and cannot be bent by an app name', async () 
   const html = String(sent[0].body.html)
   assert.doesNotMatch(html, /<img src=x/)
   assert.match(html, /workspace#findings/)
+})
+
+test('the emails about a connection say what stopped, since when and what to do', () => {
+  const about = (ruleId: string, severity: 'high' | 'medium' = 'high') => findingMessage({ ...email, ruleId, severity, source: 'shop' })
+  const quiet = about('VC-APP-QUIET'), ending = about('VC-KEY-ENDING', 'medium'), ended = about('VC-KEY-ENDED')
+  assert.deepEqual([quiet.subject, ending.subject, ended.subject], ['shop went quiet', 'The key for shop ends soon', 'The key for shop has ended'])
+  const when = '2026-12-24 at 14:05 UTC'
+  assert.deepEqual([quiet.facts[1], ending.facts[1], ended.facts[1]], [['Last contact', when], ['Key ends', when], ['Key ended', when]])
+  for (const message of [quiet, ending, ended]) {
+    assert.equal(message.page, 'sources')
+    for (const part of [message.heading, ...message.paragraphs, ...message.facts.map(fact => fact.join(': '))]) assert.ok(message.text.includes(part), part)
+  }
+})
+
+test('connections are looked at after half an hour, not at once, and a failure is reported', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const alerts: string[] = []; let looked = 0
+  const stop = createConnectionWatch({ store: { raiseConnectionAlerts: async () => { if (++looked === 2) throw new Error('down') } }, alert: event => { alerts.push(event) } }).start()
+  t.mock.timers.tick(29 * 60_000); assert.equal(looked, 0)
+  t.mock.timers.tick(60_000); assert.equal(looked, 1)
+  await new Promise(resolve => setImmediate(resolve))
+  t.mock.timers.tick(30 * 60_000); await stop()
+  assert.deepEqual([looked, alerts], [2, ['connections.schedule_failed']])
 })
 
 test('emails go one at a time, one failure holds up nobody else, and three in a row end the round', async () => {

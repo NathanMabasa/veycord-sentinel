@@ -17,7 +17,7 @@ function FindingEmails({ workspaceId }: { workspaceId: string }) {
     if (reply.ok) setSaved(current => current && { ...current, level })
     setMessage(reply.ok ? 'Saved.' : reply.message); setPending(false)
   }
-  return <div className="settings-row"><div><label htmlFor="settings-emails">Email administrators about findings</label>
+  return <div className="settings-row"><div><label htmlFor="settings-emails">Email administrators about findings and apps that stop</label>
     <small>{saved && !saved.emailAlerts ? 'Email is not set up on this installation. Alerts still appear under the bell.' : 'At most 10 a day, fewer for one app. Repeats wait six hours.'}</small><small role="status">{message}</small></div>
     <select id="settings-emails" value={saved?.level ?? 'medium'} disabled={!saved?.emailAlerts || pending} onChange={event => void change(event.target.value as EmailLevel)}>
       {LEVELS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>

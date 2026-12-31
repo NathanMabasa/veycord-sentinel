@@ -73,6 +73,18 @@ Run `SENTINEL_COLLECTOR_FILE=<private-revoke-input> npm run collector:operator -
 
 Encrypted database backups include credential hashes. Restore revokes all restored collector credentials so a snapshot cannot resurrect later-revoked access. Issue fresh credentials after a recovery drill. Stop the receiver to roll back application code; keep migration006 in place and revoke credentials rather than dropping tables or rewriting migration history. No automatic destructive down migration is provided.
 
+## When an app stops sending
+
+The server looks every 30 minutes and tells administrators, under the bell and by email, about three things:
+
+| What | When |
+|---|---|
+| An app went quiet | After 36 hours if it sent something on each of the seven days before, after three days if it did on four to six of them, otherwise after seven days and at most once in 30 days |
+| A key ends soon | Within the last seven days of a key that lasts longer than eight days |
+| A key has ended | Within a week after the key that the app last used has ended, also when a new key was made but not installed |
+
+A new key starts the wait for a quiet app again. Contact means that the app used one of its keys, also when its events were not kept. Someone who holds a stolen key can therefore keep an app looking alive. An app that never used its key, or whose key was cancelled, is not reported. At most five of these emails go out in a day for a workspace, apart from those about findings. The email setting for findings applies: with "High only", a quiet app that did not send every day and a key that ends soon are shown under the bell only.
+
 ## Evidence and remaining work
 
 See [Graylog adoption tickets](tickets/GRAYLOG-ADOPTION.md) and `docs/audit/collector-foundation.json` for exact local verification. No production/private lab migration, hosting, GitHub push or publication was performed. Persistent sender spool, processing pipelines, independent review and service-wide abuse/operations evidence remain open. The in-app source view reports key status and expiry, not end-to-end source health or guaranteed delivery. Finance source/build separation and PR16's draft release gates are unaffected.

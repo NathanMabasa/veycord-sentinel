@@ -141,6 +141,8 @@ export interface FindingAlertSchedule {
   claimFindingEmails(limit: number): Promise<FindingEmail[]>
   finishFindingEmail(email: FindingEmail, sent: number): Promise<void>
 }
+/** Also across workspaces, and also only for the server's own schedule. */
+export interface ConnectionWatchStore { raiseConnectionAlerts(): Promise<void> }
 export type UptimeCheck = { workspaceId: string; monitorId: string; url: string; lease: string }
 export type UptimeEmail = { workspaceId: string; id: string; kind: UptimeAlert['kind']; host: string; outage: UptimeOutage | null; certificateExpiresAt: string | null }
 /** Used only by the timer in the application, never by a request. */
