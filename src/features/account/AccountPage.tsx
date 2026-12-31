@@ -1,4 +1,5 @@
-import { loadSession } from './session'
+import { forgetSession, lastSession, loadSession } from './session'
+import SmoothLink from '../../components/SmoothLink'
 import { plainDate } from './plain-date'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
@@ -45,8 +46,9 @@ export default function AccountPage(){
   const {state}=useLocation()
   // The workspace page someone asked for before signing in, such as a link in an alert email.
   const asked=typeof state?.page==='string'&&/^#[a-z]+$/.test(state.page)?state.page:''
-  const [account,setSession]=useState<Session|null>(null)
-  const [loading,setLoading]=useState(true)
+  const [account,setSession]=useState<Session|null>(()=>lastSession<Session>())
+  // Coming from the workspace, the session is already known, so the page opens with it while it is checked again.
+  const [loading,setLoading]=useState(()=>lastSession()===null)
   const [disabled,setDisabled]=useState(false)
   const [error,setError]=useState('')
   const [notice,setNotice]=useState('')
@@ -83,7 +85,8 @@ export default function AccountPage(){
   const [setup,setSetup]=useState<{uri:string;codes:string[]}|null>(null)
   const [saved,setSaved]=useState(false)
   const reload=useCallback(async(signal?:AbortSignal,workspaceId?:string):Promise<Session|null|undefined>=>{
-    const {response,result}=await loadSession<Session>(signal??AbortSignal.timeout(15000),workspaceId)
+    const {response,result,stale}=await loadSession<Session>(signal??AbortSignal.timeout(15000),workspaceId)
+    if(stale)return
     if(!response.ok){if(result.error?.code==='AUTH_DISABLED'){setDisabled(true);return}throw new Error(result.error?.message??'Account access is unavailable.')}
     const data=result.data??null
     setDisabled(false);setSession(data);return data
@@ -108,15 +111,15 @@ export default function AccountPage(){
   function confirmEmail(event:FormEvent){event.preventDefault();void perform(async()=>{try{await accountRequest('/confirm-email',{token:confirmationToken,...(choosePassword?{newPassword:password}:{})})}catch(caught){if((caught as {code?:string}).code!=='PASSWORD_REQUIRED')throw caught;setInvitation((caught as {invitation?:Invitation}).invitation??null);setChoosePassword(true);return}setConfirmationToken('');setChoosePassword(false);setNotice('Email confirmed. Sign in with your email and password to continue.');setAccountMode('login');window.history.replaceState(null,'',window.location.pathname)})}
   function declineInvitation(){void perform(async()=>{await accountRequest('/confirm-email',{token:confirmationToken,decline:true});show('signup');setNotice(authConfig?.openSignup?'Invitation declined. You can create your own workspace here. If no email arrives, wait five minutes and ask for it again.':'Invitation declined. Nothing was created.')})}
   function requestPasswordReset(event:FormEvent){event.preventDefault();void perform(async()=>{await accountRequest('/request-password-reset',{email,turnstileToken:captchaToken});setNotice('If an eligible account matches that address, a reset link has been sent. Check your inbox.');setResetMode(false);setCaptchaToken('');setCaptchaKey(value=>value+1)})}
-  function completePasswordReset(event:FormEvent){event.preventDefault();void perform(async()=>{await accountRequest('/reset-password',{token:resetToken,newPassword:password});setResetToken('');setResetMode(false);setSession(null);setStage('password');setNotice('Your password has been changed. Sign in with your new password.');setAccountMode('login');window.history.replaceState(null,'',window.location.pathname+window.location.search)})}
+  function completePasswordReset(event:FormEvent){event.preventDefault();void perform(async()=>{await accountRequest('/reset-password',{token:resetToken,newPassword:password});forgetSession();clearRecentSearches();setResetToken('');setResetMode(false);setSession(null);setStage('password');setNotice('Your password has been changed. Sign in with your new password.');setAccountMode('login');window.history.replaceState(null,'',window.location.pathname+window.location.search)})}
   async function startAuthenticator(confirmed:string){const result=await accountRequest('/two-factor/enable',{password:confirmed,method:'totp'});if(!result.totpURI||!result.backupCodes)throw new Error('Authenticator setup could not be completed. Try again.');setRecovery(false);setSetup({uri:result.totpURI,codes:result.backupCodes});setSaved(false)}
   function enroll(event:FormEvent){event.preventDefault();void perform(()=>startAuthenticator(password))}
   function verify(event:FormEvent){event.preventDefault();void perform(async()=>{await accountRequest(recovery?'/two-factor/verify-backup-code':'/two-factor/verify-totp',{code,trustDevice:false});// The sign-in counts as proof for five minutes, so someone who lost a phone goes straight to the place to replace it.
     if(recovery){setRecovered(true);navigate('/account#authenticator',{replace:true})}
     await reload();setSetup(null);setSaved(false);setRecovery(false);setStage('password');if(recovery)setNotice('You are signed in. Lost your phone? Set up a new one under “Authenticator” now, while your code still counts.');else navigate(`/workspace${asked}`)})}
   function copy(value:string,done:string){void navigator.clipboard.writeText(value).then(()=>setNotice(done)).catch(()=>setNotice('Copying is blocked in this browser. Select the text and copy it instead.'))}
-  function accountDeleted(){clearRecentSearches();setSession(null);setSetup(null);setSaved(false);setStage('password');setEmail('');setPassword('');show('login');setNotice('Your account was deleted.')}
-  function signOut(){void perform(async()=>{await accountRequest('/sign-out',{});clearRecentSearches();setSession(null);setSetup(null);setSaved(false);setStage('password');setRecovery(false);setEmail('')})}
+  function accountDeleted(){forgetSession();clearRecentSearches();setSession(null);setSetup(null);setSaved(false);setStage('password');setEmail('');setPassword('');show('login');setNotice('Your account was deleted.')}
+  function signOut(){void perform(async()=>{await accountRequest('/sign-out',{});forgetSession();clearRecentSearches();setSession(null);setSetup(null);setSaved(false);setStage('password');setRecovery(false);setEmail('')})}
   const ready=Boolean(session?.mfa && session.role)
   const step:AuthStep=confirmationToken?'link':session||stage==='challenge'?'authenticator':inviteToken?'signup':accountMode==='signup'?(verificationPending?(verificationPending==='code'?'email':'link'):'signup'):resetMode?'reset':'login'
   function show(mode:'login'|'signup'){setAccountMode(mode);setInviteToken('');setInviteLink('');setVerificationPending(false);setCodeSent(false);signupPassword.current='';setCode('');setConfirmationToken('');setChoosePassword(false);setResetToken('');setResetMode(false);setRecovery(false);setError('');setNotice('')}
@@ -217,5 +220,5 @@ export default function AccountPage(){
       </>}
     </>}
   </>
-  return ready?<main className="account-home"><header><Brand/><Link to="/workspace" className="account-home__back"><ArrowLeft size={16} aria-hidden="true"/>Back to dashboard</Link></header><div className="account-home__page"><h1>Account</h1>{content}</div></main>:<AuthFrame step={step}>{content}</AuthFrame>
+  return ready?<main className="account-home"><header><Brand/><SmoothLink to="/workspace" className="account-home__back"><ArrowLeft size={16} aria-hidden="true"/>Back to dashboard</SmoothLink></header><div className="account-home__page"><h1>Account</h1>{content}</div></main>:<AuthFrame step={step}>{content}</AuthFrame>
 }
