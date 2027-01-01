@@ -2,6 +2,7 @@ import { Pool } from 'pg'
 import type { PoolClient } from 'pg'
 import { makePoolOptions } from '../storage/postgres-store.js'
 import type { Enrolment, HealthReason, ProcessRow } from './contract.js'
+import type { DeviceMatch } from './detections.js'
 
 export type EndpointAccess = null | { status: 'pending' | 'active' | 'revoked'; allowed: boolean; retryAfterSeconds: number; workspaceKey: string }
 export type EndpointIngest = { accepted: number; duplicates: number; dropped: number }
@@ -10,13 +11,16 @@ export interface EndpointReceiverStore {
   authorize(keyHash: string): Promise<EndpointAccess>
   /** Null when the device was revoked between the authorization check and this write. */
   ingest(keyHash: string, rows: ProcessRow[], dropped: number): Promise<EndpointIngest | null>
+  /** Safe to repeat: a device that sends a batch again raises nothing twice. */
+  raiseFindings(keyHash: string, workspaceKey: string, matches: DeviceMatch[]): Promise<void>
   reportHealth(keyHash: string, reason: HealthReason): Promise<void>
 }
 
-/** The receiver's whole view of the database: four functions, no tables. */
+/** The receiver's whole view of the database: five functions, no tables. */
 export class PostgresEndpointStore implements EndpointReceiverStore {
   private readonly pool: Pool
   private roleChecked = false
+  private readonly raising = new Map<string, Promise<unknown>>()
 
   constructor(options: { connectionString: string; allowLocalInsecure: boolean }) {
     this.pool = new Pool(makePoolOptions(options.connectionString, options.allowLocalInsecure))
@@ -55,6 +59,14 @@ export class PostgresEndpointStore implements EndpointReceiverStore {
 
   ingest(keyHash: string, rows: ProcessRow[], dropped: number) {
     return this.run(async client => (await client.query<EndpointIngest>('SELECT * FROM public.ingest_endpoint_processes($1,$2::jsonb,$3)', [keyHash, JSON.stringify(rows), dropped])).rows[0] ?? null)
+  }
+
+  async raiseFindings(keyHash: string, workspaceKey: string, matches: DeviceMatch[]) {
+    // This waits for the workspace's lock. One at a time for each workspace, so a busy one cannot hold every connection.
+    const turn = (this.raising.get(workspaceKey) ?? Promise.resolve()).catch(() => {}).then(() =>
+      this.run(client => client.query('SELECT public.raise_device_findings($1,$2::jsonb)', [keyHash, JSON.stringify(matches)])))
+    this.raising.set(workspaceKey, turn)
+    try { await turn } finally { if (this.raising.get(workspaceKey) === turn) this.raising.delete(workspaceKey) }
   }
 
   reportHealth(keyHash: string, reason: HealthReason) {

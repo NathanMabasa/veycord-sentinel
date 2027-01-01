@@ -12,6 +12,8 @@ export type BriefInput = {
   failed: string[]
   /** Apps with a key that sent nothing in 24 hours. */
   quietApps: string[]
+  /** Apps that have a key or sent something today. Null while that is not known. */
+  apps: number | null
   /** The newest refresh failed, so everything here may be old. */
   outdated: boolean
   eventsToday: number | null
@@ -65,6 +67,7 @@ export function writeBrief(input: BriefInput): Brief {
     action: { label: 'Open findings', open: 'findings' },
   }
   if (!input.latestEventAt) return { title: 'Nothing is connected yet.', detail: 'Connect an app and its events will show up here.', action: { label: 'Connect an app', open: 'start' } }
+  if (input.eventsToday === 0 && input.apps === 0) return { title: 'No app is connected.', detail: `The last event was ${inSentence(when(input.latestEventAt, input.now))}. Connect an app to see what happens on it.`, action: { label: 'Connect an app', open: 'start' } }
   // Silence is not safety: an app that stopped sending looks exactly like a peaceful day.
   if (input.eventsToday === 0) return { title: 'It has gone quiet.', detail: `No events in the last 24 hours. The last one was ${inSentence(when(input.latestEventAt, input.now))}. Check that your apps are still sending.`, action: { label: 'Check your apps', open: 'sources' } }
   if (almostFull) return { title: used, detail: ['When the space runs out, the oldest failed sign-ins are removed first.', ...others].filter(Boolean).join(' '), action: { label: 'See storage', open: 'operations' } }

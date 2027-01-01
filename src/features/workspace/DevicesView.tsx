@@ -144,7 +144,7 @@ function DeviceDetail({ device, role, workspaceId, now, onBack, onRevoke, onAppr
     {device.condition === 'no_records' && <Cause device={device} />}
     <section className="devices-panel" aria-label="Device facts"><dl className="devices-facts">{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl></section>
     {device.condition !== 'waiting' && (role === 'viewer' ? <section className="devices-panel is-padded"><h2>Program activity</h2><p>Commands can contain personal details, so only analysts and administrators can read them.</p></section> : <Activity device={device} workspaceId={workspaceId} />)}
-    <p className="devices-note">Veycord does not raise findings from device activity yet.</p>
+    <p className="devices-note">Veycord checks started programs for a few known warning signs and shows matches under Findings. No finding does not mean the computer is safe.</p>
   </>
 }
 

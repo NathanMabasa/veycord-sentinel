@@ -4,6 +4,7 @@ import type { Context } from 'hono'
 import { ValidationError } from '../private-validation.js'
 import { BodyLimitError, BodyTimeoutError, SLOTS_FULL, createFailedTokenGuard, readBoundedJson, withSlot } from '../receiver-guard.js'
 import { ENDPOINT_PREFIX, MAX_ENROL_BYTES, MAX_LOG_BYTES, deviceKeyHash, newDeviceKey, parseEnrolment, parseLogBatch } from './contract.js'
+import { matchDeviceRules } from './detections.js'
 import type { EndpointReceiverStore } from './store.js'
 
 /** At most 16 x 4 MiB of log bodies in memory. No single workspace can hold them all by sending slowly. */
@@ -127,7 +128,12 @@ export function createEndpointReceiver(store: EndpointReceiverStore, options: En
         if (batch.nodeKey !== key) throw new Refusal(401, 'Device key was not accepted')
         // Agent diagnostics are acknowledged so the device can delete them. Only a known reason is kept, never the text.
         if (batch.kind === 'status' && batch.health) await store.reportHealth(hash, batch.health)
-        if (batch.kind === 'result' && !(await store.ingest(hash, batch.rows, batch.dropped))) throw new Refusal(403, 'Device access was revoked')
+        if (batch.kind === 'result') {
+          if (!(await store.ingest(hash, batch.rows, batch.dropped))) throw new Refusal(403, 'Device access was revoked')
+          // After storing, because a finding points at its record. If this fails, the device sends the batch again.
+          const matches = matchDeviceRules(batch.rows)
+          if (matches.length > 0) await store.raiseFindings(hash, access.workspaceKey, matches)
+        }
         return c.json({})
       })
     } finally { inFlight.delete(hash) }

@@ -48,7 +48,7 @@ export function findingMessage({ ruleId, name, severity, source, firstSeenAt, co
   const guidance = getFindingGuidance(ruleId)
   const level = severity === 'high' ? 'High' : 'Medium'
   const paragraphs = guidance ? [`${guidance.meaning} ${guidance.whyItMatters}`, `What to do first: ${guidance.nextSteps[0]}`] : ['One of your rules noticed something. A finding is a reason to look, not proof of an attack.']
-  const facts: [string, string][] = [['App', app], ['Severity', level], ['First seen', at(firstSeenAt)], ['Findings', count.toLocaleString('en')]]
+  const facts: [string, string][] = [[app.startsWith('Device: ') ? 'Source' : 'App', app], ['Severity', level], ['First seen', at(firstSeenAt)], ['Findings', count.toLocaleString('en')]]
   const note = 'If this keeps happening on the same app, we will not email you about it again for six hours. Every finding is still in your workspace.'
   return { subject: `${level}: ${name}`, preview: `${count === 1 ? 'A new finding' : `${count.toLocaleString('en')} new findings`} in your workspace.`, heading: name, paragraphs, facts, note, text: [name, ...paragraphs, facts.map(([label, value]) => `${label}: ${value}`).join('\n'), note].join('\n\n') }
 }

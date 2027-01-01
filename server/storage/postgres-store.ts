@@ -982,7 +982,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
          )
          SELECT e.source, count(*) AS count
            FROM events e CROSS JOIN bounds b
-          WHERE e.workspace_id = $1 AND e.timestamp >= b.from_at AND e.timestamp < b.to_at
+          WHERE e.workspace_id = $1 AND e.timestamp >= b.from_at AND e.timestamp < b.to_at AND e.source NOT LIKE 'Device: %'
           GROUP BY e.source
           ORDER BY count(*) DESC, e.source ASC
           LIMIT 10`,
@@ -1147,6 +1147,8 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
           SELECT source, count(*)::integer AS events_last_24_hours, max(received_at) AS last_received_at
             FROM events
            WHERE workspace_id = $1 AND received_at >= statement_timestamp() - interval '24 hours'
+             -- Findings from devices are stored as events too, and a device is not an app.
+             AND source NOT LIKE 'Device: %'
            GROUP BY source
         ), credentials AS (
           SELECT source,

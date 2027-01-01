@@ -232,6 +232,8 @@ function validateEvent(value: unknown): value is EventInput {
     parseRfc3339(timestamp) !== null &&
     boundedString(value.event, 500, true) &&
     boundedString(value.source, 80, true) &&
+    // Kept for findings from devices, which are left out where apps are listed.
+    !(value.source as string).startsWith('Device: ') &&
     boundedString(value.host, 255, true) &&
     (value.user === undefined || boundedString(value.user, 255)) &&
     (value.srcIp === undefined ||

@@ -74,7 +74,7 @@ export default function WorkspaceOverview({ summary, findings, moreOpen, sourceH
     devicesWaiting: admin ? devices.devices.filter(needsAttention).map(item => visible(item.hostName)) : [],
     loading: [...(uptime.data || uptime.problem ? [] : ['websites']), ...(devices.state === 'loading' ? ['devices'] : [])],
     failed: [...(sourceHealthError ? ['apps'] : []), ...(uptime.problem || (uptime.data?.enabled && uptime.data.monitors.some(item => isStale(item, now))) ? ['websites'] : []), ...(devices.problem ? ['devices'] : [])],
-    quietApps: sources.filter(item => !item.eventsLast24Hours && (item.credentialStatus === 'active' || item.credentialStatus === 'expired')).map(item => item.source), outdated,
+    quietApps: sources.filter(item => !item.eventsLast24Hours && (item.credentialStatus === 'active' || item.credentialStatus === 'expired')).map(item => item.source), apps: sourceHealth ? sources.length : null, outdated,
     eventsToday, latestEventAt: summary?.latestEventAt ?? null, storage: summary?.storage ?? null, now,
   })
   const things = watched(uptime, devices, now)

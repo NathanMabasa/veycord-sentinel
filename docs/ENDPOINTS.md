@@ -1,6 +1,6 @@
 # Device collection
 
-Status 2026-12-23: first stage, off by default. It records which programs start on enrolled computers. It does not yet detect, alert or respond, and it is not a replacement for antivirus or a commercial EDR product. Administrators manage devices on the **Devices** page of the workspace, or through the API below.
+Status 2026-12-31: off by default. It records which programs start on enrolled computers and raises a finding for eight known warning signs. It cannot stop a program or isolate a computer, and it is not a replacement for antivirus or a commercial EDR product. Administrators manage devices on the **Devices** page of the workspace, or through the API below.
 
 Tested on 2026-12-23 with the official osquery 5.24.1 on macOS 27.2.1, using invented records: enrolment over HTTPS, refusal while pending, delivery after approval, masking and revocation. **Recording real program starts on macOS is not yet proven**: in that test macOS did not grant osquery Full Disk Access, so it saw none. Do not rely on it until you have seen real records arrive.
 
@@ -30,12 +30,29 @@ The device's own diagnostic messages are not stored. The receiver looks for one 
 
 osquery is a separate project (Apache-2.0 or GPL-2.0-only) and is not included here. Install an official signed release.
 
+## Findings from devices
+
+| Rule | Looks for | Severity |
+|---|---|---|
+| VC-DEV-001 | A shell told to download or decode code and run it at once | Medium |
+| VC-DEV-002 | A shell connected to a network address | High |
+| VC-DEV-003 | A script window that asks for a hidden answer, such as a password | High |
+| VC-DEV-004 | The macOS keychain listed or copied | High |
+| VC-DEV-005 | Gatekeeper switched off | Medium |
+| VC-DEV-006 | The download warning removed from a file | Low |
+| VC-DEV-007 | System logs deleted | High |
+| VC-DEV-008 | A background program registered from a folder that every program can write to | High |
+
+The rules look at one program start at a time, by its name and command. They were tested with invented records only, never against real attacks or a normal working day, so expect both misses and false alarms. Someone who renames a program, or types `curl ... | sh` into an open terminal, is not noticed: each program then starts on its own. The rules read the command after secrets are masked, and a mask can hide part of it.
+
+An open finding covers the same rule and program on a device for a day, and each rule raises at most 10 findings a day for one device. Viewers can read findings, so a finding names the program but leaves out its command, folder and user. Records that a daily limit discards are not checked. When the workspace has no room for events, the record is kept without a finding, and the workspace is told that it is full.
+
 ## If something is broken into
 
 | What is taken over | What the attacker gets | What they do not get |
 |---|---|---|
 | One device | Can add false records for that device, up to its daily limit | Any other device, any read access, any other workspace |
-| The receiver process | Can see and alter incoming records, and act with any device key it observes | A database login that can read tables; application, email or sign-in secrets |
+| The receiver process | Can see and alter incoming records, act with any device key it observes, and raise the findings above for that device. Their text comes from the database | A database login that can read tables; application, email or sign-in secrets |
 | The web application's database login | Can read the records it already serves | Existing device keys and codes. It can call the administrator functions for any administrator it names, so it could enrol and approve a false device, which appears in the device list and audit log |
 | The whole server | No route to run anything on a device | Devices take their queries from a local file. Remote queries, file collection and configuration from the server are switched off |
 
@@ -72,6 +89,8 @@ With the administrator configuration in `.env`, add a separate random `SENTINEL_
 npm run db:migrate
 npm run db:endpoint-setup
 ```
+
+When upgrading, run both before starting the new receiver. Until then it cannot raise findings, and devices keep sending the same records again.
 
 Create `.env.endpoint` with mode 0600. The receiver refuses to start if it is given application secrets.
 
@@ -141,6 +160,6 @@ Restoring a backup revokes every device and unused code, so access removed after
 
 - Without a trusted client address header, anyone who can reach the receiver can use up the enrolment allowance and delay new devices. Enrolled devices are not affected.
 - The Full Disk Access explanation relies on osquery's exact wording (checked against 5.24.1). If it changes, the device still shows **No records**, without the reason.
-- A quiet or silent device is shown on the Devices page and counted in the menu, but nobody is notified. There are no detection rules on program activity.
+- A quiet or silent device is shown on the Devices page and counted in the menu, but nobody is notified.
 - The receiver logs when it cannot reach the database; it does not yet record refused enrolments.
 - A device that loses its key must be enrolled again by an administrator.

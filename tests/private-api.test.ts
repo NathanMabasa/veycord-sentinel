@@ -425,6 +425,7 @@ test("validates event batches strictly and evaluates detections before ingestion
     { ...validEvent, workspaceId: "other" },
     { ...validEvent, timestamp: "2026-02-30T00:00:00Z" },
     { ...validEvent, srcIp: "999.1.1.1" },
+    { ...validEvent, source: "Device: Mac (12345678)" },
     { ...validEvent, attributes: { nested: { key: "value" } } },
     { ...validEvent, raw: "x".repeat(16_385) },
     { ...validEvent, raw: "界".repeat(11_000) },

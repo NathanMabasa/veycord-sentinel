@@ -20,6 +20,7 @@ import {
   CaseConflictError,
 } from "./storage/postgres-store.js";
 import { listRuleCatalog } from "./detections.js";
+import { listDeviceRules } from "./endpoint/detections.js";
 import { combineAttackOrigins, type CountryCount } from "./attack-origins.js";
 import { evaluateIngestBatch } from "./web-detections.js";
 import {
@@ -281,7 +282,7 @@ export function createPrivateApi({
   });
 
   app.get(`${PREFIX}/rules`, rateLimit("read"), (c) =>
-    c.json({ data: listRuleCatalog() }),
+    c.json({ data: [...listRuleCatalog(), ...(endpoints?.enabled ? listDeviceRules() : [])] }),
   );
 
   app.get(`${PREFIX}/summary`, rateLimit("read"), async (c) => {
