@@ -12,6 +12,7 @@ import TeamPanel, { ROLES } from './TeamPanel'
 import { SettingsRow, SettingsSection } from './SettingsRow'
 import { OtherBrowsersRow, PasswordRow } from './SignInRows'
 import DeleteAccount from './DeleteAccount'
+import JoinWorkspace from './JoinWorkspace'
 import AuthenticatorPanel from './AuthenticatorPanel'
 import { accountRequest, type Invitation } from './request'
 import { clearRecentSearches } from '../workspace/preferences'
@@ -44,7 +45,8 @@ function InviteColleague({workspaceId,onInvited}:{workspaceId:string;onInvited:(
 }
 export default function AccountPage(){
   const navigate=useNavigate()
-  const {state}=useLocation()
+  const location=useLocation()
+  const {state}=location
   // The workspace page someone asked for before signing in, such as a link in an alert email.
   const asked=typeof state?.page==='string'&&/^#[a-z]+$/.test(state.page)?state.page:''
   const [account,setSession]=useState<Session|null>(()=>lastSession<Session>())
@@ -60,6 +62,9 @@ export default function AccountPage(){
   const [name,setName]=useState('')
   const [inviteToken,setInviteToken]=useState('')
   const [inviteLink,setInviteLink]=useState('')
+  // Kept while someone who already has an account signs in, so the invitation is still there afterwards.
+  const [joinToken,setJoinToken]=useState('')
+  const openInvitation=inviteToken||joinToken
   const [teamRefresh,setTeamRefresh]=useState(0)
   const [accountMode,setAccountMode]=useState<'login'|'signup'>('login')
   const [authConfig,setAuthConfig]=useState<{signupEnabled:boolean;openSignup?:boolean;passwordResetEnabled?:boolean;termsVersion?:string;turnstileSiteKey:string|null}|null>(null)
@@ -95,10 +100,13 @@ export default function AccountPage(){
   useEffect(()=>{const controller=new AbortController();void reload(controller.signal).catch(caught=>{if(!controller.signal.aborted)setError(caught instanceof Error?caught.message:'Account access is unavailable.')}).finally(()=>{if(!controller.signal.aborted)setLoading(false)});return()=>controller.abort()},[reload])
   useEffect(()=>{const controller=new AbortController();void fetch('/api/auth/config',{credentials:'same-origin',cache:'no-store',signal:controller.signal}).then(response=>response.json()).then(result=>setAuthConfig(result.data??{signupEnabled:false,turnstileSiteKey:null})).catch(()=>setAuthConfig({signupEnabled:false,turnstileSiteKey:null}));return()=>controller.abort()},[])
   useEffect(()=>{const params=new URLSearchParams(window.location.hash.slice(1));const invite=params.get('invite')??'';const confirm=params.get('confirm-email')??'';const reset=params.get('reset-password')??'';if(invite)setInviteToken(invite);if(confirm)setConfirmationToken(confirm);if(reset){setResetToken(reset);setResetMode(true)}if(invite||confirm||reset)window.history.replaceState(null,'',window.location.pathname+window.location.search);const requestedMode=new URLSearchParams(window.location.search).get('mode');const verified=new URLSearchParams(window.location.search).get('verified')==='1';if(verified)rememberSignup(null);const waiting=pendingSignup();if(!confirm&&!reset&&!invite){if(waiting){setEmail(waiting);setCodeSent(true)}if(waiting||requestedMode==='code'){setAccountMode('signup');setVerificationPending('code')}else if(requestedMode==='signup')setAccountMode('signup')}if(verified){setNotice('Email confirmed. Sign in with your email and password to continue.');setAccountMode('login')}},[])
+  // An invitation opened in a tab that already shows this page changes only the address, so the page does not load again.
+  // Cleared through the router, which would otherwise not notice the same link being opened a second time.
+  useEffect(()=>{const invite=new URLSearchParams(location.hash.slice(1)).get('invite');if(invite){setInviteToken(invite);navigate({pathname:location.pathname,search:location.search},{replace:true,state:location.state})}},[location,navigate])
   // Same page step, so the frame does not move focus by itself.
   useEffect(()=>{if(choosePassword)document.querySelector<HTMLElement>('.auth-heading')?.focus()},[choosePassword])
   async function perform(action:()=>Promise<void>,keepPassword=false){let refused=false;setPending(true);setError('');setNotice('');try{await action()}catch(caught){refused=true;setError(caught instanceof Error?caught.message:'Could not reach your private installation. Try again.')}finally{setPending(false);if(!refused||!keepPassword)setPassword('');setCode('');setCaptchaToken('');setCaptchaKey(value=>value+1)}}
-  function signIn(event:FormEvent){event.preventDefault();void perform(async()=>{const result=await accountRequest('/sign-in/email',{email,password});if(result.twoFactorRedirect)setStage('challenge');else {const next=await reload();if(next?.mfa&&next.role)navigate(`/workspace${asked}`);else if(next&&!next.enrolled)await startAuthenticator(password)}})}
+  function signIn(event:FormEvent){event.preventDefault();void perform(async()=>{const result=await accountRequest('/sign-in/email',{email,password});if(result.twoFactorRedirect)setStage('challenge');else {const next=await reload();if(next?.mfa&&next.role&&!openInvitation)navigate(`/workspace${asked}`);else if(next&&!next.enrolled)await startAuthenticator(password)}})}
   function acceptInviteLink(event:FormEvent){event.preventDefault();setError('');const value=inviteLink.trim();let token=value
     if(value.includes('#')){const fragment=value.slice(value.indexOf('#')+1);token=new URLSearchParams(fragment).get('invite')??''}
     else if(value.startsWith('invite='))token=new URLSearchParams(value).get('invite')??''
@@ -117,7 +125,7 @@ export default function AccountPage(){
   function enroll(event:FormEvent){event.preventDefault();void perform(()=>startAuthenticator(password))}
   function verify(event:FormEvent){event.preventDefault();void perform(async()=>{await accountRequest(recovery?'/two-factor/verify-backup-code':'/two-factor/verify-totp',{code,trustDevice:false});// The sign-in counts as proof for five minutes, so someone who lost a phone goes straight to the place to replace it.
     if(recovery){setRecovered(true);navigate('/account#authenticator',{replace:true})}
-    await reload();setSetup(null);setSaved(false);setRecovery(false);setStage('password');if(recovery)setNotice('You are signed in. Lost your phone? Set up a new one under “Authenticator” now, while your code still counts.');else navigate(`/workspace${asked}`)})}
+    await reload();setSetup(null);setSaved(false);setRecovery(false);setStage('password');if(recovery)setNotice('You are signed in. Lost your phone? Set up a new one under “Authenticator” now, while your code still counts.');else if(!openInvitation)navigate(`/workspace${asked}`)})}
   // Said next to the button: on a phone, the top of the page is out of sight.
   const [copied,setCopied]=useState({what:'',message:''})
   function copy(what:'key'|'codes',value:string,message:string){void navigator.clipboard.writeText(value).then(()=>setCopied({what,message})).catch(()=>setCopied({what,message:'Copying is blocked in this browser. Select the text and copy it instead.'}))}
@@ -126,7 +134,7 @@ export default function AccountPage(){
   function signOut(){void perform(async()=>{await accountRequest('/sign-out',{});show('login');forgetSession();clearRecentSearches();setSession(null);setSetup(null);setSaved(false);setStage('password');setRecovery(false);setEmail('')})}
   const ready=Boolean(session?.mfa && session.role)
   const step:AuthStep=confirmationToken?'link':session||stage==='challenge'?'authenticator':inviteToken?'signup':accountMode==='signup'?(verificationPending?(verificationPending==='code'?'email':'link'):'signup'):resetMode?'reset':'login'
-  function show(mode:'login'|'signup'){rememberSignup(null);setPassword('');setAccountMode(mode);setInviteToken('');setInviteLink('');setVerificationPending(false);setCodeSent(false);signupPassword.current='';setCode('');setConfirmationToken('');setChoosePassword(false);setResetToken('');setResetMode(false);setRecovery(false);setError('');setNotice('')}
+  function show(mode:'login'|'signup'){rememberSignup(null);setPassword('');setAccountMode(mode);setInviteToken('');setJoinToken('');setInviteLink('');setVerificationPending(false);setCodeSent(false);signupPassword.current='';setCode('');setConfirmationToken('');setChoosePassword(false);setResetToken('');setResetMode(false);setRecovery(false);setError('');setNotice('')}
   // The sections arrive after the page does, so the browser cannot follow a link to one by itself.
   useEffect(()=>{const section=ready&&!loading?document.getElementById(window.location.hash.slice(1)):null;if(!section)return;if(section instanceof HTMLDetailsElement){section.open=true;section.querySelector('summary')?.focus({preventScroll:true})}section.scrollIntoView({block:'start'})},[ready,loading])
   useEffect(()=>{if(ready)document.title='Account | Veycord Sentinel'},[ready])
@@ -137,6 +145,8 @@ export default function AccountPage(){
   const secret=setup?new URL(setup.uri).searchParams.get('secret')??'':''
   // Which workspace opens matters only after the authenticator step, so it is not asked before.
   const workspacePicker=session?.mfa&&session.workspaces.length>0&&(!session.role||session.workspaces.length>1)&&<label>{!ready&&'Workspace '}<select aria-label="Choose workspace" value={session.role?session.workspaceId??'':session.workspaceId!==null&&session.workspaces.some(item=>item.workspaceId===session.workspaceId)?session.workspaceId:''} disabled={switching} onChange={event=>{setSwitching(true);void reload(undefined,event.target.value).catch(caught=>setError(caught instanceof Error?caught.message:'Workspace selection failed.')).finally(()=>setSwitching(false))}}><option value="" disabled>Choose a workspace</option>{session.workspaces.map(item=><option key={item.workspaceId} value={item.workspaceId}>{item.workspaceName} · {item.role}</option>)}</select></label>
+  const closeInvitation=()=>{setInviteToken('');setJoinToken('')}
+  function joined(workspaceId:string,name:string){closeInvitation();setError('');void reload(undefined,workspaceId).then(next=>setNotice(`You joined ${name}, and it is open now.${(next?.workspaces.length??0)>1?' You can change workspace under “You”.':''}`)).catch(()=>setError('You joined the workspace, but this page could not show it. Reload the page.'))}
   const signOutButton=<button type="button" onClick={signOut} disabled={pending}><LogOut size={17}/>Sign out</button>
   const authenticatorRows=<><AuthenticatorPanel key={`phone-${codesIssued.codes}`} request={accountRequest} verified={recovered} onIssued={()=>setCodesIssued(now=>({...now,phone:now.phone+1}))}/><AuthenticatorPanel key={`codes-${codesIssued.phone}`} request={accountRequest} verified={recovered} onIssued={()=>setCodesIssued(now=>({...now,codes:now.codes+1}))} onlyCodes/></>
   const deleteRow=<DeleteAccount request={accountRequest} onDeleted={accountDeleted}/>
@@ -144,6 +154,7 @@ export default function AccountPage(){
     {loading?<p role="status">Checking account access…</p>:<>
       {error&&<div className="account-message account-message--error" role="alert">{error}</div>}
       {notice&&<p className="account-message" role="status">{notice}</p>}
+      {session?.mfa&&openInvitation&&!confirmationToken&&<JoinWorkspace key={openInvitation} inviteToken={openInvitation} onJoined={joined} onClose={closeInvitation}/>}
       {confirmationToken&&<section className="account-panel">{choosePassword?<><AuthHeading key="choose-password" lead="Choose your password." rest="Then sign in."/><p>{invitation?<>{invitation.invitedBy?<><strong>{invitation.invitedBy}</strong> invited you</>:'You were invited'} to join <strong>{invitation.workspace}</strong>. The administrators of that workspace can see what you do in it.</>:'You were invited to a workspace.'} Set the password you will use with this email address.</p></>:<><AuthHeading lead="Confirm your email." rest="Then sign in."/><p>Press the button to confirm that you can receive email at this address. Email security scanners cannot confirm it just by opening the link.</p></>}<form onSubmit={confirmEmail}>{choosePassword&&<><label htmlFor="confirm-password">Create a password</label><PasswordField id="confirm-password" minLength={14} autoComplete="new-password" describedBy="confirm-password-help" value={password} onChange={setPassword}/><p id="confirm-password-help" className="account-field-help">At least 14 characters. A short phrase of unrelated words works well.</p></>}<button className="button button-primary" disabled={pending}>{pending?'Confirming…':choosePassword?'Set password and confirm':'Confirm email'}<ArrowRight size={17}/></button></form>{choosePassword&&<p className="auth-switch">Not expecting this? <button type="button" disabled={pending} onClick={declineInvitation}>{authConfig?.openSignup?'Decline and create my own workspace':'Decline this invitation'}</button></p>}<p className="auth-switch">Link not working? <button type="button" onClick={()=>{show('signup');setVerificationPending('resend')}}>Send a new link</button>, <button type="button" onClick={()=>show('signup')}>Sign up again</button> or <button type="button" onClick={()=>show('login')}>sign in</button></p></section>}
       {disabled?<section className="account-panel"><AuthHeading lead="This installation has no accounts yet."/><p>The person who installed Veycord can create the first account from the server.</p><p><a className="button button-primary" href="https://github.com/NathanMabasa/veycord-sentinel/blob/main/docs/IDENTITY.md">Read the account setup guide</a></p></section>:!confirmationToken&&<>
         {session&&!ready&&<div className="account-toolbar"><div><strong>{session.name}</strong><span>{session.email}</span></div>{workspacePicker}{signOutButton}</div>}
@@ -191,7 +202,7 @@ export default function AccountPage(){
               {authConfig?.passwordResetEnabled&&<button type="button" className="account-link" onClick={()=>{setResetMode(true);setCaptchaToken('');setCaptchaKey(value=>value+1);setError('');setNotice('')}}>Forgot password?</button>}
               <details><summary>Need help signing in?</summary><p>{authConfig?.openSignup?'If you have not confirmed your email yet, choose “Enter a confirmation code” below. Use “Forgot password?” if you cannot sign in.':authConfig?.signupEnabled?'Accounts are invitation-only. Ask your workspace administrator to send a new invitation.':'New accounts are paused while this installation sets up confirmation email and its anti-abuse check.'} If you lost your authenticator, choose a recovery code at the next step.</p></details>
             </>}
-            {!resetMode&&<p className="auth-switch">{accountMode==='signup'||inviteToken?<>Already have an account? <button type="button" onClick={()=>show('login')}>Sign in</button></>:<>New to Veycord? <button type="button" onClick={()=>show('signup')}>Create an account</button>{authConfig?.openSignup&&<><br/>Signed up already? <button type="button" onClick={()=>{show('signup');setVerificationPending('code')}}>Enter a confirmation code</button></>}</>}</p>}
+            {!resetMode&&<p className="auth-switch">{accountMode==='signup'||inviteToken?<>Already have an account? <button type="button" onClick={()=>{const invited=inviteToken;show('login');if(invited){setJoinToken(invited);setNotice('Sign in with the invited email address. Then you can join the workspace.')}}}>Sign in</button></>:<>New to Veycord? <button type="button" onClick={()=>{const invited=joinToken;show('signup');setInviteToken(invited)}}>Create an account</button>{authConfig?.openSignup&&<><br/>Signed up already? <button type="button" onClick={()=>{show('signup');setVerificationPending('code')}}>Enter a confirmation code</button></>}</>}</p>}
           </section>}
         {!session&&stage==='challenge'&&<section className="account-panel auth-panel">{recovery?<AuthHeading lead="Use a recovery code." rest="One you saved when you set up your authenticator."/>:<AuthHeading lead="Check your authenticator." rest="One more step to sign in."/>}<p>{recovery?'Enter one unused recovery code. Each code works once. Lost your phone? You can set up a new one right after this.':'Enter the current six-digit code from your authenticator app.'}</p><form onSubmit={verify}><label htmlFor="account-code">{recovery?'Recovery code':'Authenticator code'}</label><input id="account-code" className="auth-code" value={code} onChange={e=>setCode(e.target.value)} autoComplete="one-time-code" inputMode={recovery?'text':'numeric'} maxLength={recovery?32:6} pattern={recovery?undefined:'[0-9]{6}'} required autoFocus/><button className="button button-primary" disabled={pending}>{pending?'Verifying…':'Verify and sign in'}</button></form><button type="button" className="account-link" onClick={()=>{setRecovery(!recovery);setCode('');setError('')}}>{recovery?'Use an authenticator instead':'Use a recovery code'}</button><button type="button" className="account-link" onClick={()=>{setStage('password');setRecovery(false);setCode('');setError('')}}>Return to sign-in</button></section>}
         {session&&!session.mfa&&<section className="account-panel account-panel--setup">{session.enrolled?<AuthHeading lead="Check your authenticator." rest="One more step to sign in."/>:<><AuthHeading lead="Set up your authenticator." rest="Last step."/><AuthSteps current={2}/></>}{!session.enrolled&&!setup?<><p>Confirm your password to continue. If you already scanned a Veycord code, delete that entry in your authenticator app first, because you get a new one here.</p><form onSubmit={enroll}><label htmlFor="enroll-password">Current password</label><input id="enroll-password" type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} maxLength={128} required/><button className="button button-primary" disabled={pending}>{pending?'Preparing…':'Set up authenticator'}</button></form></>:<>
@@ -207,7 +218,7 @@ export default function AccountPage(){
           </>}
           <form onSubmit={verify}><label htmlFor="enroll-code">Current authenticator code</label><input id="enroll-code" className="auth-code" value={code} onChange={e=>setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required/><button className="button button-primary" disabled={pending||(Boolean(setup)&&!saved)}>{pending?'Verifying…':'Verify authenticator'}</button></form></>}
         </section>}
-        {session?.mfa&&!session.role&&<section className="account-panel"><AuthHeading lead="No workspace yet." rest="Your account is verified."/><p>Ask the installation administrator to assign a workspace role, then sign in again.</p></section>}
+        {session?.mfa&&!session.role&&!openInvitation&&<section className="account-panel"><AuthHeading lead="No workspace yet." rest="Your account is verified."/><p>Ask the installation administrator to assign a workspace role, then sign in again.</p></section>}
         {ready&&session?.role&&<>
           <SettingsSection id="you" title="You">
             <dl className="account-details">

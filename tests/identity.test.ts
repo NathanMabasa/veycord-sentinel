@@ -51,9 +51,9 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       await admin.query('DROP FUNCTION IF EXISTS sentinel_identity.signup_invite_valid(text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.issue_signup_invite(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.reserve_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_reserved_signup_invite(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_open_signup_slot(integer);DROP FUNCTION IF EXISTS sentinel_identity.release_open_signup_slot();DROP FUNCTION IF EXISTS sentinel_identity.release_unconfirmed_open_signup(text);DROP FUNCTION IF EXISTS sentinel_identity.open_signup_confirmation_allowed(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_verification_send(text);DROP FUNCTION IF EXISTS sentinel_identity.claim_password_reset_send(text);DROP FUNCTION IF EXISTS sentinel_identity.record_open_signup(text,text,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.provision_open_signup_workspace(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_expired_open_signups();DROP FUNCTION IF EXISTS sentinel_identity.claim_existing_account_notice(text);DROP TABLE IF EXISTS sentinel_identity.open_signups,sentinel_identity.open_signup_daily,sentinel_identity.existing_account_notices,sentinel_identity.verification_sends,sentinel_identity.password_reset_sends,sentinel_identity.totp_codes_used;DROP FUNCTION IF EXISTS sentinel_identity.claim_totp_code(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_identity_retention();DROP FUNCTION IF EXISTS sentinel_identity.record_auth_failure(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.workspace_auth_failure_origins(text,uuid,integer);DROP FUNCTION IF EXISTS sentinel_identity.installation_auth_failure_origins(integer);DROP FUNCTION IF EXISTS sentinel_identity.submit_bug_report(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.list_bug_reports(integer);DROP FUNCTION IF EXISTS sentinel_identity.purge_dashboard_retention();DROP TABLE IF EXISTS sentinel_identity.auth_failure_origins,sentinel_identity.bug_reports;DROP TABLE IF EXISTS sentinel_identity.signup_invites CASCADE;DROP TABLE IF EXISTS sentinel_identity.workspace_directory CASCADE;DROP TABLE sentinel_identity.workspace_budget');await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version>1')
       await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)
       await fixture.setup();await fixture.setup()
-      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16])
-      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (17)')
-      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=17')}
+      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17])
+      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (18)')
+      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=18')}
     })
     await t.test('anonymous, alternative routes, origin, content type and body bounds fail closed',async()=>{
       const client=new Client();assert.equal((await client.request('/api/workspace/v1/summary')).status,401)
@@ -186,6 +186,7 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         assert.equal((await admin.query("SELECT count(*) FROM sentinel_identity.security_audit WHERE action='sign-up.email' AND success=false")).rows[0].count,'0')
         const badName=await client.request('/api/auth/sign-up/email',{inviteToken:token,email,name:'Visit\nhttps://phish.example',turnstileToken:'synthetic-pass'})
         assert.equal(badName.status,400,'names with control characters are refused');assert.equal((await badName.json()).error.code,'SIGNUP_INVALID')
+        assert.equal((await client.request('/api/auth/sign-up/email',{inviteToken:token,email,name:'Synthetic \u202egnp.exe',turnstileToken:'synthetic-pass'})).status,400,'names that reorder the text around them are refused')
         assert.equal((await admin.query('SELECT count(*) FROM sentinel_identity."user"')).rows[0].count,usersBeforeInvalidAttempt)
         const created=await client.request('/api/auth/sign-up/email',{inviteToken:token,email,name:'Synthetic colleague',turnstileToken:'synthetic-pass'})
         assert.equal(created.status,200)
@@ -323,6 +324,71 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         const existingInvite=(await admin.query('SELECT reserved_user_id,redeemed_at FROM sentinel_identity.signup_invites WHERE token_hash=$1',[createHash('sha256').update(existingToken).digest('hex')])).rows[0]
         assert.deepEqual(existingInvite,{reserved_user_id:null,redeemed_at:null},'the invitation for an existing account is not consumed')
         assert.ok((await admin.query('SELECT reserved_user_id FROM sentinel_identity.signup_invites WHERE token_hash=$1',[createHash('sha256').update(newToken).digest('hex')])).rows[0].reserved_user_id)
+        // The person who already has an account opens the same link while signed in, sees what it is, and joins.
+        const member=users.viewer,inWorkspace={'x-veycord-workspace-id':workspace}
+        const openLink=(who:Client,inviteToken:unknown)=>who.request('/api/auth/invitation/preview',{inviteToken})
+        const join=(who:Client,inviteToken:unknown)=>who.request('/api/auth/invitation/accept',{inviteToken})
+        const access=async()=>(await admin.query('SELECT role,active FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2',[member.id,workspace])).rows[0]
+        const refusedJoin=async(response:Response,status=400,code='INVITE_INVALID')=>{const body=await response.json() as {error:{code:string;message:string}};assert.deepEqual([response.status,body.error.code],[status,code]);return body}
+        await resetBudgets()
+        await refusedJoin(await openLink(new Client(),existingToken),401,'SIGN_IN_REQUIRED');await refusedJoin(await join(new Client(),existingToken),401,'SIGN_IN_REQUIRED')
+        const halfway=new Client();assert.equal((await halfway.request('/api/auth/sign-in/email',{email:member.email,password:member.password})).status,200)
+        await refusedJoin(await join(halfway,existingToken),401,'SIGN_IN_REQUIRED')
+        // Someone else's link, an unknown one and a malformed one read the same, so a found link says nothing.
+        const foreign=await refusedJoin(await join(users.analyst.client,existingToken))
+        for(const wrong of [randomBytes(32).toString('base64url'),'short',null,{}]){assert.deepEqual(await refusedJoin(await openLink(member.client,wrong)),foreign);assert.deepEqual(await refusedJoin(await join(member.client,wrong)),foreign)}
+        assert.deepEqual(await refusedJoin(await openLink(users.analyst.client,existingToken)),foreign)
+        assert.equal(await access(),undefined)
+        await resetBudgets()
+        await admin.query("UPDATE sentinel_identity.session SET \"mfaVerifiedAt\"=now()-interval '6 minutes' WHERE \"userId\"=$1 AND \"mfaVerifiedAt\" IS NOT NULL",[member.id])
+        const seen=await openLink(member.client,existingToken);assert.equal(seen.status,200)
+        assert.deepEqual((await seen.json()).data,{workspaceName:'Invitation-only college',invitedBy:email,role:'viewer',member:false,codeNeeded:true})
+        await refusedJoin(await join(member.client,existingToken),403,'FRESH_MFA_REQUIRED')
+        assert.equal(await access(),undefined,'looking at an invitation joins nothing')
+        const recent=()=>admin.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now() WHERE "userId"=$1 AND "mfaVerifiedAt" IS NOT NULL',[member.id])
+        await recent()
+        const atOnce=await Promise.all([1,2,3].map(()=>join(member.client,existingToken)))
+        assert.equal(atOnce.filter(response=>response.status===200).length,1,'one link is used once');assert.deepEqual(await access(),{role:'viewer',active:true})
+        assert.equal((await member.client.request('/api/workspace/v1/summary',undefined,inWorkspace)).status,200)
+        assert.equal((await member.client.request('/api/workspace/v1/invitations',{email:'no@college.example.test',role:'viewer'},inWorkspace)).status,403,'the role is the invited one')
+        assert.equal((await admin.query("SELECT count(*)::int AS n FROM public.audit_entries WHERE workspace_id=$1 AND action='member.joined' AND details->>'actorId'=$2",[workspace,member.id])).rows[0].n,1)
+        await resetBudgets();await refusedJoin(await join(member.client,existingToken))
+        // An invitation for someone who is already in changes nothing, so nobody can lose or gain a role by accident.
+        const second=await inviteFor(member.email)
+        assert.equal((await (await openLink(member.client,second)).json()).data.member,true)
+        await refusedJoin(await join(member.client,second),409,'ALREADY_MEMBER');assert.deepEqual(await access(),{role:'viewer',active:true})
+        // Removing a person ends every open invitation to them, so an older link is no way back in.
+        assert.equal((await client.request('/api/workspace/v1/team/members',{memberId:member.id,role:'removed'},inWorkspace)).status,200)
+        await refusedJoin(await join(member.client,second));assert.equal((await access()).active,false)
+        assert.equal((await member.client.request('/api/workspace/v1/summary',undefined,inWorkspace)).status,403)
+        // A new invitation after that is a decision to let them back in.
+        await resetBudgets();const again=await inviteFor(member.email);await recent()
+        assert.equal((await join(member.client,again)).status,200);assert.deepEqual(await access(),{role:'viewer',active:true})
+        await admin.query('DELETE FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2',[member.id,workspace])
+        // Lowering a role ends an older invitation with a higher one.
+        await admin.query("INSERT INTO sentinel_identity.memberships(user_id,workspace_id,role) VALUES ($1,$2,'analyst')",[member.id,workspace]);await resetBudgets()
+        const higher=await inviteFor(member.email)
+        assert.equal((await client.request('/api/workspace/v1/team/members',{memberId:member.id,role:'viewer'},inWorkspace)).status,200)
+        await refusedJoin(await join(member.client,higher))
+        // People removed before this version may still have an open invitation. The upgrade ends it, and no other.
+        await admin.query('UPDATE sentinel_identity.memberships SET active=false WHERE user_id=$1 AND workspace_id=$2',[member.id,workspace])
+        const leftOver=await inviteFor(member.email),untouched=await inviteFor('untouched@college.example.test')
+        await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=17');await fixture.setup()
+        const open=async(link:string)=>(await admin.query('SELECT 1 FROM sentinel_identity.signup_invites WHERE token_hash=$1',[createHash('sha256').update(link).digest('hex')])).rowCount
+        assert.equal(await open(leftOver),0);assert.equal(await open(untouched),1)
+        await admin.query('DELETE FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2',[member.id,workspace])
+        // Cancelled, ended, and sent by someone who lost their access.
+        for(const end of ['cancelled','expired','sender removed'] as const){
+          await resetBudgets();await admin.query('TRUNCATE sentinel_identity.workspace_budget');const ending=await inviteFor(member.email);await recent()
+          if(end==='cancelled')assert.equal((await client.request('/api/workspace/v1/team/invitations/cancel',{email:member.email},inWorkspace)).status,200)
+          else if(end==='expired')await admin.query("UPDATE sentinel_identity.signup_invites SET created_at=now()-interval '8 days',expires_at=now()-interval '1 second' WHERE token_hash=$1",[createHash('sha256').update(ending).digest('hex')])
+          else await admin.query("UPDATE sentinel_identity.memberships SET active=false WHERE user_id=$1 AND workspace_id=$2",[id,workspace])
+          await refusedJoin(await openLink(member.client,ending));await refusedJoin(await join(member.client,ending));assert.equal(await access(),undefined,end)
+        }
+        await admin.query("UPDATE sentinel_identity.memberships SET active=true WHERE user_id=$1 AND workspace_id=$2",[id,workspace])
+        await admin.query('DELETE FROM sentinel_identity.signup_invites WHERE email=$1',[member.email])
+        const crossSite=await member.client.request('/api/auth/invitation/accept',{inviteToken:again},{origin:'https://attacker.example'})
+        assert.equal(crossSite.status,403);await resetBudgets()
         const replay=await client.request('/api/auth/sign-up/email',{inviteToken:token,email:'second@college.example.test',name:'Replay attempt',password,turnstileToken:'synthetic-pass'})
         assert.equal(replay.status,400)
       } finally { globalThis.fetch=realFetch }
@@ -822,7 +888,10 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
     await t.test('membership revocation and role downgrade apply to existing cookies',async()=>{
       const client=await signIn('analyst');await admin.query("UPDATE sentinel_identity.memberships SET role='viewer' WHERE user_id=$1",[users.analyst.id])
       assert.equal((await client.request('/api/workspace/v1/cases',{title:'Downgraded'})).status,403)
+      // Neither an invitation to this person nor one they sent may be a way back in.
+      for(const [address,sender] of [[users.analyst.email,users.admin.id],['second-address@example.test',users.analyst.id]])await admin.query("INSERT INTO sentinel_identity.signup_invites(token_hash,email,workspace_id,role,expires_at,issued_by) VALUES ($1,$2,$3,'admin',now()+interval '7 days',$4)",[randomBytes(32).toString('hex'),address,fixture.workspaceId,sender])
       await operator('membership',{email:users.analyst.email,role:'viewer',active:false})
+      assert.equal((await admin.query('SELECT count(*)::int AS n FROM sentinel_identity.signup_invites WHERE redeemed_at IS NULL AND workspace_id=$3 AND (email=$1 OR issued_by=$2)',[users.analyst.email,users.analyst.id,fixture.workspaceId])).rows[0].n,0)
       assert.equal((await client.request('/api/workspace/v1/summary')).status,401)
       const revoked=await signIn('analyst');assert.equal((await revoked.request('/api/workspace/v1/summary')).status,403)
       await assert.rejects(operator('membership',{email:users.admin.email,role:'viewer',active:true}))
