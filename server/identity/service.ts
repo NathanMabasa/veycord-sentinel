@@ -29,12 +29,14 @@ const ENDPOINT_PROCESSES = /^\/endpoints\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 const FINDING_ITEM = /^\/findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const FINDING_STORY = /^\/findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/story$/i
 const BODY_TIMEOUT_MS = 5000
-const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/request-password-reset','/reset-password','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions','/recovery-codes','/authenticator/start','/authenticator/confirm','/delete-account/preview','/delete-account'])
+const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/request-password-reset','/reset-password','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions','/invitation/preview','/invitation/accept','/recovery-codes','/authenticator/start','/authenticator/confirm','/delete-account/preview','/delete-account'])
 export type WorkspaceRole = 'admin' | 'analyst' | 'viewer'
+const INVITATION_INVALID='This invitation does not work for this account. It may have been used or cancelled, it may have ended, or it was sent to another address. If that is another address of yours, sign out, open the link again and sign in with that address. Otherwise, ask the person who invited you for a new one.'
 const CONFIRMATION_INVALID='This confirmation link is invalid or expired. Ask for a new link, or sign in if you already confirmed your email.'
 const CODE_INVALID='That code was not accepted. Use the newest code we sent, in the browser you signed up with. Codes stop working after 15 minutes or five wrong tries. If you already confirmed your email, sign in.'
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const CONTROL_CHARACTERS=/[\u0000-\u001f\u007f]/
+// Text-direction marks are refused too: they can make a name or workspace read as something else on screen.
+const CONTROL_CHARACTERS=/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
 // __Host- needs Secure, so plain-HTTP local development keeps the unprefixed name.
 export function signupCookieName(origin:string){return origin.startsWith('https:')?'__Host-veycord_signup':'veycord_signup'}
 export function signupNonce(request:Request,origin:string){
@@ -243,6 +245,25 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         const gone=Response.json({data:{deleted:true}},{headers:{'Cache-Control':'no-store'}})
         for(const pair of (request.headers.get('cookie')??'').split(';')){const name=pair.split('=')[0].trim();if(/^(?:__Secure-|__Host-)?veycord[._][A-Za-z0-9._-]+$/.test(name))gone.headers.append('Set-Cookie',`${name}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${config.origin.startsWith('https:')?'; Secure':''}`)}
         return gone
+      }
+      if(path==='/invitation/preview'||path==='/invitation/accept'){
+        // For people who already have an account. Signing up with an invitation still never says whether an account exists.
+        const current=await session(request)
+        if(!current?.mfa||!current.verifiedAt)return identityError(401,'SIGN_IN_REQUIRED','Sign in first, then open the invitation again.')
+        const token=body.inviteToken
+        if(typeof token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(token))return identityError(400,'INVITE_INVALID',INVITATION_INVALID)
+        const own=[current.userId,current.sessionId,createHash('sha256').update(token).digest('hex')]
+        if(path==='/invitation/preview'){
+          const found=(await pool.query<{workspace_name:string;invited_by:string|null;role:WorkspaceRole;member:boolean}>('SELECT * FROM sentinel_identity.preview_invitation($1,$2,$3)',own)).rows[0]
+          if(!found)return identityError(400,'INVITE_INVALID',INVITATION_INVALID)
+          // A minute is kept in hand, so a code that counts now still counts when the person presses the button.
+          return Response.json({data:{workspaceName:found.workspace_name,invitedBy:found.invited_by,role:found.role,member:found.member,codeNeeded:Date.now()-current.verifiedAt.getTime()>240000}},{headers:{'Cache-Control':'no-store'}})
+        }
+        const result=(await pool.query<{outcome:string;joined_workspace:string|null}>('SELECT * FROM sentinel_identity.accept_invitation($1,$2,$3)',own)).rows[0]
+        if(result.outcome==='not_recent')return identityError(403,'FRESH_MFA_REQUIRED','Enter a code first. It counts for five minutes.')
+        if(result.outcome==='member')return identityError(409,'ALREADY_MEMBER','You are already in this workspace, so nothing was changed.')
+        await audit('invitation.accepted',current.userId,result.outcome==='joined')
+        return result.outcome==='joined'?Response.json({data:{workspaceId:result.joined_workspace}},{headers:{'Cache-Control':'no-store'}}):identityError(400,'INVITE_INVALID',INVITATION_INVALID)
       }
       if(path==='/recovery-codes'||path==='/authenticator/start'||path==='/authenticator/confirm'){
         const current=await session(request)

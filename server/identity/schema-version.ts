@@ -1,1 +1,1 @@
-export const IDENTITY_SCHEMA_VERSION = 16
+export const IDENTITY_SCHEMA_VERSION = 17

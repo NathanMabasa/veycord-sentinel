@@ -831,6 +831,7 @@ function auditActionLabel(action: AuditEntry["action"]): string {
     case "uptime.removed": return "Website removed from uptime checks";
     case "member.invited": return "Colleague invited";
     case "member.invite_cancelled": return "Invitation cancelled";
+    case "member.joined": return "Colleague joined";
     case "member.changed": return "Member role changed";
     case "member.removed": return "Member removed";
     case "ai.enabled": return "Veycord AI turned on";

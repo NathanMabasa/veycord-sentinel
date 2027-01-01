@@ -53,6 +53,8 @@ async function main(){
             if(data.resetMfa===true){await client.query('DELETE FROM sentinel_identity."twoFactor" WHERE "userId"=$1',[id]);await client.query('UPDATE sentinel_identity."user" SET "twoFactorEnabled"=false WHERE id=$1',[id])}
           } else {
             if(!['admin','analyst','viewer'].includes(data.role??''))throw new Error('Role is invalid')
+            // The lock that inviting and joining take.
+            await client.query('SELECT pg_advisory_xact_lock(728240039, hashtext($1::uuid::text))',[config.workspaceId])
             const existing=(await client.query<{role:string;active:boolean}>('SELECT role,active FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2 FOR UPDATE',[id,config.workspaceId])).rows[0]
             if(!existing)throw new Error('Membership was not found')
             if(existing.role==='admin' && existing.active && (data.role!=='admin'||data.active===false)){
@@ -60,6 +62,10 @@ async function main(){
               if(!others.rowCount)throw new Error('Preserve an active administrator')
             }
             await client.query('UPDATE sentinel_identity.memberships SET role=$1,active=$2 WHERE user_id=$3 AND workspace_id=$4',[data.role,data.active!==false,id,config.workspaceId])
+            // An open invitation to this person, or one they sent to another address of theirs, would otherwise be a way
+            // back in. Invitations from before version 13 do not say who sent them, so they end too.
+            const administrator=data.role==='admin'&&data.active!==false
+            await client.query('DELETE FROM sentinel_identity.signup_invites WHERE workspace_id=$1 AND redeemed_at IS NULL AND (email=$2 OR (NOT $3::boolean AND (issued_by=$4 OR issued_by IS NULL)))',[config.workspaceId,email,administrator,id])
           }
           await client.query('DELETE FROM sentinel_identity.session WHERE "userId"=$1',[id])
           // Pending reset links and two-factor challenges carry the user id as their value. An operator change is
