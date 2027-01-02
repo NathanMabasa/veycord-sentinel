@@ -74,6 +74,9 @@
 }
 .account-toolbar strong { display: block; color: #f4f5f7; font-size: 18px; line-height: 1.5; }
 .account-toolbar span { display: block; color: #a3a9b4; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.account-toolbar label { display: grid; gap: 6px; width: 100%; max-width: 360px; font-size: 14px; font-weight: 600; }
+.account-toolbar select { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid #2b3039; border-radius: 10px; background: #08090c; color: #f4f5f7; font: inherit; font-size: 16px; font-weight: 400; }
+.account-toolbar select:hover { border-color: #3a404b; }
 .account-panel--setup { max-width: 620px; }
 .account-secret { font-family: var(--mono, monospace) !important; }
 .account-recovery {
