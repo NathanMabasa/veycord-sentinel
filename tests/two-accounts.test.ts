@@ -297,6 +297,18 @@ test('two people who sign up separately can never read or change each other\'s d
       assert.equal(fresh.findings, 1, 'filling the workspace does not switch the detection off'); assert.equal(fresh.accepted, 5)
       const covered = (await (await bob.send(attack(400, 880))).json()).data
       assert.deepEqual([covered.accepted, covered.skipped], [0, 20], 'an open finding already tells this story')
+      // Past half full, a script that signs in again and again fills little, and a guessed password is still noticed.
+      const newMinute = () => admin.query('UPDATE public.collector_credentials SET window_start=NULL,request_count=0 WHERE workspace_id=$1', [bob.workspace])
+      await newMinute()
+      await admin.query('UPDATE public.workspaces SET max_events=$2 WHERE id=$1', [bob.workspace, Math.floor(await count() / 0.6)])
+      const signIn = (who: string, name: string, secondsAgo: number, worked: boolean, place = {}) => ({ ...attempt(0), eventId: `${who}-${name}`, timestamp: new Date(Date.now() - secondsAgo * 1000).toISOString(), outcome: worked ? 'success' : 'failure', attributes: { category: 'authentication', action: worked ? 'login_succeeded' : 'login_failed', personCode: who.repeat(32), ...place } })
+      const deliver = async (events: Record<string, unknown>[]) => { const { accepted, skipped, findings } = (await (await bob.send(events)).json()).data; return [accepted, skipped ?? 0, findings] }
+      const many = (length: number, each: (index: number) => Record<string, unknown>) => Array.from({ length }, (_, index) => each(index))
+      assert.deepEqual(await deliver(many(50, index => signIn('a', `again-${index}`, 120 - index, true))), [20, 30, 0])
+      assert.deepEqual(await deliver(many(10, index => signIn('d', `office-${index}`, 120 - index, true, { visitorCode: 'e'.repeat(32) }))), [1, 9, 0])
+      assert.deepEqual(await deliver([signIn('b', 'owner', 3000, true), ...many(5, index => signIn('b', `guess-${index}`, 2000 - index * 350, false)), signIn('b', 'in', 60, true)]), [7, 0, 1])
+      assert.deepEqual(await deliver([...many(30, index => signIn('c', `job-${index}`, 3500 - index, true)), ...many(5, index => signIn('c', `guess-${index}`, 2100 - index * 350, false)), signIn('c', 'in', 50, true), signIn('c', 'in-again', 40, true)]), [26, 11, 1], 'an account that signs in all the time does not hide a guessed password')
+      await newMinute()
       await admin.query('UPDATE public.workspaces SET max_events=$2 WHERE id=$1', [bob.workspace, maximum])
     })
     await t.test('a flood of refused sign-ins never costs an important entry or a new workspace', async () => {
@@ -408,7 +420,7 @@ test('two people who sign up separately can never read or change each other\'s d
       const listening = await new Promise<ReturnType<typeof serve>>(resolve => { const server = serve({ fetch: gateway.fetch, hostname: '127.0.0.1', port: 0 }, () => resolve(server)) })
       const address = `http://127.0.0.1:${(listening.address() as AddressInfo).port}`
       const node = (file: string, settings: string) => (cwd: string) => {
-        const app = `const { reportFailedSignIn } = await import('./${file}'); for (let i = 0; i < 5; i++) reportFailedSignIn(); setTimeout(() => {}, 9000)`
+        const app = `const { reportFailedSignIn, reportSignIn } = await import('./${file}'); for (let i = 0; i < 5; i++) reportFailedSignIn('gale@example.test'); setTimeout(() => reportSignIn('gale@example.test'), 200); setTimeout(() => {}, 9000)`
         return execFile(process.execPath, [`--env-file=${settings}`, '--import', import.meta.resolve('tsx'), '--input-type=module', '-e', app], { cwd, env: { PATH: process.env.PATH } })
       }
       const apps: Record<string, (cwd: string, files: Files) => Promise<{ stderr: string }>> = {
@@ -439,8 +451,8 @@ test('two people who sign up separately can never read or change each other\'s d
         assert.ok(quiet.lastEventAt, 'an app that is quiet for days still counts as connected')
         for (const kind of Object.keys(apps)) {
           assert.ok(health.find(item => item.source === `connect-${kind}`)?.lastReceivedAt, `${kind} shows as connected`)
-          assert.deepEqual(findings.filter(item => item.source === `connect-${kind}`).map(item => item.ruleId), ['VC-008'], `${kind} raises one finding`)
-          assert.equal((await admin.query('SELECT count(*)::int AS n FROM public.events WHERE workspace_id=$1 AND source=$2 AND host=$2', [alice.workspace, `connect-${kind}`])).rows[0].n, 5, `${kind} loses nothing`)
+          assert.deepEqual(findings.filter(item => item.source === `connect-${kind}`).map(item => item.ruleId).sort(), kind === 'other' ? ['VC-008'] : ['VC-008', 'VC-009'], `${kind} notices the guessing${kind === 'other' ? '' : ', and that it worked'}`)
+          assert.equal((await admin.query('SELECT count(*)::int AS n FROM public.events WHERE workspace_id=$1 AND source=$2 AND host=$2', [alice.workspace, `connect-${kind}`])).rows[0].n, kind === 'other' ? 5 : 6, `${kind} loses nothing`)
         }
       } finally {
         await vite.close(); await new Promise(resolve => listening.close(resolve)); await rm(folder, { recursive: true, force: true })

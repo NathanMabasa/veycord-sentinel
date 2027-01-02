@@ -56,7 +56,7 @@ import type { AiClaim, AiFinish, AiOverview, AiStore } from '../ai/desk.js'
 import type { BriefingItem, CaseFacts, FactEvent, FindingFacts } from '../ai/facts.js'
 import { FAILED_SIGN_IN_WINDOW_MINUTES, failedSignInRule } from '../detections.js'
 import { linkKeys } from '../stories.js'
-import { raiseStories, readStory } from './stories.js'
+import { raiseStories, readStory, repeatsSignIn } from './stories.js'
 
 const MAX_BATCH = 200
 const MAX_BATCH_BYTES = 1_048_576
@@ -138,6 +138,8 @@ const CLEANUP_MS = 3_000
 const NO_ROOM_MS = 30_000
 const isFailedSignIn = ({ outcome, attributes }: EventInput) => String(attributes?.category).toLowerCase() === 'authentication' && attributes?.failureCount == null
   && (['failure', 'failed', 'denied'].includes(String(outcome).toLowerCase()) || String(attributes?.action).toLowerCase() === 'login_failed')
+const isSignIn = ({ outcome, attributes }: EventInput) => String(attributes?.category).toLowerCase() === 'authentication'
+  && (['success', 'succeeded', 'allowed'].includes(String(outcome).toLowerCase()) || String(attributes?.action).toLowerCase() === 'login_succeeded')
 /** Must match the index condition in db/migrations/015_failed_sign_ins.sql. The alias is a constant, never input. */
 const failedSignIn = (alias: 'e' | 'p' | 'o') => `lower(${alias}.attributes->>'category') = 'authentication'
   AND (lower(${alias}.outcome) IN ('failure','failed','denied') OR lower(${alias}.attributes->>'action') = 'login_failed')
@@ -658,6 +660,10 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
         continue
       }
       const { person, visitor } = linkKeys(this.workspaceId, input)
+      if (collectorId && fullness >= THIN_SIGN_INS_AT && isSignIn(input) && await repeatsSignIn(client, this.workspaceId, input.source, input.timestamp, person, visitor)) {
+        skipped += 1
+        continue
+      }
       const inserted = await client.query<{ id: string; quota_bytes: string }>(
         `INSERT INTO events (id, workspace_id, event_id, timestamp, event, source, host, event_user, src_ip, severity, outcome, attributes, raw, src_country, person_key, visitor_key, quota_bytes)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16,

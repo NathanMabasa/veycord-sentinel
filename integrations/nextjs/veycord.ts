@@ -1,33 +1,71 @@
 /**
- * Tells Veycord that a sign-in failed. It sends the time, never who tried to sign in. Your key says which app it is.
- * If you run your own Veycord server, it must be from 27 December 2026 or newer.
- * Call it on your server only, and do not make your visitor wait for it. It never throws.
- * It finishes when the event has arrived or two tries have failed. A host that pauses your app between visitors,
- * such as Vercel, must know that: give it to after() or waitUntil(), or the last failed sign-ins can be lost.
- * The first one is sent at once. More that follow within seconds go together in one request, so an attack
- * on your app does not make it send a flood. At most 100 wait in memory, and the oldest make room.
+ * Tells Veycord that a sign-in failed or worked. Your key says which app it is.
+ * Give both functions the same text for the same account, so Veycord can notice a guessed password: the email address
+ * your app has stored for it, or what was typed when no account matches. It never leaves your server, only a one-way code
+ * made with your key does. Without it, failed sign-ins are still counted.
+ * If you run your own Veycord server, it must be from 31 December 2026 or newer.
+ * Call these on your server only, and do not make your visitor wait for them. They never throw.
+ * They finish when the event has arrived or two tries have failed. A host that pauses your app between visitors,
+ * such as Vercel, must know that: give them to after() or waitUntil(), or the last events can be lost.
+ * The first event is sent at once. More that follow within seconds go together in one request, so an attack
+ * on your app does not make it send a flood. At most 100 wait in memory.
  */
 const SECONDS_BETWEEN = 7
 const SECONDS_AFTER_A_PROBLEM = 60
 const MOST_WAITING = 100
+/** As many failures as the highest limit a workspace can set for a finding. */
+const MOST_ALIKE = 25
 const TRIES_TO_STAY_FOR = 2
 const state = { waiting: new Array(), resting: false }
 
-export async function reportFailedSignIn(): Promise<void> {
+export async function reportFailedSignIn(account?: string): Promise<void> {
+  await report({ event: 'A sign-in attempt failed', severity: 'medium', outcome: 'failure' }, 'login_failed', account)
+}
+
+/** Call it when the whole sign-in has worked, after any second step. Without an account it sends nothing. */
+export async function reportSignIn(account: string): Promise<void> {
+  if (typeof account !== 'string' || !account.trim()) return
+  await report({ event: 'A sign-in succeeded', severity: 'low', outcome: 'success' }, 'login_succeeded', account)
+}
+
+async function report(what: { event: string; severity: string; outcome: string }, action: string, account?: string): Promise<void> {
   const { VEYCORD_URL, VEYCORD_KEY } = process.env
   if (!VEYCORD_URL || !VEYCORD_KEY) return
-  const event = {
-    eventId: crypto.randomUUID(),
-    timestamp: new Date().toISOString(),
-    event: 'A sign-in attempt failed',
-    severity: 'medium',
-    outcome: 'failure',
-    attributes: { category: 'authentication', action: 'login_failed' },
+  const timestamp = new Date().toISOString()
+  let person = {}
+  if (typeof account === 'string' && account.trim()) {
+    try { person = { personCode: await codeFor(account, VEYCORD_KEY) } } catch { /* The event still counts without a code. */ }
   }
+  const event = { eventId: crypto.randomUUID(), timestamp, ...what, attributes: { category: 'authentication', action, ...person } }
   const finished = new Promise(done => state.waiting.push({ event, tries: 0, done }))
-  if (state.waiting.length > MOST_WAITING) state.waiting.shift().done()
+  makeRoom()
   if (!state.resting) void send()
   await finished
+}
+
+/** The same account always gives the same code. Only someone who holds your key can test a guess against it. */
+async function codeFor(account: string, secret: string): Promise<string> {
+  const text = new TextEncoder()
+  const key = await crypto.subtle.importKey('raw', text.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const code = await crypto.subtle.sign('HMAC', key, text.encode(account.trim().toLowerCase()))
+  return Array.from(new Uint8Array(code), byte => byte.toString(16).padStart(2, '0')).join('').slice(0, 32)
+}
+
+/**
+ * The newest repeats make room first, then accounts that failed least. Otherwise a flood of made-up names could push out
+ * the failures of the one account that is really being guessed, or the sign-in that worked.
+ */
+function makeRoom(): void {
+  while (state.waiting.length > MOST_WAITING) {
+    const names = state.waiting.map(item => `${item.event.outcome} ${item.event.attributes.personCode}`)
+    const seen = new Map()
+    for (const name of names) seen.set(name, (seen.get(name) ?? 0) + 1)
+    const failures = names.filter(name => name.startsWith('failure'))
+    const fewest = Math.min(...failures.map(name => seen.get(name)))
+    let going = names.findLastIndex(name => seen.get(name) > MOST_ALIKE)
+    if (going < 0) going = names.findIndex(name => name.startsWith('failure') && seen.get(name) === fewest)
+    state.waiting.splice(Math.max(going, 0), 1)[0].done()
+  }
 }
 
 async function send(): Promise<void> {
@@ -68,7 +106,10 @@ async function send(): Promise<void> {
     console.warn('Veycord could not be reached:', error instanceof Error ? error.name : 'unknown error')
   }
   // The same events keep their eventId, so Veycord never counts one twice.
-  if (tryAgain) state.waiting = [...sending, ...state.waiting].slice(-MOST_WAITING)
+  if (tryAgain) {
+    state.waiting = [...sending, ...state.waiting]
+    makeRoom()
+  }
   for (const item of sending) {
     item.tries += 1
     // An event that is still kept goes out later if your app is running then, but nothing stays awake for it.

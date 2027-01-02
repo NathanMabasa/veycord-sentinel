@@ -65,6 +65,28 @@ async function insert(client: Database, workspaceId: string, event: string, rule
   return id
 }
 
+/** Without a visitor, the owner and somebody else look the same, so this many sign-ins an hour are kept. */
+const KEPT_FROM_UNKNOWN = 20
+/**
+ * Whether a sign-in that worked only repeats one of the last hour, by the same account from the same place. The first one
+ * after enough failures for a finding never does, however often the account signs in.
+ */
+export async function repeatsSignIn(client: Database, workspaceId: string, source: string, timestamp: string, person: string | null, visitor: string | null): Promise<boolean> {
+  if (!person) return false
+  const newest = (column: 'person_key' | 'visitor_key', value: string) => `(SELECT x.* FROM events x WHERE x.workspace_id = $1 AND x.${column} = ${value} AND lower(x.attributes->>'category') = 'authentication'
+    AND x.timestamp <= $3::timestamptz AND x.timestamp > $3::timestamptz - make_interval(mins => ${SUSPICIOUS_SIGN_IN_MINUTES}) ORDER BY x.timestamp DESC LIMIT ${LOOK_BACK}) p`
+  const same = `p.source = $2 AND p.visitor_key IS NOT DISTINCT FROM $5 AND ${signedIn('p')}`
+  const result = await client.query<{ repeats: boolean }>(
+    `SELECT COALESCE((known.failures < w.failed_sign_in_threshold AND place.failures < w.failed_sign_in_threshold) OR known.worked > GREATEST(known.failed, place.failed), false)
+         AND known.sign_ins >= CASE WHEN $5::text IS NULL THEN ${KEPT_FROM_UNKNOWN} ELSE 1 END AS repeats
+       FROM workspaces w,
+         (SELECT max(p.timestamp) FILTER (WHERE ${same}) AS worked, count(*) FILTER (WHERE ${same}) AS sign_ins,
+                 max(p.timestamp) FILTER (WHERE ${failed('p')}) AS failed, count(*) FILTER (WHERE ${failed('p')}) AS failures FROM ${newest('person_key', '$4')}) known,
+         (SELECT max(p.timestamp) FILTER (WHERE ${failed('p')}) AS failed, count(*) FILTER (WHERE ${failed('p')}) AS failures FROM ${newest('visitor_key', '$5')}) place
+      WHERE w.id = $1`, [workspaceId, source, timestamp, person, visitor])
+  return result.rows[0]?.repeats === true
+}
+
 /**
  * A sign-in that worked after repeated failures by the same account or visitor. An open finding covers the same account
  * and visitor for half a day, but not the same account from somewhere else or from an unknown place: that can be someone other than its owner. Failures from before the last finding do not count again, so resolving one does not bring it back. A
