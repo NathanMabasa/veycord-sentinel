@@ -300,9 +300,8 @@ test('two people who sign up separately can never read or change each other\'s d
       // Past half full, a script that signs in again and again fills little, and a guessed password is still noticed.
       const newMinute = () => admin.query('UPDATE public.collector_credentials SET window_start=NULL,request_count=0 WHERE workspace_id=$1', [bob.workspace])
       await newMinute()
-      await admin.query('UPDATE public.workspaces SET max_events=$2 WHERE id=$1', [bob.workspace, Math.floor(await count() / 0.6)])
       const signIn = (who: string, name: string, secondsAgo: number, worked: boolean, place = {}) => ({ ...attempt(0), eventId: `${who}-${name}`, timestamp: new Date(Date.now() - secondsAgo * 1000).toISOString(), outcome: worked ? 'success' : 'failure', attributes: { category: 'authentication', action: worked ? 'login_succeeded' : 'login_failed', personCode: who.repeat(32), ...place } })
-      const deliver = async (events: Record<string, unknown>[]) => { const { accepted, skipped, findings } = (await (await bob.send(events)).json()).data; return [accepted, skipped ?? 0, findings] }
+      const deliver = async (events: Record<string, unknown>[]) => { await admin.query('UPDATE public.workspaces SET max_events=$2 WHERE id=$1', [bob.workspace, Math.floor(await count() / 0.55)]); const reply = await bob.send(events), text = await reply.text(); assert.equal(reply.status, 202, text); const { accepted, skipped, findings } = JSON.parse(text).data; return [accepted, skipped ?? 0, findings] }
       const many = (length: number, each: (index: number) => Record<string, unknown>) => Array.from({ length }, (_, index) => each(index))
       assert.deepEqual(await deliver(many(50, index => signIn('a', `again-${index}`, 120 - index, true))), [20, 30, 0])
       assert.deepEqual(await deliver(many(10, index => signIn('d', `office-${index}`, 120 - index, true, { visitorCode: 'e'.repeat(32) }))), [1, 9, 0])
