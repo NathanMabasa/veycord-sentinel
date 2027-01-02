@@ -14,7 +14,7 @@ import { createAiDesk } from './ai/desk.js'
 import { createConnectionWatch, createFindingMailer, createLevelNotice } from './finding-alerts.js'
 import { createWeeklyMailer } from './weekly-email.js'
 import { createLiveSignals } from './live.js'
-import { checkerUrl, createCheckerClient, createUptimeSchedule, operatorAlerts } from './uptime/schedule.js'
+import { checkerUrl, createCheckerClient, createUptimeSchedule, operatorAlerts, reportTrouble } from './uptime/schedule.js'
 import { geoLookupFromEnvironment } from './geo/country-lookup.js'
 
 export type ServerEnvironment = Record<string,string | undefined>
@@ -78,7 +78,7 @@ export function createGateway(env: ServerEnvironment = process.env) {
         c.set('workspaceId', authorization.workspaceId)
         c.set('userId', authorization.userId)
         await dataStore.runInWorkspace(authorization.workspaceId, async()=>dataStore.runAsActor(authorization.userId, async()=>{await next()}))
-      } catch { return identityError(503,'WORKSPACE_UNAVAILABLE','The private workspace is temporarily unavailable') }
+      } catch { reportTrouble('workspace.unavailable'); return identityError(503,'WORKSPACE_UNAVAILABLE','The private workspace is temporarily unavailable') }
     },team:{list:async request=>(await getIdentity()).listTeam(request),cancelInvitation:async(request,email)=>(await getIdentity()).cancelInvitation(request,email),changeMember:async(request,id,role)=>(await getIdentity()).changeMember(request,id,role)},issueInvitation:async(request,input)=> (await getIdentity()).issueInvitation(request,input),manageCollector:async request=>(await getIdentity()).authorizeFreshWorkspaceAdmin(request),collectorEnabled:env.SENTINEL_COLLECTOR_ENABLED==='true',endpoints:{store:dataStore,enabled:env.SENTINEL_ENDPOINTS_ENABLED==='true'},uptime:{store:dataStore,check:checkWebsite,emailAlerts:Boolean(identity.email)},findingAlerts:{store:dataStore,emailAlerts:Boolean(identity.email),tellReduced:createLevelNotice(async(workspaceId,message)=>(await getIdentity()).emailFindingMessage(workspaceId,message),operatorAlerts())},live,ai:{store:dataStore,desk:aiConnection?createAiDesk(dataStore,createAiClient(aiConnection)):null},geoConfigured:geo.configured,signInOrigins:async request=>(await getIdentity()).authFailureOrigins(request),consumeBudget:async(kind,c)=>{
       const consume=c.get('workspaceBudget') as BudgetConsumer | undefined
       if(!consume)throw new Error('Verified workspace budget missing')
@@ -96,15 +96,15 @@ export function createGateway(env: ServerEnvironment = process.env) {
       }
       if (path === '/api/session/v1' || path === '/api/auth' || path.startsWith('/api/auth/')) {
         if (!identity) return identityError(503,'AUTH_DISABLED','Account sign-in is not configured on this installation')
-        try { return await (await getIdentity()).handle(request) } catch { return identityError(503,'AUTH_UNAVAILABLE','Authentication is temporarily unavailable') }
+        try { return await (await getIdentity()).handle(request) } catch { reportTrouble('identity.unavailable'); return identityError(503,'AUTH_UNAVAILABLE','Authentication is temporarily unavailable') }
       }
       if (path === '/api/feedback/v1/bug-reports') {
         if (!identity) return identityError(503,'AUTH_DISABLED','Account sign-in is not configured on this installation')
-        try { return await (await getIdentity()).submitBugReport(request) } catch { return identityError(503,'FEEDBACK_UNAVAILABLE','Bug reporting is temporarily unavailable') }
+        try { return await (await getIdentity()).submitBugReport(request) } catch { reportTrouble('identity.unavailable'); return identityError(503,'FEEDBACK_UNAVAILABLE','Bug reporting is temporarily unavailable') }
       }
       if (path === '/api/installation/v1/bug-reports') {
         if (!identity?.installationOwnerId) return identityError(404,'NOT_FOUND','Installation administration is unavailable')
-        try { return await (await getIdentity()).listBugReports(request) } catch { return identityError(503,'INSTALLATION_UNAVAILABLE','Installation administration is temporarily unavailable') }
+        try { return await (await getIdentity()).listBugReports(request) } catch { reportTrouble('identity.unavailable'); return identityError(503,'INSTALLATION_UNAVAILABLE','Installation administration is temporarily unavailable') }
       }
       if (path === '/api/workspace/v1' || path.startsWith('/api/workspace/v1/')) {
         if (!workspaceApp) return identityError(503,'AUTH_DISABLED','Account sign-in is not configured on this installation')

@@ -17,9 +17,8 @@ test('administrators get one summary a week, on Monday morning, about their own 
   const plain = new URL(env.DATABASE_URL); plain.search = ''
   const appRole = new Pool({ connectionString: plain.toString(), ssl: false, max: 1 })
   t.after(async () => { await Promise.all([store.close(), appRole.end()]); await fixture.close() })
-  const columns = 'workspace_key uuid, week date, kept bigint, high integer, medium integer, low integer, unresolved integer, most jsonb, stopped jsonb, fullness float8'
   /** Lets the application ask as if it were another moment. */
-  const clock = (now: number) => admin.query(`CREATE OR REPLACE FUNCTION public.claim_weekly_email() RETURNS TABLE(${columns}) LANGUAGE sql SECURITY DEFINER
+  const clock = (now: number) => admin.query(`CREATE OR REPLACE FUNCTION public.claim_weekly_email() RETURNS TABLE(workspace_key uuid, week date) LANGUAGE sql SECURITY DEFINER
     SET search_path=pg_catalog,public,pg_temp AS $$ SELECT * FROM public.claim_weekly_email_at('${date(now).toISOString()}') $$`)
   const claim = async (now: number) => { await clock(now); return store.claimWeeklyEmail() }
   const clear = () => admin.query('UPDATE workspaces SET weekly_email=false')
@@ -60,6 +59,19 @@ test('administrators get one summary a week, on Monday morning, about their own 
     await clear()
   })
 
+  await t.test('a workspace whose figures cannot be counted does not hold up the others', async () => {
+    const first = await workspace(), second = await workspace(); await clock(MONDAY)
+    const [broken, working] = [first.id, second.id].sort()
+    await admin.query('ALTER FUNCTION public.weekly_email_summary(uuid,date) RENAME TO weekly_email_summary_real')
+    await admin.query(`CREATE FUNCTION public.weekly_email_summary(p uuid, w date) RETURNS TABLE(kept bigint, high integer, medium integer, low integer, unresolved integer, most jsonb, stopped jsonb, fullness float8, refused boolean)
+      LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN IF p = '${broken}' THEN RAISE EXCEPTION 'too slow'; END IF; RETURN QUERY SELECT * FROM public.weekly_email_summary_real(p, w); END $$`)
+    await assert.rejects(store.claimWeeklyEmail())
+    assert.equal((await store.claimWeeklyEmail())?.workspaceId, working)
+    await admin.query('DROP FUNCTION public.weekly_email_summary(uuid,date)')
+    await admin.query('ALTER FUNCTION public.weekly_email_summary_real(uuid,date) RENAME TO weekly_email_summary')
+    await clear()
+  })
+
   await t.test('only a workspace with an app that was in use gets one', async () => {
     await admin.query("INSERT INTO workspaces(id,name) VALUES (gen_random_uuid(),'Empty')")
     await workspace({ contact: MONDAY - 31 * DAY, made: MONDAY - 40 * DAY }); await workspace({ made: MONDAY + HOUR, contact: MONDAY + 2 * HOUR })
@@ -79,10 +91,20 @@ test('administrators get one summary a week, on Monday morning, about their own 
     await finding(MONDAY - 7 * DAY - 1000, 'high'); await finding(MONDAY + 1000, 'high')
     const summary = (await claim(MONDAY + HOUR))!
     assert.deepEqual([summary.events, summary.high, summary.medium, summary.low, summary.open, summary.stopped], [5, 1, 3, 1, 4, []])
+    assert.equal(summary.refused, false)
     assert.deepEqual(summary.most, [{ name: 'Failed sign-ins', source: 'shop', count: 3 }, { name: 'Guessed password', source: 'shop', count: 1 }, { name: 'Small', source: 'blog', count: 1 }])
     assert.ok(summary.fullness > 0 && summary.fullness < 0.001)
     assert.doesNotMatch(JSON.stringify(summary), /secret/)
     await clear()
+  })
+
+  await t.test('it says when events were refused that week, not before it', async () => {
+    for (const [at, expected] of [[MONDAY - 8 * DAY, false], [MONDAY - DAY, true]] as const) {
+      const { id } = await workspace()
+      await admin.query('UPDATE workspaces SET storage_refused_at=$2 WHERE id=$1', [id, date(at)])
+      assert.equal((await claim(MONDAY))?.refused, expected)
+      await clear()
+    }
   })
 
   await t.test('it names the apps that are still silent, not those that came back or were cancelled', async () => {
@@ -111,6 +133,11 @@ test('administrators get one summary a week, on Monday morning, about their own 
     const log = await admin.query("SELECT details FROM audit_entries WHERE workspace_id=$1 AND action='limits.updated'", [mine.id])
     assert.deepEqual(log.rows.map(row => row.details), [{ weeklyEmail: false, actorId: 'owner' }], 'once, because the second time changed nothing')
     assert.deepEqual([(await claim(MONDAY))?.workspaceId, await claim(MONDAY)], [other.id, null])
+    for (let times = 0; times < 4; times++) assert.deepEqual([await set('owner', true), await set('owner', false)], [true, true])
+    assert.deepEqual([await set('owner', true), await set('owner', false)], [true, false], 'five times a day, because each one emails the other administrators')
+    await admin.query("DELETE FROM audit_entries WHERE workspace_id=$1 AND details->>'weeklyEmail'='true'", [mine.id])
+    await admin.query("UPDATE audit_entries SET occurred_at=now()-interval '2 days' WHERE workspace_id=$1", [mine.id])
+    assert.equal(await set('owner', false), true, 'again the next day')
     await admin.query('UPDATE workspaces SET max_audit_entries=1 WHERE id=$1', [mine.id])
     assert.deepEqual([await set('owner', true), await set('owner', false)], [true, false], 'never off without a record')
     await clear()
@@ -118,6 +145,8 @@ test('administrators get one summary a week, on Monday morning, about their own 
 
   await t.test('the application login cannot choose the moment or write the setting itself', async () => {
     await assert.rejects(appRole.query('SELECT * FROM public.claim_weekly_email_at(now())'), /permission denied/)
+    const { id } = await workspace()
+    assert.equal((await appRole.query("SELECT * FROM public.weekly_email_summary($1,'2027-01-04')", [id])).rowCount, 0, 'figures only for a summary that is being sent')
     await assert.rejects(appRole.query('UPDATE workspaces SET weekly_email=false'), /permission denied/)
   })
 })

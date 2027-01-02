@@ -90,8 +90,9 @@ A new key starts the wait for a quiet app again. Contact means that the app used
 On Monday from 07:00 South African time, administrators get one email about the seven days before: how many findings there were and how many are still open, the three most frequent, the apps that stopped sending, how many events were kept and how full the workspace is. It also comes after a calm week, which shows that Veycord still receives something. It contains no event text, addresses or account names.
 
 - Only a workspace with an app that was connected before that Monday morning and used its key within 30 days gets it. When every app has been silent for longer, it stops.
-- An email that cannot be delivered is tried three times. A server that is off for all of Monday skips that week.
-- An administrator can turn it off in Settings. That is recorded in the activity log, and is separate from the setting for findings.
+- An email that cannot be delivered is tried again after an hour and after another four. A server that is off from Monday 07:00 until Tuesday 07:00 skips that week.
+- It says so when events were refused because there was no space, since nothing checked those.
+- An administrator can turn it off in Settings, at most five times in 24 hours. The other administrators get an email about that, and it is recorded in the activity log, and is separate from the setting for findings.
 
 ## Evidence and remaining work
 

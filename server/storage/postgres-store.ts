@@ -1373,9 +1373,13 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
   }
   async claimWeeklyEmail(): Promise<WeeklyEmail | null> {
     // As text, because a date without a time would be read in the time zone of this server.
-    const row = await this.withWorkspace(async client => (await client.query<{ workspace_key: string; week: string; kept: string; high: number; medium: number; low: number; unresolved: number; most: WeeklyEmail['most']; stopped: string[]; fullness: number }>(
-      'SELECT workspace_key, week::text AS week, kept, high, medium, low, unresolved, most, stopped, fullness FROM public.claim_weekly_email()')).rows[0])
-    return row ? { workspaceId: row.workspace_key, week: row.week, events: Number(row.kept), high: row.high, medium: row.medium, low: row.low, open: row.unresolved, most: row.most, stopped: row.stopped, fullness: row.fullness } : null
+    const due = await this.withWorkspace(async client => (await client.query<{ workspace_key: string; week: string }>('SELECT workspace_key, week::text AS week FROM public.claim_weekly_email()')).rows[0])
+    if (!due) return null
+    // A transaction of its own: when this fails, the try stays used and the next round goes on with another workspace.
+    const row = await this.withWorkspace(async client => (await client.query<{ kept: string; high: number; medium: number; low: number; unresolved: number; most: WeeklyEmail['most']; stopped: string[]; fullness: number; refused: boolean }>(
+      'SELECT kept, high, medium, low, unresolved, most, stopped, fullness, refused FROM public.weekly_email_summary($1,$2)', [due.workspace_key, due.week])).rows[0])
+    if (!row) throw new StorageOperationError()
+    return { workspaceId: due.workspace_key, week: due.week, events: Number(row.kept), high: row.high, medium: row.medium, low: row.low, open: row.unresolved, most: row.most, stopped: row.stopped, fullness: row.fullness, refused: row.refused }
   }
   async finishWeeklyEmail(workspaceId: string, sent: number): Promise<void> {
     await this.withWorkspace(client => client.query('SELECT public.finish_weekly_email($1,$2)', [workspaceId, sent]))

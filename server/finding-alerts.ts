@@ -1,5 +1,6 @@
 import type { ConnectionWatchStore, FindingAlertSchedule, FindingEmail, FindingEmailLevel } from './data-model.js'
 import { getFindingGuidance } from './finding-guidance.js'
+import { weeklyOffMessage } from './weekly-email.js'
 
 const TICK_MS = 5_000
 const BATCH = 10
@@ -64,8 +65,8 @@ export function levelMessage(level: FindingEmailLevel): FindingMessage {
 }
 /** Emails every administrator about each reduction. The database refuses a sixth in 24 hours, so none happens unannounced and nobody is flooded. */
 export function createLevelNotice(send: (workspaceId: string, message: FindingMessage) => Promise<{ sent: number; failed: number }>, alert: (event: string) => void = () => {}) {
-  return (workspaceId: string, level: FindingEmailLevel) => {
-    void send(workspaceId, levelMessage(level)).then(({ sent, failed }) => { if (!sent || failed) alert('findings.notice_failed') }, () => { alert('findings.notice_failed') })
+  return (workspaceId: string, change: FindingEmailLevel | 'weekly-off') => {
+    void send(workspaceId, change === 'weekly-off' ? weeklyOffMessage() : levelMessage(change)).then(({ sent, failed }) => { if (!sent || failed) alert('findings.notice_failed') }, () => { alert('findings.notice_failed') })
   }
 }
 

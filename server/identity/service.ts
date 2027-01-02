@@ -19,6 +19,7 @@ import type { FindingEmail, UptimeEmail, WeeklyEmail } from '../data-model.js'
 import { findingMessage, type FindingMessage } from '../finding-alerts.js'
 import { weeklyMessage } from '../weekly-email.js'
 import { uptimeMessage } from '../uptime/message.js'
+import { reportTrouble } from '../uptime/schedule.js'
 import { isEmail, isPlainEmail, ValidationError } from '../private-validation.js'
 import { BodyLimitError, BodyTimeoutError, readBoundedJson } from '../receiver-guard.js'
 
@@ -517,7 +518,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
       // Opaque cookies handle sessions. Never send the raw library token to the browser JSON client.
       delete data.token; delete data.session; delete data.user
       return new Response(JSON.stringify(data),{status:result.status,headers:responseHeaders})
-    } catch {return identityError(503,'AUTH_UNAVAILABLE','Authentication is temporarily unavailable. Contact your operator.')}
+    } catch {reportTrouble('identity.request_failed');return identityError(503,'AUTH_UNAVAILABLE','Authentication is temporarily unavailable. Contact your operator.')}
   }
   async function authorizeMember(request: Request) {
     const url = new URL(request.url)

@@ -7,6 +7,7 @@ import { evaluateIngestBatch } from './web-detections.js'
 import { MAX_BATCH_EVENTS, MAX_BODY_BYTES, ValidationError, eventBatchProblem, isRecord, parseEventBatch } from './private-validation.js'
 import { StoreInputError, CollectorSourceError, StoreQuotaError } from './storage/postgres-store.js'
 import { KevCatalog } from './kev-catalog.js'
+import { reportTrouble } from './uptime/schedule.js'
 import type { KevState } from './kev-catalog.js'
 import { OsvReportError, parseOsvScan } from './osv-scan.js'
 import { BodyLimitError, BodyTimeoutError, FAILURE_WINDOW_MS, SLOTS_FULL, createFailedTokenGuard, createSlots, readBoundedJson, withSlot, type Patience } from './receiver-guard.js'
@@ -194,6 +195,7 @@ export function createCollectorApi(store: CollectorStore, kevCatalog: Pick<KevCa
     if (error instanceof ValidationError || error instanceof StoreInputError) return c.json({ error: { code: 'INVALID_ARGUMENT', message: 'Request could not be validated' } }, 400)
     if (error instanceof OsvReportError) return c.json({ error: { code: 'INVALID_OSV_REPORT', message: 'OSV-Scanner report could not be validated' } }, 400)
     if (error instanceof StoreQuotaError) return c.json({ error: { code: 'QUOTA_EXCEEDED', message: error.message } }, 409)
+    reportTrouble('collector.request_failed')
     return c.json({ error: { code: 'SERVICE_UNAVAILABLE', message: 'Collector receiver is temporarily unavailable' } }, 503)
   })
   return app

@@ -144,7 +144,7 @@ export interface FindingAlertSchedule {
   finishFindingEmail(email: FindingEmail, sent: number): Promise<void>
 }
 /** `week` is the Monday it is sent on, about the seven days before. `most` holds at most three, the most frequent first. */
-export type WeeklyEmail = { workspaceId: string; week: string; events: number; high: number; medium: number; low: number; open: number; most: { name: string; source: string; count: number }[]; stopped: string[]; /** 1 is full. */ fullness: number }
+export type WeeklyEmail = { workspaceId: string; week: string; events: number; high: number; medium: number; low: number; open: number; most: { name: string; source: string; count: number }[]; stopped: string[]; /** 1 is full. */ fullness: number; /** Some events found no space that week, so nothing checked them. */ refused: boolean }
 /** Also across workspaces, and also only for the server's own schedule. */
 export interface WeeklyEmailSchedule {
   claimWeeklyEmail(): Promise<WeeklyEmail | null>

@@ -109,3 +109,6 @@ export function operatorAlerts(write: (line: string) => void = line => { process
     write(`${JSON.stringify({ level: 'alert', event, at: new Date().toISOString() })}\n`)
   }
 }
+
+/** For a request that failed because of us. Says which part and nothing about the request. */
+export const reportTrouble = operatorAlerts()

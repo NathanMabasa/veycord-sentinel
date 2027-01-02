@@ -20,6 +20,7 @@ import {
   CaseConflictError,
 } from "./storage/postgres-store.js";
 import { listRuleCatalog } from "./detections.js";
+import { reportTrouble } from "./uptime/schedule.js";
 import { combineAttackOrigins, type CountryCount } from "./attack-origins.js";
 import { evaluateIngestBatch } from "./web-detections.js";
 import {
@@ -129,7 +130,7 @@ export function createPrivateApi({
   /** Without a desk, AI is not connected on this installation and nothing can be sent anywhere. */
   ai?: { store: Pick<AiStore, 'aiOverview' | 'setAiEnabled'>; desk: AiDesk | null }
   uptime?: { store: UptimeStore; check: ((url: string, trial: boolean, workspaceId?: string) => Promise<CheckResult | null>) | null; emailAlerts: boolean }
-  findingAlerts?: { store: FindingAlertStore; emailAlerts: boolean; tellReduced?: (workspaceId: string, level: FindingEmailLevel) => void }
+  findingAlerts?: { store: FindingAlertStore; emailAlerts: boolean; tellReduced?: (workspaceId: string, change: FindingEmailLevel | 'weekly-off') => void }
   live?: LiveSignals
   /** Refused sign-in attempts by country for the request's verified workspace (or installation, for the owner). */
   signInOrigins?: (request: Request) => Promise<{ scope: 'workspace'; countries: { country: string; failures: number }[] }>
@@ -265,6 +266,7 @@ export function createPrivateApi({
       if (error instanceof StoreNotFoundError) return errorResponse(c, 404, "NOT_FOUND", "Record not found");
       if (error instanceof StoreQuotaError) return errorResponse(c, 409, "QUOTA_EXCEEDED", "A configured workspace storage limit has been reached");
       if (error instanceof CaseConflictError) return errorResponse(c, 409, "CASE_CONFLICT", "This case changed since you loaded it. Refresh the case before saving again.");
+      reportTrouble("workspace.storage_failed");
       return errorResponse(
         c,
         503,
@@ -560,9 +562,12 @@ export function createPrivateApi({
       const body = await parseJson(c)
       if (isRecord(body) && Object.keys(body).join() === 'weekly' && typeof body.weekly === 'boolean') {
         const weekly = body.weekly
+        const before = await withStore(c, () => findingAlerts.store.findingAlerts())
+        if (before instanceof Response) return before
         const saved = await withStore(c, () => findingAlerts.store.setWeeklyEmail(weekly))
         if (saved instanceof Response) return saved
-        return saved ? c.json({ data: { weekly } }) : errorResponse(c, 409, 'NOT_CHANGED', 'The setting was not changed. An administrator can change it while the activity log has room.')
+        if (saved && before.weekly && !weekly) findingAlerts.tellReduced?.(c.get('workspaceId') ?? '', 'weekly-off')
+        return saved ? c.json({ data: { weekly } }) : errorResponse(c, 409, 'NOT_CHANGED', 'The setting was not changed. An administrator can turn it off five times in 24 hours, while the activity log has room.')
       }
       if (!isRecord(body) || Object.keys(body).join() !== 'level' || !['medium', 'high', 'off'].includes(body.level as string)) throw new ValidationError()
       const level = body.level as FindingEmailLevel
@@ -819,6 +824,7 @@ export function createPrivateApi({
       );
     if (status === 401)
       return errorResponse(c, 401, "UNAUTHORIZED", "Authentication required");
+    reportTrouble("workspace.request_failed");
     return errorResponse(
       c,
       500,
