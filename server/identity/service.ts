@@ -29,7 +29,7 @@ const ENDPOINT_PROCESSES = /^\/endpoints\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 const FINDING_ITEM = /^\/findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const FINDING_STORY = /^\/findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/story$/i
 const BODY_TIMEOUT_MS = 5000
-const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/request-password-reset','/reset-password','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions','/invitation/preview','/invitation/accept','/recovery-codes','/authenticator/start','/authenticator/confirm','/delete-account/preview','/delete-account'])
+const AUTH_POST = new Set(['/sign-in/email','/sign-up/email','/send-verification-email','/confirm-email','/request-password-reset','/reset-password','/sign-out','/two-factor/enable','/two-factor/verify-totp','/two-factor/verify-backup-code','/change-password','/revoke-other-sessions','/invitation/preview','/invitation/accept','/workspace/leave','/recovery-codes','/authenticator/start','/authenticator/confirm','/delete-account/preview','/delete-account'])
 export type WorkspaceRole = 'admin' | 'analyst' | 'viewer'
 const INVITATION_INVALID='This invitation does not work for this account. It may have been used or cancelled, it may have ended, or it was sent to another address. If that is another address of yours, sign out, open the link again and sign in with that address. Otherwise, ask the person who invited you for a new one.'
 const CONFIRMATION_INVALID='This confirmation link is invalid or expired. Ask for a new link, or sign in if you already confirmed your email.'
@@ -264,6 +264,19 @@ export async function createIdentityService(config: IdentityConfig, options: { c
         if(result.outcome==='member')return identityError(409,'ALREADY_MEMBER','You are already in this workspace, so nothing was changed.')
         await audit('invitation.accepted',current.userId,result.outcome==='joined')
         return result.outcome==='joined'?Response.json({data:{workspaceId:result.joined_workspace}},{headers:{'Cache-Control':'no-store'}}):identityError(400,'INVITE_INVALID',INVITATION_INVALID)
+      }
+      if(path==='/workspace/leave'){
+        const current=await session(request)
+        if(!current?.mfa)return identityError(401,'SIGN_IN_REQUIRED','Sign in first.')
+        const target=body.workspaceId
+        if(typeof target!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target))return identityError(400,'WORKSPACE_INVALID','Choose a workspace.')
+        const {outcome}=(await pool.query<{outcome:string}>('SELECT sentinel_identity.leave_workspace($1,$2,$3) AS outcome',[current.userId,current.sessionId,target])).rows[0]
+        if(outcome==='not_recent')return identityError(403,'FRESH_MFA_REQUIRED','Enter a code first. It counts for five minutes.')
+        if(outcome==='not_member')return identityError(404,'NOT_A_MEMBER','You are not in this workspace.')
+        if(outcome==='only_person')return identityError(409,'ONLY_PERSON','You are the only person in this workspace, so nobody could reach it after you. Invite someone first. Deleting your account removes this workspace too, but also takes you out of any others.')
+        if(outcome!=='left')return identityError(409,'ONLY_ADMINISTRATOR','You are the only administrator. Make someone else an administrator under Team first.')
+        await audit('workspace.left',current.userId,true)
+        return Response.json({data:{left:true}},{headers:{'Cache-Control':'no-store'}})
       }
       if(path==='/recovery-codes'||path==='/authenticator/start'||path==='/authenticator/confirm'){
         const current=await session(request)
@@ -569,7 +582,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
     const current = await session(request)
     if (!current?.mfa || current.role !== 'admin' || !current.workspaceId) return null
     const members = (await pool.query<{ id: string; name: string; email: string; role: WorkspaceRole | 'removed' }>(`SELECT u.id,u.name,u.email,CASE WHEN m.active THEN m.role ELSE 'removed' END AS role FROM sentinel_identity.memberships m JOIN sentinel_identity."user" u ON u.id=m.user_id
-      WHERE m.workspace_id=$1 ORDER BY m.active DESC,u.name,u.id LIMIT 200`, [current.workspaceId])).rows
+      WHERE m.workspace_id=$1 AND m.left_at IS NULL ORDER BY m.active DESC,u.name,u.id LIMIT 200`, [current.workspaceId])).rows
     const invitations = (await pool.query<{ invited_email: string; invited_role: WorkspaceRole; invite_expires: Date }>('SELECT * FROM sentinel_identity.list_workspace_invites($1,$2)', [current.userId, current.workspaceId])).rows
     return { members: members.map(member => ({ ...member, you: member.id === current.userId })), invitations: invitations.map(item => ({ email: item.invited_email, role: item.invited_role, expiresAt: item.invite_expires.toISOString() })) }
   }

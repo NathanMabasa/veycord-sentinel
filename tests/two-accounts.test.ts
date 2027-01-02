@@ -230,6 +230,37 @@ test('two people who sign up separately can never read or change each other\'s d
       await admin.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now() WHERE "userId"=$1', [alice.ids.person])
       await admin.query('DELETE FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2', [bob.ids.person, alice.workspace])
     })
+    await t.test('people can leave, and never leave a workspace without an administrator', async () => {
+      await resetBudgets()
+      const leave = async (person: Person, workspaceId: unknown) => { const reply = await person.request('/api/auth/workspace/leave', { workspaceId }); return [reply.status, (await reply.json()).error?.code] }
+      const join = (person: Person, role: string) => admin.query('INSERT INTO sentinel_identity.memberships(user_id,workspace_id,role) VALUES($1,$2,$3) ON CONFLICT(user_id,workspace_id) DO UPDATE SET role=$3,active=true,left_at=NULL', [person.ids.person, alice.workspace, role])
+      const people = async () => (await admin.query('SELECT user_id FROM sentinel_identity.memberships WHERE workspace_id=$1 AND active', [alice.workspace])).rows.map(row => row.user_id)
+      assert.deepEqual(await leave(bob, alice.workspace), [404, 'NOT_A_MEMBER'], 'nobody leaves for someone else')
+      assert.deepEqual(await leave(bob, 'not-a-workspace'), [400, 'WORKSPACE_INVALID'])
+      assert.deepEqual(await leave(alice, alice.workspace), [409, 'ONLY_PERSON'])
+      await join(bob, 'viewer')
+      assert.deepEqual(await leave(alice, alice.workspace), [409, 'ONLY_ADMINISTRATOR'])
+      await admin.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now()-interval \'6 minutes\' WHERE "userId"=$1', [bob.ids.person])
+      assert.deepEqual(await leave(bob, alice.workspace), [403, 'FRESH_MFA_REQUIRED'])
+      await admin.query('UPDATE sentinel_identity.session SET "mfaVerifiedAt"=now() WHERE "userId"=$1', [bob.ids.person])
+      const address = (await admin.query('SELECT email FROM sentinel_identity."user" WHERE id=$1', [bob.ids.person])).rows[0].email
+      await admin.query("INSERT INTO sentinel_identity.signup_invites(token_hash,email,workspace_id,role,expires_at,issued_by) VALUES(repeat('a',64),$1,$3,'admin',now()+interval '1 day',$4),(repeat('b',64),'friend@strangers.example.test',$3,'viewer',now()+interval '1 day',$2),(repeat('c',64),'other@strangers.example.test',$3,'viewer',now()+interval '1 day',$4)", [address, bob.ids.person, alice.workspace, alice.ids.person])
+      assert.deepEqual(await leave(bob, alice.workspace), [200, undefined])
+      const invited = (await admin.query('DELETE FROM sentinel_identity.signup_invites WHERE workspace_id=$1 AND redeemed_at IS NULL RETURNING left(token_hash,1) AS name', [alice.workspace])).rows.map(row => row.name)
+      assert.deepEqual(invited, ['c'], 'invitations to and from the person end, and others stay')
+      assert.notEqual((await alice.request('/api/workspace/v1/team/members', { memberId: bob.ids.person, role: 'viewer' })).status, 200, 'an administrator cannot bring them back')
+      await assert.rejects(admin.query('UPDATE sentinel_identity.memberships SET active=true WHERE user_id=$1 AND workspace_id=$2', [bob.ids.person, alice.workspace]), /memberships_left_check/)
+      assert.ok((await admin.query('SELECT left_at FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2', [bob.ids.person, alice.workspace])).rows[0].left_at, 'deleting the account later still finds this workspace')
+      assert.equal((await bob.request('/api/workspace/v1/events', undefined, 'GET', alice.workspace)).status, 403)
+      assert.ok(!JSON.stringify((await (await alice.request('/api/workspace/v1/team')).json()).data.members).includes(bob.ids.person), 'nobody can switch their access on again')
+      assert.ok(JSON.stringify((await (await alice.request('/api/workspace/v1/audit')).json()).data).includes('member.left'))
+      // Two administrators who leave in the same moment: one goes and the other stays.
+      await join(bob, 'admin'); await resetBudgets()
+      const both = await Promise.all([leave(alice, alice.workspace), leave(bob, alice.workspace)])
+      assert.deepEqual(both.map(reply => reply[0]).sort(), [200, 409])
+      assert.equal((await people()).length, 1)
+      await admin.query('DELETE FROM sentinel_identity.memberships WHERE workspace_id=$1', [alice.workspace]); await join(alice, 'admin')
+    })
     await t.test('one key cannot use up the room of the other apps', async () => {
       await resetBudgets()
       const second = (await (await bob.request('/api/workspace/v1/sources', { source: 'blog', ttlHours: 24 })).json()).data.token
