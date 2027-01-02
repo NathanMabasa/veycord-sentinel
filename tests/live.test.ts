@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { DataStore, FindingAlertStore, FindingEmail } from '../server/data-model.js'
 import { createConnectionWatch, createFindingMailer, createLevelNotice, findingMessage } from '../server/finding-alerts.js'
+import { createWeeklyMailer, weeklyMessage } from '../server/weekly-email.js'
 import { createVerificationMailer } from '../server/identity/email.js'
 import { createLiveSignals, LIVE_LIMITS, LIVE_VERSION } from '../server/live.js'
 import { createPrivateApi } from '../server/private-api.js'
@@ -62,8 +63,8 @@ test('the live route needs a verified person, and says nothing but that somethin
 })
 
 test('the alert setting takes three values and nothing else', async () => {
-  const saved: string[] = [], told: string[] = []
-  const store: FindingAlertStore = { findingAlerts: async () => ({ level: 'medium', alerts: [], unread: 0 }), setFindingEmailLevel: async level => { saved.push(level); return level !== 'off' }, readFindingAlerts: async until => until < '2027' }
+  const saved: string[] = [], told: string[] = [], weekly: boolean[] = []
+  const store: FindingAlertStore = { findingAlerts: async () => ({ level: 'medium', weekly: true, alerts: [], unread: 0 }), setWeeklyEmail: async on => { weekly.push(on); return on }, setFindingEmailLevel: async level => { saved.push(level); return level !== 'off' }, readFindingAlerts: async until => until < '2027' }
   const app = createPrivateApi({ store: {} as DataStore, token: 'A'.repeat(43), prefix: '/api/workspace/v1', authenticate: async (_c, next) => { await next() }, consumeBudget: async () => ({ allowed: true, retryAfterSeconds: 1 }), findingAlerts: { store, emailAlerts: true, tellReduced: (_workspace, level) => { told.push(level) } } } as Parameters<typeof createPrivateApi>[0])
   const call = (method: string, path: string, body: unknown, headers = {}) => app.request(`/api/workspace/v1/finding-alerts${path}`, { method, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
   assert.equal((await call('PATCH', '', { level: 'high' })).status, 200)
@@ -73,6 +74,9 @@ test('the alert setting takes three values and nothing else', async () => {
   assert.deepEqual(saved, ['high', 'off'])
   assert.equal((await call('PATCH', '', { level: 'medium' })).status, 200)
   assert.deepEqual(told, ['high'], 'administrators hear about fewer emails, not about a refusal or no change')
+  assert.deepEqual([(await call('PATCH', '', { weekly: true })).status, (await call('PATCH', '', { weekly: false })).status], [200, 409])
+  for (const body of [{ weekly: 'off' }, { weekly: null }, { weekly: false, level: 'off' }]) assert.equal((await call('PATCH', '', body)).status, 400, JSON.stringify(body))
+  assert.deepEqual([weekly, saved.length], [[true, false], 3], 'one setting does not touch the other')
   assert.equal((await call('POST', '/read', { until: '2026-12-24T14:05:09.123Z' })).status, 200)
   assert.equal((await call('POST', '/read', { until: '2027-12-24T14:05:09.123Z' })).status, 403)
   for (const until of ['x', '2026-12-24', '2026-99-99T14:05:09.123Z', null, 5, 'infinity']) assert.equal((await call('POST', '/read', { until })).status, 400, String(until))
@@ -133,6 +137,32 @@ test('emails go one at a time, one failure holds up nobody else, and three in a 
   assert.equal(asked, 3)
   const stop = mailer.start(); await stop(); queue.push(email); await mailer.tick()
   assert.equal(finished.length, 3, 'nothing new starts after stopping')
+})
+
+const week = { workspaceId: 'w', week: '2027-01-04', events: 1234, high: 1, medium: 3, low: 0, open: 2, most: [{ name: 'Repeated failed sign-ins', source: 'shop', count: 3 }, { name: 'Other', source: 'blog', count: 1 }], stopped: ['blog'], fullness: 0.371 }
+test('the weekly email says what happened, and a calm week is not called safe', () => {
+  const busy = weeklyMessage(week, 'Studio\r\n\u202e')
+  assert.equal(busy.subject, 'Studio: 1 app stopped sending, 4 findings')
+  assert.match(busy.text, /4 findings last week\. 2 are still open/)
+  for (const line of ['Week: 28 December to 4 January', 'Findings: 1 high, 3 medium', 'Most often: Repeated failed sign-ins on shop: 3', 'Events kept: 1,234', 'Apps that stopped: blog', 'Space used: 37%']) assert.ok(busy.text.includes(line), line)
+  assert.deepEqual([busy.page, busy.tone], [undefined, 'warning'])
+  const calm = weeklyMessage({ ...week, high: 0, medium: 0, open: 0, most: [], stopped: [], fullness: 0.004 }, 'Studio')
+  assert.deepEqual([calm.subject, calm.page, calm.tone], ['Studio: no findings last week', 'overview', 'brand'])
+  assert.match(calm.text, /not proof that nothing happened[\s\S]*Space used: Less than 1%/)
+  assert.match(weeklyMessage({ ...week, events: 0, high: 0, medium: 0, open: 0, most: [] }, 'Studio').text, /nothing to check/)
+  assert.match(weeklyMessage({ ...week, open: 0, fullness: 0.9 }, 'Studio').text, /resolved all of them[\s\S]*more than 80% full/)
+  assert.match(weeklyMessage({ ...week, high: 1, medium: 0, open: 1 }, 'Studio').text, /1 finding last week\. It is still open/)
+  assert.ok(weeklyMessage({ ...week, stopped: Array.from({ length: 9 }, (_, index) => `app-${index}`) }, 'Studio').text.includes('app-4 and 4 more'))
+})
+
+test('weekly emails go one at a time, and a failure is reported and given back', async () => {
+  const queue = [week, { ...week, workspaceId: 'x' }], finished: [string, number][] = [], alerts: string[] = []
+  const mailer = createWeeklyMailer({ store: { claimWeeklyEmail: async () => queue.shift() ?? null, finishWeeklyEmail: async (id, sent) => { finished.push([id, sent]) } },
+    notify: async email => { if (email.workspaceId === 'w') throw new Error('mail'); return { sent: 2, failed: 0 } }, alert: event => { alerts.push(event) } })
+  const round = mailer.tick(); assert.equal(mailer.tick(), round); await round
+  assert.deepEqual([finished, alerts], [[['w', 0], ['x', 2]], ['weekly.email_failed']])
+  await mailer.start()(); queue.push(week); await mailer.tick()
+  assert.equal(queue.length, 1, 'nothing new starts after stopping')
 })
 
 test('the screen counts what is new, also across a restart of the server', () => {

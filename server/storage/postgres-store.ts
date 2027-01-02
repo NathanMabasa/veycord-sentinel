@@ -45,6 +45,7 @@ import type {
   FindingAlertStore,
   FindingEmail,
   FindingEmailLevel,
+  WeeklyEmail,
   FindingStory,
 } from '../data-model.js'
 import { COLLECTOR_SOURCE_PATTERN } from '../collector-contract.js'
@@ -1350,22 +1351,34 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
     await this.withWorkspace(client => client.query('SELECT public.finish_uptime_email($1,$2,$3)', [email.workspaceId, email.id, sent]))
   }
 
-  async findingAlerts(): Promise<{ level: FindingEmailLevel; alerts: FindingAlert[]; unread: number }> {
+  async findingAlerts(): Promise<{ level: FindingEmailLevel; weekly: boolean; alerts: FindingAlert[]; unread: number }> {
     return this.withWorkspace(async client => {
-      const level = (await client.query<{ level: FindingEmailLevel }>('SELECT finding_email_level AS level FROM workspaces WHERE id=$1', [this.workspaceId])).rows[0]?.level
-      if (!level) throw new StorageOperationError()
+      const settings = (await client.query<{ level: FindingEmailLevel; weekly: boolean }>('SELECT finding_email_level AS level, weekly_email AS weekly FROM workspaces WHERE id=$1', [this.workspaceId])).rows[0]
+      if (!settings) throw new StorageOperationError()
       const alerts = (await client.query<{ id: string; rule_id: string; name: string; severity: 'high' | 'medium'; source: string; first_seen_at: Date; finding_count: number; last_seen_at: Date; unread: boolean; emailed_at: Date | null; email_count: number }>(
         `SELECT id,rule_id,name,severity,source,first_seen_at,finding_count,last_seen_at,emailed_at,email_count,
                 last_seen_at > COALESCE((SELECT r.read_at FROM finding_alert_reads r WHERE r.workspace_id=$1 AND r.user_id=$2),'-infinity') AS unread
            FROM finding_alerts WHERE workspace_id=$1 ORDER BY (severity='high' AND last_seen_at > COALESCE((SELECT r.read_at FROM finding_alert_reads r WHERE r.workspace_id=$1 AND r.user_id=$2),'-infinity')) DESC,last_seen_at DESC,id LIMIT 30`, [this.workspaceId, this.actorContext.getStore() ?? ''])).rows
       return {
-        level, unread: alerts.filter(row => row.unread).length,
+        ...settings, unread: alerts.filter(row => row.unread).length,
         alerts: alerts.map(row => ({ id: row.id, ruleId: row.rule_id, name: row.name, severity: row.severity, source: row.source, firstSeenAt: row.first_seen_at.toISOString(), lastSeenAt: row.last_seen_at.toISOString(), count: row.finding_count, unread: row.unread, emailedAt: row.emailed_at?.toISOString() ?? null, emailCount: row.email_count })),
       }
     })
   }
   async setFindingEmailLevel(level: FindingEmailLevel): Promise<boolean> {
     return this.withWorkspace(async client => (await client.query<{ changed: boolean }>('SELECT public.set_finding_email_level($1,$2) AS changed', [level, this.actorContext.getStore() ?? null])).rows[0].changed)
+  }
+  async setWeeklyEmail(on: boolean): Promise<boolean> {
+    return this.withWorkspace(async client => (await client.query<{ changed: boolean }>('SELECT public.set_weekly_email($1,$2) AS changed', [on, this.actorContext.getStore() ?? null])).rows[0].changed)
+  }
+  async claimWeeklyEmail(): Promise<WeeklyEmail | null> {
+    // As text, because a date without a time would be read in the time zone of this server.
+    const row = await this.withWorkspace(async client => (await client.query<{ workspace_key: string; week: string; kept: string; high: number; medium: number; low: number; unresolved: number; most: WeeklyEmail['most']; stopped: string[]; fullness: number }>(
+      'SELECT workspace_key, week::text AS week, kept, high, medium, low, unresolved, most, stopped, fullness FROM public.claim_weekly_email()')).rows[0])
+    return row ? { workspaceId: row.workspace_key, week: row.week, events: Number(row.kept), high: row.high, medium: row.medium, low: row.low, open: row.unresolved, most: row.most, stopped: row.stopped, fullness: row.fullness } : null
+  }
+  async finishWeeklyEmail(workspaceId: string, sent: number): Promise<void> {
+    await this.withWorkspace(client => client.query('SELECT public.finish_weekly_email($1,$2)', [workspaceId, sent]))
   }
   async readFindingAlerts(until: string): Promise<boolean> {
     return this.withWorkspace(async client => (await client.query<{ done: boolean }>('SELECT public.read_finding_alerts($1,$2) AS done', [this.actorContext.getStore() ?? null, until])).rows[0].done)

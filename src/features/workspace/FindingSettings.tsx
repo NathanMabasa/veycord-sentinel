@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
 import { scope, send } from './devices'
-import { readAlerts, saveEmailLevel, type EmailLevel } from './finding-alerts'
+import { readAlerts, saveEmailLevel, saveWeekly, type EmailLevel } from './finding-alerts'
 
 const PATH = '/api/workspace/v1/detection-settings'
 const CHOICES = [5, 10, 15, 25]
 const LEVELS: [EmailLevel, string][] = [['medium', 'Medium and above'], ['high', 'High only'], ['off', 'Off']]
 
 function FindingEmails({ workspaceId }: { workspaceId: string }) {
-  const [saved, setSaved] = useState<{ level: EmailLevel; emailAlerts: boolean } | null>(null)
+  const [saved, setSaved] = useState<{ level: EmailLevel; weekly: boolean; emailAlerts: boolean } | null>(null)
   const [message, setMessage] = useState('')
+  const [weeklyMessage, setWeeklyMessage] = useState('')
   const [pending, setPending] = useState(false)
   useEffect(() => { void readAlerts(workspaceId).then(reply => { if (reply.ok) setSaved(reply.data); else setMessage(reply.message) }) }, [workspaceId])
   async function change(level: EmailLevel) {
@@ -17,10 +18,21 @@ function FindingEmails({ workspaceId }: { workspaceId: string }) {
     if (reply.ok) setSaved(current => current && { ...current, level })
     setMessage(reply.ok ? 'Saved.' : reply.message); setPending(false)
   }
-  return <div className="settings-row"><div><label htmlFor="settings-emails">Email administrators about findings and apps that stop</label>
+  async function changeWeekly() {
+    if (!saved) return
+    const weekly = !saved.weekly
+    setPending(true); setWeeklyMessage('')
+    const reply = await saveWeekly(workspaceId, weekly)
+    if (reply.ok) setSaved(current => current && { ...current, weekly })
+    setWeeklyMessage(reply.ok ? 'Saved.' : reply.message); setPending(false)
+  }
+  return <><div className="settings-row"><div><label htmlFor="settings-emails">Email administrators about findings and apps that stop</label>
     <small>{saved && !saved.emailAlerts ? 'Email is not set up on this installation. Alerts still appear under the bell.' : 'At most 10 a day, fewer for one app. Repeats wait six hours.'}</small><small role="status">{message}</small></div>
     <select id="settings-emails" value={saved?.level ?? 'medium'} disabled={!saved?.emailAlerts || pending} onChange={event => void change(event.target.value as EmailLevel)}>
       {LEVELS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
+    <div className="settings-row"><div><span id="settings-weekly-label">Weekly summary for administrators</span>
+      <small>By email on Monday morning: what was found, which apps stopped and the space you use.</small><small role="status">{weeklyMessage}</small></div>
+      <button type="button" role="switch" className="settings-switch" aria-checked={Boolean(saved?.emailAlerts && saved.weekly)} aria-labelledby="settings-weekly-label" disabled={!saved?.emailAlerts || pending} onClick={() => void changeWeekly()}><span /></button></div></>
 }
 
 export default function FindingSettings({ workspaceId }: { workspaceId: string }) {

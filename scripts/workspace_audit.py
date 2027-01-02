@@ -61,7 +61,7 @@ class Server:
     def __init__(self, day='busy'):
         self.hold, self.held, self.colleague, self.unloaded = False, [], None, 0
         self.day, self.queries, self.broken, self.signed_out = day, [], set(), False
-        self.stored, self.work, self.waiting, self.alerts, self.level = 0, 0, [], [], 'medium'
+        self.stored, self.work, self.waiting, self.alerts, self.level, self.weekly = 0, 0, [], [], 'medium', True
         busy = day == 'busy'
         self.findings = [finding(3, 'VC-WEB-004', 'Many refused requests', 'low', 'www.example.test', 'website', '12 refused requests in ten minutes.', technique='T1078', hours=9),
                          finding(1, 'VC-008', 'Repeated failed sign-ins', 'high', 'shop.example.test', 'online-shop', '14 failed sign-ins for one account in 6 minutes, then one that worked.', minutes=40),
@@ -107,8 +107,9 @@ class Server:
             next(item for item in self.keys if item['id'] == path.split('/')[2])['revokedAt'] = ago()
             return self.reply(route, {'revoked': True})
         if path == '/finding-alerts' and request.method == 'PATCH':
-            self.level = request.post_data_json['level']
-            return self.reply(route, {'level': self.level})
+            sent = request.post_data_json
+            self.level, self.weekly = sent.get('level', self.level), sent.get('weekly', self.weekly)
+            return self.reply(route, sent)
         if path == '/finding-alerts/read':
             self.alerts = []  # The server sends the newest thirty, so a read one can drop off the list.
             return self.reply(route, {'read': True})
@@ -147,7 +148,7 @@ class Server:
             '/analytics': {'from': ago(hours=24), 'to': ago(), 'buckets': [{'timestamp': ago(hours=24 - hour), 'count': count} for hour, count in enumerate(self.hours)], 'findingTimes': [{'timestamp': item['timestamp'], 'severity': item['severity'], 'count': 1} for item in self.findings], 'sources': [{'source': 'online-shop', 'count': 804}, {'source': 'office-login', 'count': 169}] if sum(self.hours) else [], 'severities': []},
             '/attack-origins': {'windowDays': 7, 'lookupConfigured': True, 'signInScope': 'workspace', 'countries': [{'country': 'NL', 'sourceEvents': 14, 'signInFailures': 22}, {'country': 'BR', 'sourceEvents': 9, 'signInFailures': 0}], 'other': {'sourceEvents': 2, 'signInFailures': 0, 'countries': 1}, 'unknown': {'sourceEvents': 0, 'signInFailures': 0}},
             '/endpoints': {'enabled': True, 'endpoints': self.devices}, '/uptime': {'enabled': True, 'emailAlerts': True, 'monitors': self.monitors, 'alerts': [], 'unread': 0},
-            '/detection-settings': {'failedSignInThreshold': 5}, '/finding-alerts': {'emailAlerts': True, 'level': self.level, 'alerts': self.alerts, 'unread': sum(item['unread'] for item in self.alerts)},
+            '/detection-settings': {'failedSignInThreshold': 5}, '/finding-alerts': {'emailAlerts': True, 'level': self.level, 'weekly': self.weekly, 'alerts': self.alerts, 'unread': sum(item['unread'] for item in self.alerts)},
             '/ai': {'connected': True, 'enabled': True, 'limits': {'person': 25, 'workspace': 50}, 'today': {'person': 0, 'workspace': 0}, 'week': {'requests': 0, 'hidden': 0, 'removed': 0, 'answers': 0, 'falseEvidence': 0, 'unsafe': 0}, 'recent': []}}
         if path in fixed:
             return self.reply(route, fixed[path], page={'nextCursor': None})
@@ -503,6 +504,9 @@ with sync_playwright() as play:
             page.get_by_label('Email administrators about findings').select_option('high')
             expect(page.get_by_text('Saved.')).to_be_visible()
             check('the email setting is saved', server.level == 'high')
+            weekly = page.get_by_role('switch', name='Weekly summary for administrators'); weekly.click()
+            expect(weekly).to_have_attribute('aria-checked', 'false')
+            check('the weekly summary can be turned off by itself', server.weekly is False and server.level == 'high')
             inspect(page, 'settings-alerts', width)
             page.get_by_role('switch', name='Live updates').click()
             server.findings.insert(0, finding(6, 'VC-005', 'Unapproved scheduled task creation', 'medium', 'db-01.example.test', 'accounts-server', 'A task was created.', minutes=1))

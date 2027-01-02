@@ -804,8 +804,9 @@ function personName(id: unknown, members: { id: string; name: string }[] | null)
 }
 
 function activityText(entry: AuditEntry): string {
-  const { findingEmails, failedSignInThreshold, madeRoom } = entry.details;
+  const { findingEmails, failedSignInThreshold, madeRoom, weeklyEmail } = entry.details;
   if (madeRoom) return "Oldest failed sign-ins removed to make room";
+  if (typeof weeklyEmail === "boolean") return `Weekly summary turned ${weeklyEmail ? "on" : "off"}`;
   if (findingEmails === "off") return "Finding emails turned off";
   if (findingEmails) return `Finding emails set to ${findingEmails === "high" ? "high only" : "medium and above"}`;
   if (failedSignInThreshold) return `Failed sign-ins before a finding set to ${failedSignInThreshold}`;

@@ -130,9 +130,11 @@ export interface UptimeStore {
 export type FindingAlert = { id: string; ruleId: string; name: string; severity: 'high' | 'medium'; source: string; firstSeenAt: string; lastSeenAt: string; count: number; unread: boolean; emailedAt: string | null; emailCount: number }
 export type FindingEmailLevel = 'medium' | 'high' | 'off'
 export interface FindingAlertStore {
-  findingAlerts(): Promise<{ level: FindingEmailLevel; alerts: FindingAlert[]; unread: number }>
+  findingAlerts(): Promise<{ level: FindingEmailLevel; weekly: boolean; alerts: FindingAlert[]; unread: number }>
   /** False when the caller is not an administrator or the audit log is full. */
   setFindingEmailLevel(level: FindingEmailLevel): Promise<boolean>
+  /** False for the same reasons. */
+  setWeeklyEmail(on: boolean): Promise<boolean>
   readFindingAlerts(until: string): Promise<boolean>
 }
 export type FindingEmail = { workspaceId: string; id: string; ruleId: string; name: string; severity: 'high' | 'medium'; source: string; firstSeenAt: string; count: number }
@@ -141,7 +143,14 @@ export interface FindingAlertSchedule {
   claimFindingEmails(limit: number): Promise<FindingEmail[]>
   finishFindingEmail(email: FindingEmail, sent: number): Promise<void>
 }
+/** `week` is the Monday it is sent on, about the seven days before. `most` holds at most three, the most frequent first. */
+export type WeeklyEmail = { workspaceId: string; week: string; events: number; high: number; medium: number; low: number; open: number; most: { name: string; source: string; count: number }[]; stopped: string[]; /** 1 is full. */ fullness: number }
 /** Also across workspaces, and also only for the server's own schedule. */
+export interface WeeklyEmailSchedule {
+  claimWeeklyEmail(): Promise<WeeklyEmail | null>
+  finishWeeklyEmail(workspaceId: string, sent: number): Promise<void>
+}
+/** As above. */
 export interface ConnectionWatchStore { raiseConnectionAlerts(): Promise<void> }
 export type UptimeCheck = { workspaceId: string; monitorId: string; url: string; lease: string }
 export type UptimeEmail = { workspaceId: string; id: string; kind: UptimeAlert['kind']; host: string; outage: UptimeOutage | null; certificateExpiresAt: string | null }

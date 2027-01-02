@@ -85,6 +85,14 @@ The server looks every 30 minutes and tells administrators, under the bell and b
 
 A new key starts the wait for a quiet app again. Contact means that the app used one of its keys, also when its events were not kept. Someone who holds a stolen key can therefore keep an app looking alive. An app that never used its key, or whose key was cancelled, is not reported. At most five of these emails go out in a day for a workspace, apart from those about findings. The email setting for findings applies: with "High only", a quiet app that did not send every day and a key that ends soon are shown under the bell only.
 
+## The weekly summary
+
+On Monday from 07:00 South African time, administrators get one email about the seven days before: how many findings there were and how many are still open, the three most frequent, the apps that stopped sending, how many events were kept and how full the workspace is. It also comes after a calm week, which shows that Veycord still receives something. It contains no event text, addresses or account names.
+
+- Only a workspace with an app that was connected before that Monday morning and used its key within 30 days gets it. When every app has been silent for longer, it stops.
+- An email that cannot be delivered is tried three times. A server that is off for all of Monday skips that week.
+- An administrator can turn it off in Settings. That is recorded in the activity log, and is separate from the setting for findings.
+
 ## Evidence and remaining work
 
 See [Graylog adoption tickets](tickets/GRAYLOG-ADOPTION.md) and `docs/audit/collector-foundation.json` for exact local verification. No production/private lab migration, hosting, GitHub push or publication was performed. Persistent sender spool, processing pipelines, independent review and service-wide abuse/operations evidence remain open. The in-app source view reports key status and expiry, not end-to-end source health or guaranteed delivery. Finance source/build separation and PR16's draft release gates are unaffected.

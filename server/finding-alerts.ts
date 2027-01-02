@@ -8,7 +8,7 @@ const WATCH_MS = 30 * 60_000
 /** One workspace whose address stopped working must not hold up the others. Several in a row means email itself is down. */
 const MOST_FAILURES = 3
 
-export type FindingMessage = { subject: string; preview: string; heading: string; paragraphs: string[]; facts: [label: string, value: string][]; note: string; text: string; /** Findings, unless something else is meant. */ page?: 'operations' | 'sources' }
+export type FindingMessage = { subject: string; preview: string; heading: string; paragraphs: string[]; facts: [label: string, value: string][]; note: string; text: string; /** Findings, unless something else is meant. */ page?: 'operations' | 'sources' | 'overview'; /** A warning, unless something else is meant. */ tone?: 'brand' | 'warning' }
 
 const at = (value: string) => `${value.slice(0, 10)} at ${value.slice(11, 16)} UTC`
 
