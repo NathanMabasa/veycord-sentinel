@@ -224,7 +224,7 @@ with sync_playwright() as p:
     check('no browser errors', not errors)
     # The team panel: the real rules are covered by tests/two-accounts.test.ts.
     WORKSPACE = '00000000-0000-4000-8000-000000000001'
-    signed_in = {**SESSION, 'enrolled': True, 'mfa': True, 'role': 'admin', 'workspaceId': WORKSPACE, 'workspaces': [{'workspaceId': WORKSPACE, 'name': 'Synthetic shop', 'role': 'admin'}]}
+    signed_in = {**SESSION, 'enrolled': True, 'mfa': True, 'role': 'admin', 'workspaceId': WORKSPACE, 'workspaces': [{'workspaceId': WORKSPACE, 'workspaceName': 'Synthetic shop', 'role': 'admin'}]}
     page, state = open_page(browser, CLOSED, session=signed_in)
     team = {'members': [{'id': 'a', 'name': 'Thandi', 'email': 'thandi@example.test', 'role': 'admin', 'you': True}, {'id': 'b', 'name': 'Sipho', 'email': 'sipho@example.test', 'role': 'analyst', 'you': False}, {'id': 'c', 'name': 'Lerato', 'email': 'lerato@example.test', 'role': 'removed', 'you': False}],
             'invitations': [{'email': 'guest@example.test', 'role': 'viewer', 'expiresAt': '2027-01-02T00:00:00.000Z'}, {'email': 'guest@example.test', 'role': 'analyst', 'expiresAt': '2027-01-02T00:00:00.000Z'}]}
@@ -239,7 +239,7 @@ with sync_playwright() as p:
     page.route('**/api/workspace/v1/**', workspace)
     page.goto(origin + '/account', wait_until='networkidle')
     panel = page.locator('.team'); expect(panel.get_by_text('sipho@example.test')).to_be_visible()
-    check('the page is in five parts', page.get_by_role('heading', level=2).all_inner_texts() == ['You', 'Team', 'Sign-in and security', 'Privacy', 'Delete account'] and page.get_by_role('heading', level=1).inner_text() == 'Account' and page.title() == 'Account | Veycord Sentinel')
+    check('the page is in five parts', page.get_by_role('heading', level=2).all_inner_texts() == ['You', 'Team', 'Sign-in and security', 'Privacy', 'Leave or delete'] and page.get_by_role('heading', level=1).inner_text() == 'Account' and page.title() == 'Account | Veycord Sentinel')
     check('it says who is signed in, where and as what', all(value in page.locator('#you').inner_text() for value in ('thandi@example.test', 'Administrator')))
     check('the way back is the dashboard', page.get_by_role('link', name='Back to dashboard').get_attribute('href') == '/workspace')
     check('every form is closed at first', page.locator('details[open]').count() == 0)
@@ -404,6 +404,25 @@ with sync_playwright() as p:
 
     page, state = open_page(browser, OPEN, session=signed_in)
     page.route('**/api/workspace/v1/**', workspace)
+    # Leaving: a refusal explains itself and keeps the person where they are.
+    refused.add('/workspace/leave')
+    leaving, leave_state = open_page(browser, OPEN, session=signed_in, fail=refused)
+    leaving.route('**/api/workspace/v1/**', workspace)
+    leaving.goto(origin + '/account', wait_until='networkidle')
+    row = leaving.locator('#delete details').filter(has_text='Leave Synthetic shop'); row.locator('summary').click()
+    check('leaving the only workspace says so', 'It is your only workspace' in row.inner_text())
+    for width in (1440, 390, 320):
+        leaving.set_viewport_size({'width': width, 'height': 900}); faults = form_faults(leaving); check(f'leaving fits {width}: {faults}', fits(leaving, width) and not faults)
+    def leave():
+        row.get_by_label('Current authenticator code').fill('123456'); row.get_by_role('button', name='Leave workspace', exact=True).click()
+    leave(); expect(row.get_by_role('alert')).to_be_visible()
+    check('a refused code is not left in the field', row.get_by_label('Current authenticator code').input_value() == '')
+    refused.clear(); leave_state['session'] = {**signed_in, 'role': None, 'workspaceId': None, 'workspaces': []}
+    leave(); expect(leaving.get_by_text('You left Synthetic shop.')).to_be_visible()
+    check('the open workspace is the one that is left', leave_state['posts'][-1] == ('/workspace/leave', {'workspaceId': WORKSPACE}))
+    check('someone without a workspace is told so', 'No workspace' in leaving.get_by_role('heading', level=1).inner_text())
+    leaving.context.close()
+
     OTHER = '00000000-0000-4000-8000-0000000000bb'
     plan = [{'workspaceId': WORKSPACE, 'name': 'Synthetic shop', 'deletes': True, 'members': 0, 'events': 1200, 'cases': 1}, {'workspaceId': OTHER, 'name': 'Shared team', 'deletes': False, 'members': 1, 'events': 5, 'cases': 0}]
     attempts = []
@@ -437,7 +456,7 @@ with sync_playwright() as p:
         faults = form_faults(page); check(f'fields and tick boxes on the account page line up at {width}: {faults}', not faults)
         if width != 320: box.screenshot(path=str(output / f'delete-{width}.png'))
     state['session'] = {**state['session'], 'role': 'viewer'}; page.reload(wait_until='networkidle')
-    check('someone who is no administrator sees no team', page.get_by_role('heading', level=2).all_inner_texts() == ['You', 'Sign-in and security', 'Privacy', 'Delete account'])
+    check('someone who is no administrator sees no team', page.get_by_role('heading', level=2).all_inner_texts() == ['You', 'Sign-in and security', 'Privacy', 'Leave or delete'])
     box.locator('summary').click(); show_plan()
     box.get_by_label('I understand that this cannot be undone').check(); box.get_by_label('Password', exact=True).fill('wrong'); remove.click()
     expect(box.get_by_role('alert')).to_contain_text('Nothing was deleted')
