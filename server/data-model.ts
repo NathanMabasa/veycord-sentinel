@@ -133,8 +133,8 @@ export interface FindingAlertStore {
   findingAlerts(): Promise<{ level: FindingEmailLevel; weekly: boolean; alerts: FindingAlert[]; unread: number }>
   /** False when the caller is not an administrator or the audit log is full. */
   setFindingEmailLevel(level: FindingEmailLevel): Promise<boolean>
-  /** False for the same reasons. */
-  setWeeklyEmail(on: boolean): Promise<boolean>
+  /** Refused for the same reasons. */
+  setWeeklyEmail(on: boolean): Promise<'changed' | 'same' | 'refused'>
   readFindingAlerts(until: string): Promise<boolean>
 }
 export type FindingEmail = { workspaceId: string; id: string; ruleId: string; name: string; severity: 'high' | 'medium'; source: string; firstSeenAt: string; count: number }

@@ -193,6 +193,7 @@ test('the headline puts the most serious thing first and never claims calm it ha
   assert.equal(alone.detail, 'Start with “Sign-in worked after repeated failures”. One more finding can wait.')
   assert.equal(writeBrief({ ...calm, findings: [guessed, finding('a', 'high')] }).action?.id, 'a')
   assert.match(writeBrief({ ...calm, findings: [finding('a', 'high'), finding('b', 'low'), finding('c', 'low')] }).detail, /Two more findings can wait\.$/)
+  assert.doesNotMatch(writeBrief({ ...calm, findings: [finding('a', 'high'), finding('b', 'low')], moreOpen: true }).detail, /can wait/, 'not said about findings that were not loaded')
 
   for (const [name, unsure] of Object.entries<Partial<BriefInput>>({
     failed: { failed: ['websites'] }, loading: { loading: ['devices'] }, uncounted: { eventsToday: null }, silent: { eventsToday: 0 }, empty: { latestEventAt: null, eventsToday: 0 },

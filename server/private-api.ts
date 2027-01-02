@@ -562,12 +562,10 @@ export function createPrivateApi({
       const body = await parseJson(c)
       if (isRecord(body) && Object.keys(body).join() === 'weekly' && typeof body.weekly === 'boolean') {
         const weekly = body.weekly
-        const before = await withStore(c, () => findingAlerts.store.findingAlerts())
-        if (before instanceof Response) return before
         const saved = await withStore(c, () => findingAlerts.store.setWeeklyEmail(weekly))
         if (saved instanceof Response) return saved
-        if (saved && before.weekly && !weekly) findingAlerts.tellReduced?.(c.get('workspaceId') ?? '', 'weekly-off')
-        return saved ? c.json({ data: { weekly } }) : errorResponse(c, 409, 'NOT_CHANGED', 'The setting was not changed. An administrator can turn it off five times in 24 hours, while the activity log has room.')
+        if (saved === 'changed' && !weekly) findingAlerts.tellReduced?.(c.get('workspaceId') ?? '', 'weekly-off')
+        return saved !== 'refused' ? c.json({ data: { weekly } }) : errorResponse(c, 409, 'NOT_CHANGED', 'The setting was not changed. An administrator can turn it off five times in 24 hours, while the activity log has room.')
       }
       if (!isRecord(body) || Object.keys(body).join() !== 'level' || !['medium', 'high', 'off'].includes(body.level as string)) throw new ValidationError()
       const level = body.level as FindingEmailLevel

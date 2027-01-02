@@ -102,6 +102,8 @@ export function createSlots(limit: number, mostWaiting: number) {
 
 export class BodyLimitError extends Error {}
 export class BodyTimeoutError extends Error {}
+/** The sender went away halfway. It may try again, and nothing of ours is broken. */
+export class BodyInterruptedError extends Error {}
 export async function readBoundedJson(request: Request, maxBytes: number, timeoutMs: number, options: { tolerateInvalidUtf8?: boolean } = {}): Promise<unknown> {
   if (!request.body) throw new ValidationError()
   const reader = request.body.getReader()
@@ -111,7 +113,7 @@ export async function readBoundedJson(request: Request, maxBytes: number, timeou
   const timer = setTimeout(() => { timedOut = true; void reader.cancel().catch(() => {}) }, timeoutMs)
   try {
     while (true) {
-      const { done, value } = await reader.read()
+      const { done, value } = await reader.read().catch(() => { throw timedOut ? new BodyTimeoutError() : new BodyInterruptedError() })
       if (timedOut) throw new BodyTimeoutError()
       if (done) break
       if (size + value.byteLength > buffer.byteLength) {

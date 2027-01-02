@@ -87,7 +87,8 @@ AS $$
    WHERE w.id = p_workspace AND w.weekly_email_next IS NOT NULL
 $$;
 
-CREATE FUNCTION public.set_weekly_email(p_on boolean, p_actor text) RETURNS boolean
+-- Tells 'changed' from 'same', so that two requests at once send one notice.
+CREATE FUNCTION public.set_weekly_email(p_on boolean, p_actor text) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
@@ -95,19 +96,19 @@ DECLARE
   v_previous boolean;
   v_maximum integer;
 BEGIN
-  IF v_workspace IS NULL OR p_on IS NULL THEN RETURN false; END IF;
+  IF v_workspace IS NULL OR p_on IS NULL THEN RETURN 'refused'; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended(v_workspace::text, 74203031));
   SELECT w.weekly_email, w.max_audit_entries INTO v_previous, v_maximum FROM public.workspaces w WHERE w.id = v_workspace FOR NO KEY UPDATE;
-  IF v_previous = p_on THEN RETURN true; END IF;
+  IF v_previous = p_on THEN RETURN 'same'; END IF;
   -- As for finding emails: never off without a record, and back on is always possible.
-  IF NOT p_on AND (SELECT count(*) FROM public.audit_entries a WHERE a.workspace_id = v_workspace) >= v_maximum THEN RETURN false; END IF;
+  IF NOT p_on AND (SELECT count(*) FROM public.audit_entries a WHERE a.workspace_id = v_workspace) >= v_maximum THEN RETURN 'refused'; END IF;
   -- The other administrators are emailed about it, so it cannot be used to flood them.
   IF NOT p_on AND (SELECT count(*) FROM public.audit_entries a WHERE a.workspace_id = v_workspace AND a.action = 'limits.updated'
-                     AND a.details->>'weeklyEmail' = 'false' AND a.occurred_at > clock_timestamp() - interval '24 hours') >= 5 THEN RETURN false; END IF;
+                     AND a.details->>'weeklyEmail' = 'false' AND a.occurred_at > clock_timestamp() - interval '24 hours') >= 5 THEN RETURN 'refused'; END IF;
   UPDATE public.workspaces SET weekly_email = p_on WHERE id = v_workspace;
   INSERT INTO public.audit_entries (id, workspace_id, action, actor, resource_id, details)
   VALUES (gen_random_uuid(), v_workspace, 'limits.updated', 'user', NULL, jsonb_build_object('weeklyEmail', p_on, 'actorId', p_actor));
-  RETURN true;
+  RETURN 'changed';
 END
 $$;
 

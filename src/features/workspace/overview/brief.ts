@@ -41,7 +41,7 @@ export function writeBrief(input: BriefInput): Brief {
   const open = openFindings(input.findings)
   const urgent = open.filter(item => item.severity === 'high' || item.ruleId === MAYBE_INSIDE)
   const later = open.length - urgent.length
-  const wait = later ? ` ${later === 1 ? 'One more finding' : `${WORDS[later] ?? later} more findings`} can wait.` : ''
+  const wait = later && !input.moreOpen ? ` ${later === 1 ? 'One more finding' : `${WORDS[later] ?? later} more findings`} can wait.` : ''
   // Events that did not fit were never checked, so this outranks everything the workspace does know about.
   const refused = Boolean(input.storage?.refusedAt && input.now - Date.parse(input.storage.refusedAt) < DAY_MS)
   const things = Number(refused) + urgent.length + input.sitesDown.length + input.devicesWaiting.length

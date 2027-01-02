@@ -12,7 +12,7 @@ export type CaseChange = { assigneeId: string | null } | { disposition: CaseDisp
 export const OUTCOMES: Record<CaseDisposition, string> = { undetermined: 'Not decided', benign: 'Harmless', confirmed: 'Real attack', escalated: 'Passed on' }
 type Show = 'open' | 'closed' | 'all'
 
-export default function CasesView({ cases, findings, drafts, onNote, selected, onSelect, saving, busy, canWrite, status, onSave, onChange, loadMembers, onExplain, onFinding }: {
+export default function CasesView({ cases, findings, drafts, onNote, selected, onSelect, saving, busy, canWrite, status, onSave, onChange, membersChanged, loadMembers, onExplain, onFinding }: {
   cases: StoredCase[]
   findings: StoredFinding[]
   drafts: CaseDrafts
@@ -25,6 +25,7 @@ export default function CasesView({ cases, findings, drafts, onNote, selected, o
   status: ReactNode
   onSave: (item: StoredCase, status?: StoredCase['status']) => void
   onChange: (item: StoredCase, change: CaseChange) => void
+  membersChanged: number
   loadMembers: () => Promise<WorkspaceMember[]>
   onExplain?: (subject: Subject) => void
   onFinding: (id: string) => void
@@ -33,7 +34,7 @@ export default function CasesView({ cases, findings, drafts, onNote, selected, o
   const [members, setMembers] = useState<WorkspaceMember[]>([])
   const wanted = Boolean(selected) && canWrite
   // Without the names a case can still be read, closed and given an outcome.
-  useEffect(() => { if (wanted) void loadMembers().then(setMembers, () => {}) }, [wanted]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (wanted) void loadMembers().then(setMembers, () => {}) }, [wanted, membersChanged]) // eslint-disable-line react-hooks/exhaustive-deps
   const people = selected?.assigneeId && !members.some(member => member.id === selected.assigneeId) ? [{ id: selected.assigneeId, name: selected.assigneeName ?? 'Someone who left' }, ...members] : members
   const rows = cases.filter(item => show === 'all' || item.status === show)
   const finding = selected?.findingId ? findings.find(item => item.id === selected.findingId) : undefined

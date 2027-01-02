@@ -1368,8 +1368,8 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
   async setFindingEmailLevel(level: FindingEmailLevel): Promise<boolean> {
     return this.withWorkspace(async client => (await client.query<{ changed: boolean }>('SELECT public.set_finding_email_level($1,$2) AS changed', [level, this.actorContext.getStore() ?? null])).rows[0].changed)
   }
-  async setWeeklyEmail(on: boolean): Promise<boolean> {
-    return this.withWorkspace(async client => (await client.query<{ changed: boolean }>('SELECT public.set_weekly_email($1,$2) AS changed', [on, this.actorContext.getStore() ?? null])).rows[0].changed)
+  async setWeeklyEmail(on: boolean): Promise<'changed' | 'same' | 'refused'> {
+    return this.withWorkspace(async client => (await client.query<{ result: 'changed' | 'same' | 'refused' }>('SELECT public.set_weekly_email($1,$2) AS result', [on, this.actorContext.getStore() ?? null])).rows[0].result)
   }
   async claimWeeklyEmail(): Promise<WeeklyEmail | null> {
     // As text, because a date without a time would be read in the time zone of this server.

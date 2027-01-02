@@ -1,7 +1,7 @@
 export type Signal = { title: string; detail: string; level: 'review' | 'info' }
 export const MAX_URL_LENGTH = 2048
-const SECRET_NAMES = /(?:token|secret|password|passwd|session|auth|api[_-]?key|credential)/i
-const REDIRECT_NAMES = /^(?:url|uri|next|redirect|return|return_to|continue|dest|destination)$/i
+const SECRET_NAMES = /(?:^|[^a-z])(?:token|secret|password|passwd|session|sessionid|auth|key|credentials?)(?:[^a-z]|$)|token$|apikey$/i
+const REDIRECT_NAMES = /^(?:url|uri|next|redirect(?:[_-]?ur[il])?|return[_-]?url|return|return_to|continue|dest|destination)$/i
 
 /** Only the text of the address is read. Nothing is visited. */
 export function inspectUrl(raw: string): { host: string; signals: Signal[] } {
@@ -23,7 +23,8 @@ export function inspectUrl(raw: string): { host: string; signals: Signal[] } {
   if (url.protocol === 'http:') add('Not encrypted', 'It starts with http, so others on the network can read what you send. Do not type a password there.')
   if (url.hostname.split('.').length > 5) add('A very long name', 'Only the last part before the first / says who owns the site. The rest can be anything.')
   if (url.port) add('An unusual door', `It uses port ${url.port}. Public websites rarely do.`)
-  const names = [...url.searchParams.keys()]
+  // Some sign-in services put the token after the #.
+  const names = [...url.searchParams.keys(), ...new URLSearchParams(url.hash.slice(1)).keys()]
   if (names.some(name => SECRET_NAMES.test(name))) add('May contain a secret', 'It seems to carry a password, key or sign-in code. Do not share it.')
   if (names.some(name => REDIRECT_NAMES.test(name))) add('May send you on', 'It names another address to open next, so you may end up on a different site.')
   if (!signals.length) add('Nothing stands out', 'The address itself looks normal. Check that the name above is the one you expect.', 'info')

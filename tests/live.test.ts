@@ -64,7 +64,7 @@ test('the live route needs a verified person, and says nothing but that somethin
 
 test('the alert setting takes three values and nothing else', async () => {
   const saved: string[] = [], told: string[] = [], weekly: boolean[] = []
-  const store: FindingAlertStore = { findingAlerts: async () => ({ level: 'medium', weekly: true, alerts: [], unread: 0 }), setWeeklyEmail: async on => { weekly.push(on); return weekly.length < 3 }, setFindingEmailLevel: async level => { saved.push(level); return level !== 'off' }, readFindingAlerts: async until => until < '2027' }
+  const store: FindingAlertStore = { findingAlerts: async () => ({ level: 'medium', weekly: true, alerts: [], unread: 0 }), setWeeklyEmail: async on => { weekly.push(on); return (['changed', 'changed', 'same', 'refused'] as const)[weekly.length - 1] }, setFindingEmailLevel: async level => { saved.push(level); return level !== 'off' }, readFindingAlerts: async until => until < '2027' }
   const app = createPrivateApi({ store: {} as DataStore, token: 'A'.repeat(43), prefix: '/api/workspace/v1', authenticate: async (_c, next) => { await next() }, consumeBudget: async () => ({ allowed: true, retryAfterSeconds: 1 }), findingAlerts: { store, emailAlerts: true, tellReduced: (_workspace, level) => { told.push(level) } } } as Parameters<typeof createPrivateApi>[0])
   const call = (method: string, path: string, body: unknown, headers = {}) => app.request(`/api/workspace/v1/finding-alerts${path}`, { method, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
   assert.equal((await call('PATCH', '', { level: 'high' })).status, 200)
@@ -74,10 +74,10 @@ test('the alert setting takes three values and nothing else', async () => {
   assert.deepEqual(saved, ['high', 'off'])
   assert.equal((await call('PATCH', '', { level: 'medium' })).status, 200)
   assert.deepEqual(told, ['high'], 'administrators hear about fewer emails, not about a refusal or no change')
-  const statuses: number[] = []; for (const on of [true, false, false]) statuses.push((await call('PATCH', '', { weekly: on })).status)
-  assert.deepEqual([statuses, told], [[200, 200, 409], ['high', 'weekly-off']], 'administrators hear that it was turned off, not about a refusal')
+  const statuses: number[] = []; for (const on of [true, false, false, false]) statuses.push((await call('PATCH', '', { weekly: on })).status)
+  assert.deepEqual([statuses, told], [[200, 200, 200, 409], ['high', 'weekly-off']], 'administrators hear once that it was turned off, not about a repeat or a refusal')
   for (const body of [{ weekly: 'off' }, { weekly: null }, { weekly: false, level: 'off' }]) assert.equal((await call('PATCH', '', body)).status, 400, JSON.stringify(body))
-  assert.deepEqual([weekly, saved.length], [[true, false, false], 3], 'one setting does not touch the other')
+  assert.deepEqual([weekly, saved.length], [[true, false, false, false], 3], 'one setting does not touch the other')
   assert.equal((await call('POST', '/read', { until: '2026-12-24T14:05:09.123Z' })).status, 200)
   assert.equal((await call('POST', '/read', { until: '2027-12-24T14:05:09.123Z' })).status, 403)
   for (const until of ['x', '2026-12-24', '2026-99-99T14:05:09.123Z', null, 5, 'infinity']) assert.equal((await call('POST', '/read', { until })).status, 400, String(until))
