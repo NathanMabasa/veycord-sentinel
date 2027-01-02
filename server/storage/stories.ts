@@ -69,7 +69,7 @@ async function insert(client: Database, workspaceId: string, event: string, rule
 const KEPT_FROM_UNKNOWN = 20
 /**
  * Whether a sign-in that worked only repeats one of the last hour, by the same account from the same place. The first one
- * after enough failures for a finding never does, however often the account signs in.
+ * after enough failures for a finding never does, however often the account signs in, unless those failures arrive late.
  */
 export async function repeatsSignIn(client: Database, workspaceId: string, source: string, timestamp: string, person: string | null, visitor: string | null): Promise<boolean> {
   if (!person) return false

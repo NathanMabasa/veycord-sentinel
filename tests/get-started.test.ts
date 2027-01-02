@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
@@ -159,6 +161,11 @@ for (const file of ['nextjs/veycord.ts', 'express/veycord.js']) test(`${file} li
   process.env.VEYCORD_KEY = 'vsc_another'
   void reportFailedSignIn('gale@example.test'); await settle(); await next()
   assert.notEqual(events(bodies.at(-1)!)[0].attributes!.personCode, failed.attributes!.personCode, 'another app gives another code')
+})
+
+test('the Next.js file passes the type check of an older, strict project', async () => {
+  const check = promisify(execFile)(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit', '--strict', '--skipLibCheck', '--target', 'es2020', '--lib', 'es2020,dom', '--module', 'esnext', '--moduleResolution', 'bundler', '--types', 'node', 'integrations/nextjs/veycord.ts'])
+  await check.catch((error: { stdout: string }) => assert.fail(error.stdout))
 })
 
 test('both copies of the connection code are the same', async () => {

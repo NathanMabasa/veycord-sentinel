@@ -62,7 +62,7 @@ function makeRoom() {
     for (const name of names) seen.set(name, (seen.get(name) ?? 0) + 1)
     const failures = names.filter(name => name.startsWith('failure'))
     const fewest = Math.min(...failures.map(name => seen.get(name)))
-    let going = names.findLastIndex(name => seen.get(name) > MOST_ALIKE)
+    let going = names.map(name => seen.get(name) > MOST_ALIKE).lastIndexOf(true)
     if (going < 0) going = names.findIndex(name => name.startsWith('failure') && seen.get(name) === fewest)
     state.waiting.splice(Math.max(going, 0), 1)[0].done()
   }
@@ -93,7 +93,7 @@ async function send() {
         // An unread answer can keep its connection open.
         response.body?.cancel().catch(() => {})
       } else {
-        // 409 means that your workspace is full. It may make room, so the newest 100 are kept.
+        // 409 means that your workspace is full. It may make room, so at most 100 are kept.
         full = response.status === 409
         tryAgain = full || response.status === 408 || response.status === 429 || response.status >= 500
         const answer = await response.json().catch(() => null)
