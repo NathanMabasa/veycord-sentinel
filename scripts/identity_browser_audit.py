@@ -59,7 +59,7 @@ with sync_playwright() as p:
         page.get_by_text('Enter a setup key instead',exact=True).click()
         expect(page.get_by_label('Authenticator setup key',exact=True)).to_be_visible()
         secret=page.get_by_label('Authenticator setup key',exact=True).input_value()
-        page.get_by_role('button',name='I scanned it',exact=True).click()
+        page.get_by_role('button',name='Next',exact=True).click()
         check('setup returns recovery codes',len(page.locator('.account-recovery code').all_text_contents())>0)
         check('setup requires saved-code acknowledgement',page.get_by_role('button',name='Continue',exact=True).is_disabled())
         page.get_by_label('I have saved these recovery codes privately').check()

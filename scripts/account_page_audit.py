@@ -115,7 +115,7 @@ with sync_playwright() as p:
     expect(page.get_by_role('img', name='Authenticator setup code', exact=True)).to_be_visible()
     check('authenticator setup reuses the password just entered', state['posts'][-1][0] == '/two-factor/enable' and state['posts'][-1][1]['password'] == PASSWORD)
     page.screenshot(path=str(output / 'authenticator-1440.png'), full_page=True)
-    page.get_by_role('button', name='I scanned it', exact=True).click()
+    page.get_by_role('button', name='Next', exact=True).click()
     onward = page.get_by_role('button', name='Continue', exact=True)
     check('recovery codes must be saved first', onward.is_disabled())
     page.get_by_label('I have saved these recovery codes privately').check()
