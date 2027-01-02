@@ -124,7 +124,13 @@ for (const file of ['nextjs/veycord.ts', 'express/veycord.js']) test(`${file} li
   globalThis.fetch = async (_url, init) => { bodies.push(String(init!.body)); return new Response(null, { status: 202 }) }
   t.after(() => { globalThis.fetch = realFetch; for (const name of Object.keys(settings)) delete process.env[name] })
   Object.assign(process.env, settings)
-  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)) }
+  // The codes are made on another thread, which a busy computer can take long over: wait for the work, not for a while.
+  let coding = 0
+  for (const step of ['importKey', 'sign'] as const) {
+    const real = crypto.subtle[step].bind(crypto.subtle) as (...all: unknown[]) => Promise<unknown>
+    t.mock.method(crypto.subtle, step, ((...all: unknown[]) => { coding += 1; return real(...all).finally(() => { coding -= 1 }) }) as never)
+  }
+  const settle = async () => { for (let quiet = 0; quiet < 5; quiet = coding ? 0 : quiet + 1) await new Promise(resolve => setImmediate(resolve)) }
   const next = async () => { t.mock.timers.tick(7000); await settle() }
   const events = (body: string) => parseEventBatch({ events: JSON.parse(body).events.map((event: object) => ({ source: 'shop', host: 'shop', ...event })) })
 
