@@ -65,8 +65,8 @@
 .workspace-app__content .url-review { max-width: none; margin: 0; border-color: #273545; border-radius: 7px; background: #0d151f; }
 .workspace-app__scrim { display: none; }
 
-.settings { display: grid; gap: 16px; max-width: 880px; }
-.settings-card { display: grid; gap: 14px; padding: 20px; border: 1px solid rgba(148, 163, 184, .16); border-radius: 16px; background: #0d151f; }
+.settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; max-width: 880px; }
+.settings-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 20px; border: 1px solid rgba(148, 163, 184, .16); border-radius: 16px; background: #0d151f; }
 .settings-card header h2 { margin: 0; color: #f1f4f8; font-size: 15px; font-weight: 640; }
 .settings-card header p { margin: 3px 0 0; color: #95a3b4; font-size: 13px; }
 .settings-links { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
@@ -85,7 +85,9 @@
 .settings-button { min-height: 38px; padding: 6px 14px; border: 1px solid #354355; border-radius: 9px; background: transparent; color: #dce2e9; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .settings-button:disabled { opacity: .5; cursor: default; }
 .settings :where(a, button, select):focus-visible { outline: 3px solid #ff9a5e; outline-offset: 2px; }
-@media (max-width: 620px) { .settings-card { padding: 16px; } .settings-row { align-items: flex-start; } }
+@media (max-width: 620px) { .settings-card { padding: 16px; } .settings-row { align-items: flex-start; } .settings-row > div { min-width: 0; } }
+/* Side by side, the longest choice would be cut off or push the page wider than the phone. */
+@media (max-width: 420px) { .settings-row:has(select) { flex-direction: column; align-items: stretch; gap: 10px; } }
 @media (prefers-reduced-motion: reduce) { .settings-switch span { transition: none; } }
 .bug-report :where(button, input, select, textarea):focus-visible, .bug-reports :where(button, input):focus-visible { outline: 3px solid #ff9a5e; outline-offset: 2px; }
 .bug-report { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid #2f3e50; border-radius: 16px; background: #0d151f; color: #f1f4f8; box-shadow: 0 30px 80px -20px #000c; }
