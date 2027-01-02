@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
@@ -115,9 +117,67 @@ for (const file of ['nextjs/veycord.ts', 'express/veycord.js']) test(`${file} ke
   assert.deepEqual([requests - before, received.size], [1, 108], 'what was kept goes out when the host runs again')
 })
 
+for (const file of ['nextjs/veycord.ts', 'express/veycord.js']) test(`${file} links a sign-in to its failures without saying who`, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { reportFailedSignIn, reportSignIn } = await import(`../integrations/${file}?people`) as { reportFailedSignIn: (account?: unknown) => Promise<void>; reportSignIn: (account?: unknown) => Promise<void> }
+  const realFetch = globalThis.fetch, bodies: string[] = []
+  globalThis.fetch = async (_url, init) => { bodies.push(String(init!.body)); return new Response(null, { status: 202 }) }
+  t.after(() => { globalThis.fetch = realFetch; for (const name of Object.keys(settings)) delete process.env[name] })
+  Object.assign(process.env, settings)
+  // The codes are made on another thread, which a busy computer can take long over: wait for the work, not for a while.
+  let coding = 0
+  for (const step of ['importKey', 'sign'] as const) {
+    const real = crypto.subtle[step].bind(crypto.subtle) as (...all: unknown[]) => Promise<unknown>
+    t.mock.method(crypto.subtle, step, ((...all: unknown[]) => { coding += 1; return real(...all).finally(() => { coding -= 1 }) }) as never)
+  }
+  const settle = async () => { for (let quiet = 0; quiet < 5; quiet = coding ? 0 : quiet + 1) await new Promise(resolve => setImmediate(resolve)) }
+  const next = async () => { t.mock.timers.tick(7000); await settle() }
+  const events = (body: string) => parseEventBatch({ events: JSON.parse(body).events.map((event: object) => ({ source: 'shop', host: 'shop', ...event })) })
+
+  await reportFailedSignIn('Gale@Example.test ')
+  void reportSignIn('gale@example.test'); void reportFailedSignIn('someone@example.test'); void reportFailedSignIn(); await settle(); await next()
+  const [failed] = events(bodies[0]), together = events(bodies[1]), worked = together.find(event => event.outcome === 'success')!
+  const [other, unknown] = [true, false].map(known => together.find(event => event.outcome === 'failure' && Boolean(event.attributes!.personCode) === known)!)
+  assert.match(String(failed.attributes!.personCode), /^[a-f0-9]{32}$/)
+  assert.deepEqual([worked.outcome, worked.attributes!.action, worked.attributes!.personCode], ['success', 'login_succeeded', failed.attributes!.personCode], 'written differently, still the same account')
+  assert.notEqual(other.attributes!.personCode, failed.attributes!.personCode)
+  assert.equal(unknown.attributes!.personCode, undefined)
+  assert.ok(!/gale|someone|example\.test/i.test(bodies.join()), 'the address stays on the server')
+
+  // Called the older way, a host can pass something of its own. And a sign-in of nobody is not worth an event.
+  void reportFailedSignIn({ request: 1 }); void reportSignIn(); void reportSignIn('  '); await settle(); await next()
+  assert.deepEqual(events(bodies[2]).map(event => [event.outcome, event.attributes!.personCode]), [['failure', undefined]])
+
+  void reportSignIn('gale@example.test'); await settle()
+  for (let i = 0; i < 300; i++) void reportFailedSignIn('gale@example.test')
+  await settle(); await next()
+  assert.deepEqual([events(bodies[3]).length, events(bodies[3])[0].outcome], [100, 'success'], 'a flood of failures does not push out the sign-in that worked')
+
+  // Made-up names, an account of the attacker and more failures must not push out what happened to the guessed account.
+  void reportFailedSignIn('first'); await settle()
+  for (let i = 0; i < 10; i++) void reportFailedSignIn('gale@example.test')
+  await settle(); void reportSignIn('gale@example.test'); await settle()
+  for (let i = 0; i < 150; i++) { void reportFailedSignIn(`name-${i}`); void reportSignIn('attacker@example.test') }
+  await settle(); for (let i = 0; i < 150; i++) void reportFailedSignIn('gale@example.test')
+  await settle(); await next(); await next()
+  const gale = bodies.slice(4).flatMap(events).filter(event => event.attributes!.personCode === failed.attributes!.personCode).map(event => event.outcome)
+  assert.ok(gale.indexOf('success') >= 10, 'the failures before the sign-in that worked arrive with it')
+  assert.equal(gale.filter(outcome => outcome === 'failure').length, 25)
+
+  process.env.VEYCORD_KEY = 'vsc_another'
+  void reportFailedSignIn('gale@example.test'); await settle(); await next()
+  assert.notEqual(events(bodies.at(-1)!)[0].attributes!.personCode, failed.attributes!.personCode, 'another app gives another code')
+})
+
+test('the Next.js file passes the type check of an older, strict project', async () => {
+  const check = promisify(execFile)(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit', '--strict', '--skipLibCheck', '--target', 'es2020', '--lib', 'es2020,dom', '--module', 'esnext', '--moduleResolution', 'bundler', '--types', 'node', 'integrations/nextjs/veycord.ts'])
+  await check.catch((error: { stdout: string }) => assert.fail(error.stdout))
+})
+
 test('both copies of the connection code are the same', async () => {
   const [next, express] = await Promise.all(['nextjs/veycord.ts', 'express/veycord.js'].map(file => readFile(`integrations/${file}`, 'utf8')))
-  assert.equal(next.replaceAll(': Promise<void>', ''), express)
+  const plain = next.replaceAll(/: Promise<(void|string)>|: void(?= \{)|what: \{[^}]*\}/g, found => found.startsWith('what') ? 'what' : '').replaceAll(/(account|action|secret)\??: string/g, '$1')
+  assert.equal(plain, express)
 })
 
 test('keys are mentioned in their last week and shortly after they end', () => {

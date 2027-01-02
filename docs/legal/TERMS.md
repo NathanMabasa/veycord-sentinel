@@ -46,7 +46,7 @@ If your organisation needs different terms, write to me before you send real per
 
 ## 6. Limits
 
-Each self-service workspace has quotas on events, storage, cases and audit entries, and keeps events for 30 days by default. When a quota is reached, new data is refused until older data ages out or the quota is changed. When a workspace is over half full, repeated failed sign-in events that add nothing to a finding may not be kept. New sign-ups may also be limited to protect the service.
+Each self-service workspace has quotas on events, storage, cases and audit entries, and keeps events for 30 days by default. When a quota is reached, new data is refused until older data ages out or the quota is changed. When a workspace is over half full, repeated sign-in events that add nothing to a finding may not be kept. New sign-ups may also be limited to protect the service.
 
 ## 7. Ending your use
 

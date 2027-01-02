@@ -63,7 +63,7 @@ Veycord AI is off until an administrator of your workspace turns it on. While it
 - For monitored websites the service keeps 30 days of daily results, the last 100 outages and 90 days of alerts.
 - Alerts about findings are kept for at least 90 days. Older ones are removed when a new alert is made, and all of them with the workspace.
 - Failed sign-in counts are kept for 30 days and bug reports for 180 days.
-- An invitation holds the invited email address. It is deleted about a day after it expires, or 30 days after it is accepted. The workspace's activity log also shows who was invited; that address is removed when the invited person's account is deleted.
+- An invitation holds the invited email address. It is deleted about a day after it expires, or 30 days after it is accepted. The workspace's activity log also shows who was invited and who left, to administrators only; the address is removed when that person's account is deleted.
 - Cases and the workspace's own activity log are kept while the workspace exists.
 - Account data is kept while your account exists, then deleted, except security records, which are kept for up to 365 days to investigate abuse. After deletion those hold a random account number, not your name or email address.
 - Before each update the database is copied on the same server and the newest three copies are kept. Deleted data can remain in a copy until later updates replace it. These copies are not encrypted separately and stay on that server.

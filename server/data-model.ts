@@ -162,7 +162,7 @@ export type OperationsStatus = {
 export type AuditEntry = {
   id: string
   occurredAt: string
-  action: 'events.ingested' | 'case.created' | 'case.updated' | 'case.reported' | 'retention.applied' | 'limits.updated' | 'collector.issued' | 'collector.revoked' | 'finding.triaged' | 'endpoint.code_issued' | 'endpoint.enrolled' | 'endpoint.approved' | 'endpoint.revoked' | 'uptime.added' | 'uptime.removed' | 'member.invited' | 'member.invite_cancelled' | 'member.joined' | 'member.changed' | 'member.removed' | 'ai.enabled' | 'ai.disabled'
+  action: 'events.ingested' | 'case.created' | 'case.updated' | 'case.reported' | 'retention.applied' | 'limits.updated' | 'collector.issued' | 'collector.revoked' | 'finding.triaged' | 'endpoint.code_issued' | 'endpoint.enrolled' | 'endpoint.approved' | 'endpoint.revoked' | 'uptime.added' | 'uptime.removed' | 'member.invited' | 'member.invite_cancelled' | 'member.joined' | 'member.left' | 'member.changed' | 'member.removed' | 'ai.enabled' | 'ai.disabled'
   actor: 'operator-service' | 'maintenance' | 'user' | 'collector' | 'endpoint'
   resourceId: string | null
   details: Record<string, string | number | boolean | null>

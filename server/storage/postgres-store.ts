@@ -56,7 +56,7 @@ import type { AiClaim, AiFinish, AiOverview, AiStore } from '../ai/desk.js'
 import type { BriefingItem, CaseFacts, FactEvent, FindingFacts } from '../ai/facts.js'
 import { FAILED_SIGN_IN_WINDOW_MINUTES, failedSignInRule } from '../detections.js'
 import { linkKeys } from '../stories.js'
-import { raiseStories, readStory } from './stories.js'
+import { raiseStories, readStory, repeatsSignIn } from './stories.js'
 
 const MAX_BATCH = 200
 const MAX_BATCH_BYTES = 1_048_576
@@ -138,6 +138,9 @@ const CLEANUP_MS = 3_000
 const NO_ROOM_MS = 30_000
 const isFailedSignIn = ({ outcome, attributes }: EventInput) => String(attributes?.category).toLowerCase() === 'authentication' && attributes?.failureCount == null
   && (['failure', 'failed', 'denied'].includes(String(outcome).toLowerCase()) || String(attributes?.action).toLowerCase() === 'login_failed')
+/** Nothing but a sign-in that worked. Another action, such as a changed authenticator, is never thinned. */
+const isPlainSignIn = ({ outcome, attributes }: EventInput) => String(attributes?.category).toLowerCase() === 'authentication' && attributes?.failureCount == null
+  && ['success', 'succeeded', 'allowed'].includes(String(outcome).toLowerCase()) && ['', 'login_succeeded'].includes(String(attributes?.action ?? '').toLowerCase())
 /** Must match the index condition in db/migrations/015_failed_sign_ins.sql. The alias is a constant, never input. */
 const failedSignIn = (alias: 'e' | 'p' | 'o') => `lower(${alias}.attributes->>'category') = 'authentication'
   AND (lower(${alias}.outcome) IN ('failure','failed','denied') OR lower(${alias}.attributes->>'action') = 'login_failed')
@@ -650,7 +653,10 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
     let skipped = 0
     const stored: string[] = []
     const raised: string[] = []
-    for (let index = 0; index < events.length; index += 1) {
+    // Oldest first, and a failure before a sign-in of the same moment: what is kept depends on what came before.
+    const times = events.map(event => Date.parse(event.timestamp))
+    const order = events.map((_, index) => index).sort((a, b) => times[a] - times[b] || Number(isFailedSignIn(events[b])) - Number(isFailedSignIn(events[a])))
+    for (const [position, index] of order.entries()) {
       const input = events[index]
       const fullness = Math.max(eventCount / limits.maxEvents, eventBytes / limits.maxEventBytes)
       if (collectorId && fullness >= THIN_SIGN_INS_AT && isFailedSignIn(input) && await this.enoughFailedSignIns(client, input, fullness >= COVERED_SIGN_INS_AT)) {
@@ -658,6 +664,10 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
         continue
       }
       const { person, visitor } = linkKeys(this.workspaceId, input)
+      if (collectorId && fullness >= THIN_SIGN_INS_AT && matches[index].length === 0 && isPlainSignIn(input) && await repeatsSignIn(client, this.workspaceId, input.source, input.timestamp, person, visitor)) {
+        skipped += 1
+        continue
+      }
       const inserted = await client.query<{ id: string; quota_bytes: string }>(
         `INSERT INTO events (id, workspace_id, event_id, timestamp, event, source, host, event_user, src_ip, severity, outcome, attributes, raw, src_country, person_key, visitor_key, quota_bytes)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16,
@@ -682,7 +692,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
       const shareUsed = () => collectorSource !== undefined && (sourceCount + accepted + 1 > limits.maxEvents * SOURCE_SHARE || sourceBytes + acceptedBytes + bytes > limits.maxEventBytes * SOURCE_SHARE)
       for (const [needed, share] of [[shareUsed, true], [full, false]] as const) {
         if (!collectorId || !makeRoom || !needed()) continue
-        const room = await client.query<{ event_source: string; removed: number; removed_bytes: string }>('SELECT * FROM public.make_room_for_events($1,$2,$3,$4)', [input.source, share, events.length - index - 1, bytes * (events.length - index - 1)])
+        const room = await client.query<{ event_source: string; removed: number; removed_bytes: string }>('SELECT * FROM public.make_room_for_events($1,$2,$3,$4)', [input.source, share, events.length - position - 1, bytes * (events.length - position - 1)])
         for (const row of room.rows) {
           eventCount -= row.removed; eventBytes -= Number(row.removed_bytes)
           if (row.event_source === collectorSource) { sourceCount -= row.removed; sourceBytes -= Number(row.removed_bytes) }

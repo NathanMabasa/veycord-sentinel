@@ -763,7 +763,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
             {audit.length ? <ol className="private-workspace__audit-list">
               {audit.map((entry) => <li key={entry.id}>
                 <div><strong>{activityText(entry)}</strong><time dateTime={entry.occurredAt}>{isoDate(entry.occurredAt)}</time></div>
-                <span>{entry.actor === "user" ? personName(entry.details.actorId, members) : entry.actor === "operator-service" ? "Service operator" : entry.actor === "collector" ? "Connected app" : entry.actor === "endpoint" ? "Device" : "Maintenance"}</span>
+                <span>{entry.action === "member.left" && typeof entry.details.email === "string" ? entry.details.email : entry.actor === "user" ? personName(entry.details.actorId, members) : entry.actor === "operator-service" ? "Service operator" : entry.actor === "collector" ? "Connected app" : entry.actor === "endpoint" ? "Device" : "Maintenance"}</span>
                 {entry.resourceId && !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(entry.resourceId) && <code>{entry.resourceId}</code>}
               </li>)}
             </ol> : <p className="private-workspace__operation-caveat">{auditError ? "The log could not be loaded. Refresh to try again." : "Nothing yet. Changes your team makes are listed here."}</p>}
@@ -832,6 +832,7 @@ function auditActionLabel(action: AuditEntry["action"]): string {
     case "member.invited": return "Colleague invited";
     case "member.invite_cancelled": return "Invitation cancelled";
     case "member.joined": return "Colleague joined";
+    case "member.left": return "Colleague left";
     case "member.changed": return "Member role changed";
     case "member.removed": return "Member removed";
     case "ai.enabled": return "Veycord AI turned on";

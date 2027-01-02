@@ -220,7 +220,7 @@ function Setup({ workspaceId, onOpen, again, onAgain }: Props & { again: boolean
       {connection && <div hidden={step !== 3}>
         <div className="start-stage__body"><h2 id={step === 3 ? 'start-stage-title' : undefined} ref={step === 3 ? stageTitle : undefined} tabIndex={-1}>Add the code to {connection.app}</h2>
           <Code kind={kind} connection={connection} />
-          <p className="start-sent">{kind === 'wordpress' ? 'It reports sign-ins and important site changes' : 'It reports failed sign-ins only'}, never passwords, names or email addresses. The key works until {day(connection.expiresAt)}.</p></div>
+          <p className="start-sent">{kind === 'wordpress' ? 'It reports sign-ins and important site changes' : kind === 'nextjs' || kind === 'express' ? 'It reports sign-ins with a one-way code for each account' : 'It reports failed sign-ins only'}, never passwords, names or email addresses. The key works until {day(connection.expiresAt)}.</p></div>
         <div className="start-stage__foot"><span /><button type="button" className="devices-button is-go" onClick={() => setStep(4)}>I’ve added the code</button></div>
       </div>}
       {connection && step === 4 && <>

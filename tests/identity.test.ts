@@ -51,9 +51,9 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
       await admin.query('DROP FUNCTION IF EXISTS sentinel_identity.signup_invite_valid(text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.issue_signup_invite(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.reserve_signup_invite(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.redeem_reserved_signup_invite(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_open_signup_slot(integer);DROP FUNCTION IF EXISTS sentinel_identity.release_open_signup_slot();DROP FUNCTION IF EXISTS sentinel_identity.release_unconfirmed_open_signup(text);DROP FUNCTION IF EXISTS sentinel_identity.open_signup_confirmation_allowed(text,text);DROP FUNCTION IF EXISTS sentinel_identity.claim_verification_send(text);DROP FUNCTION IF EXISTS sentinel_identity.claim_password_reset_send(text);DROP FUNCTION IF EXISTS sentinel_identity.record_open_signup(text,text,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.provision_open_signup_workspace(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_expired_open_signups();DROP FUNCTION IF EXISTS sentinel_identity.claim_existing_account_notice(text);DROP TABLE IF EXISTS sentinel_identity.open_signups,sentinel_identity.open_signup_daily,sentinel_identity.existing_account_notices,sentinel_identity.verification_sends,sentinel_identity.password_reset_sends,sentinel_identity.totp_codes_used;DROP FUNCTION IF EXISTS sentinel_identity.claim_totp_code(text,text);DROP FUNCTION IF EXISTS sentinel_identity.purge_identity_retention();DROP FUNCTION IF EXISTS sentinel_identity.record_auth_failure(text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.workspace_auth_failure_origins(text,uuid,integer);DROP FUNCTION IF EXISTS sentinel_identity.installation_auth_failure_origins(integer);DROP FUNCTION IF EXISTS sentinel_identity.submit_bug_report(text,uuid,text,text,text);DROP FUNCTION IF EXISTS sentinel_identity.list_bug_reports(integer);DROP FUNCTION IF EXISTS sentinel_identity.purge_dashboard_retention();DROP TABLE IF EXISTS sentinel_identity.auth_failure_origins,sentinel_identity.bug_reports;DROP TABLE IF EXISTS sentinel_identity.signup_invites CASCADE;DROP TABLE IF EXISTS sentinel_identity.workspace_directory CASCADE;DROP TABLE sentinel_identity.workspace_budget');await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version>1')
       await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)
       await fixture.setup();await fixture.setup()
-      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17])
-      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (18)')
-      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=18')}
+      assert.deepEqual((await admin.query('SELECT version FROM sentinel_identity.schema_version ORDER BY version')).rows.map(r=>r.version),[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18])
+      await admin.query('INSERT INTO sentinel_identity.schema_version VALUES (19)')
+      try{await assert.rejects(fixture.setup());await assert.rejects(createIdentityService(identityConfig(env)!),/runtime privileges/)}finally{await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=19')}
     })
     await t.test('anonymous, alternative routes, origin, content type and body bounds fail closed',async()=>{
       const client=new Client();assert.equal((await client.request('/api/workspace/v1/summary')).status,401)
@@ -363,7 +363,8 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         assert.equal((await member.client.request('/api/workspace/v1/summary',undefined,inWorkspace)).status,403)
         // A new invitation after that is a decision to let them back in.
         await resetBudgets();const again=await inviteFor(member.email);await recent()
-        assert.equal((await join(member.client,again)).status,200);assert.deepEqual(await access(),{role:'viewer',active:true})
+        await admin.query('UPDATE sentinel_identity.memberships SET left_at=now() WHERE user_id=$1 AND workspace_id=$2 AND NOT active',[member.id,workspace])
+        assert.equal((await join(member.client,again)).status,200,'also for someone who left');assert.deepEqual(await access(),{role:'viewer',active:true})
         await admin.query('DELETE FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2',[member.id,workspace])
         // Lowering a role ends an older invitation with a higher one.
         await admin.query("INSERT INTO sentinel_identity.memberships(user_id,workspace_id,role) VALUES ($1,$2,'analyst')",[member.id,workspace]);await resetBudgets()
@@ -373,7 +374,7 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         // People removed before this version may still have an open invitation. The upgrade ends it, and no other.
         await admin.query('UPDATE sentinel_identity.memberships SET active=false WHERE user_id=$1 AND workspace_id=$2',[member.id,workspace])
         const leftOver=await inviteFor(member.email),untouched=await inviteFor('untouched@college.example.test')
-        await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version=17');await fixture.setup()
+        await admin.query('DELETE FROM sentinel_identity.schema_version WHERE version>=17');await fixture.setup()
         const open=async(link:string)=>(await admin.query('SELECT 1 FROM sentinel_identity.signup_invites WHERE token_hash=$1',[createHash('sha256').update(link).digest('hex')])).rowCount
         assert.equal(await open(leftOver),0);assert.equal(await open(untouched),1)
         await admin.query('DELETE FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2',[member.id,workspace])

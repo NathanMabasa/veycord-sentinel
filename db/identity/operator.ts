@@ -46,7 +46,7 @@ async function main(){
               const workspaceExists=(await client.query('SELECT 1 FROM public.workspaces WHERE id=$1',[config.workspaceId])).rowCount
               if(!workspaceExists)throw new Error('Configured workspace was not found')
               await client.query(`INSERT INTO sentinel_identity.memberships(user_id,workspace_id,role,active) VALUES($1,$2,'admin',true)
-                ON CONFLICT(user_id,workspace_id) DO UPDATE SET role='admin',active=true`,[id,config.workspaceId])
+                ON CONFLICT(user_id,workspace_id) DO UPDATE SET role='admin',active=true,left_at=NULL`,[id,config.workspaceId])
             }
           } else if(action==='reset-password'){
             await client.query('UPDATE sentinel_identity.account SET password=$1 WHERE "userId"=$2 AND "providerId"=\'credential\'',[await hashPassword(data.password!),id])
@@ -55,8 +55,9 @@ async function main(){
             if(!['admin','analyst','viewer'].includes(data.role??''))throw new Error('Role is invalid')
             // The lock that inviting and joining take.
             await client.query('SELECT pg_advisory_xact_lock(728240039, hashtext($1::uuid::text))',[config.workspaceId])
-            const existing=(await client.query<{role:string;active:boolean}>('SELECT role,active FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2 FOR UPDATE',[id,config.workspaceId])).rows[0]
+            const existing=(await client.query<{role:string;active:boolean;left:boolean}>('SELECT role,active,left_at IS NOT NULL AS left FROM sentinel_identity.memberships WHERE user_id=$1 AND workspace_id=$2 FOR UPDATE',[id,config.workspaceId])).rows[0]
             if(!existing)throw new Error('Membership was not found')
+            if(existing.left)throw new Error('This person left the workspace, so send them an invitation')
             if(existing.role==='admin' && existing.active && (data.role!=='admin'||data.active===false)){
               const others=await client.query("SELECT 1 FROM sentinel_identity.memberships WHERE workspace_id=$1 AND user_id<>$2 AND role='admin' AND active=true",[config.workspaceId,id])
               if(!others.rowCount)throw new Error('Preserve an active administrator')

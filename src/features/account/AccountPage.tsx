@@ -13,6 +13,7 @@ import { SettingsRow, SettingsSection } from './SettingsRow'
 import { OtherBrowsersRow, PasswordRow } from './SignInRows'
 import DeleteAccount from './DeleteAccount'
 import JoinWorkspace from './JoinWorkspace'
+import LeaveWorkspace from './LeaveWorkspace'
 import AuthenticatorPanel from './AuthenticatorPanel'
 import { accountRequest, type Invitation } from './request'
 import { clearRecentSearches } from '../workspace/preferences'
@@ -147,6 +148,8 @@ export default function AccountPage(){
   const workspacePicker=session?.mfa&&session.workspaces.length>0&&(!session.role||session.workspaces.length>1)&&<label>{!ready&&'Workspace '}<select aria-label="Choose workspace" value={session.role?session.workspaceId??'':session.workspaceId!==null&&session.workspaces.some(item=>item.workspaceId===session.workspaceId)?session.workspaceId:''} disabled={switching} onChange={event=>{setSwitching(true);void reload(undefined,event.target.value).catch(caught=>setError(caught instanceof Error?caught.message:'Workspace selection failed.')).finally(()=>setSwitching(false))}}><option value="" disabled>Choose a workspace</option>{session.workspaces.map(item=><option key={item.workspaceId} value={item.workspaceId}>{item.workspaceName} · {item.role}</option>)}</select></label>
   const closeInvitation=()=>{setInviteToken('');setJoinToken('')}
   function joined(workspaceId:string,name:string){closeInvitation();setError('');void reload(undefined,workspaceId).then(next=>setNotice(`You joined ${name}, and it is open now.${(next?.workspaces.length??0)>1?' You can change workspace under “You”.':''}`)).catch(()=>setError('You joined the workspace, but this page could not show it. Reload the page.'))}
+  function left(name:string){setLoading(true);setError('');setNotice('');void reload().then(()=>setNotice(`You left ${name}.`)).catch(()=>{setSession(null);setError('You left the workspace, but this page could not be updated. Reload the page.')}).finally(()=>setLoading(false))}
+  const openWorkspace=session?.workspaces.find(item=>item.workspaceId===session.workspaceId)
   const signOutButton=<button type="button" onClick={signOut} disabled={pending}><LogOut size={17}/>Sign out</button>
   const authenticatorRows=<><AuthenticatorPanel key={`phone-${codesIssued.codes}`} request={accountRequest} verified={recovered} onIssued={()=>setCodesIssued(now=>({...now,phone:now.phone+1}))}/><AuthenticatorPanel key={`codes-${codesIssued.phone}`} request={accountRequest} verified={recovered} onIssued={()=>setCodesIssued(now=>({...now,codes:now.codes+1}))} onlyCodes/></>
   const deleteRow=<DeleteAccount request={accountRequest} onDeleted={accountDeleted}/>
@@ -218,7 +221,7 @@ export default function AccountPage(){
           </>}
           <form onSubmit={verify}><label htmlFor="enroll-code">Current authenticator code</label><input id="enroll-code" className="auth-code" value={code} onChange={e=>setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required/><button className="button button-primary" disabled={pending||(Boolean(setup)&&!saved)}>{pending?'Verifying…':'Verify authenticator'}</button></form></>}
         </section>}
-        {session?.mfa&&!session.role&&!openInvitation&&<section className="account-panel"><AuthHeading lead="No workspace yet." rest="Your account is verified."/><p>Ask the installation administrator to assign a workspace role, then sign in again.</p></section>}
+        {session?.mfa&&!session.role&&!openInvitation&&<section className="account-panel">{session.workspaces.length?<><AuthHeading lead="Choose a workspace." rest="You are in more than one."/><p>Pick the one to open at the top of this page.</p></>:<><AuthHeading lead="No workspace." rest="Your account still works."/><p>Ask an administrator of a workspace to invite you, then open the link they send you.</p></>}</section>}
         {ready&&session?.role&&<>
           <SettingsSection id="you" title="You">
             <dl className="account-details">
@@ -233,7 +236,7 @@ export default function AccountPage(){
           {session.role==='admin'&&session.workspaceId&&<SettingsSection id="team" title="Team"><TeamPanel key={`team-${session.workspaceId}`} workspaceId={session.workspaceId} refresh={teamRefresh}><InviteColleague key={`invite-${session.workspaceId}`} workspaceId={session.workspaceId} onInvited={()=>setTeamRefresh(value=>value+1)}/></TeamPanel></SettingsSection>}
           <SettingsSection id="sign-in" title="Sign-in and security"><PasswordRow/><OtherBrowsersRow/>{authenticatorRows}</SettingsSection>
           <SettingsSection id="privacy" title="Privacy"><PrivacyTips/></SettingsSection>
-          <SettingsSection id="delete" title="Delete account">{deleteRow}</SettingsSection>
+          <SettingsSection id="delete" title="Leave or delete">{openWorkspace&&<LeaveWorkspace key={openWorkspace.workspaceId} workspaceId={openWorkspace.workspaceId} name={openWorkspace.workspaceName} last={session.workspaces.length===1} onLeft={()=>left(openWorkspace.workspaceName)}/>}{deleteRow}</SettingsSection>
         </>}
         {session?.mfa&&!ready&&<>{authenticatorRows}{deleteRow}</>}
       </>}
