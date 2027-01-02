@@ -1,6 +1,7 @@
 import { Download, Printer } from 'lucide-react'
 import type { AttackOrigins } from '../../../server/attack-origins'
 import type { SourceHealth, StoreSummary, StoredCase, StoredFinding, WorkspaceAnalytics } from '../../../server/data-model'
+import { OUTCOMES } from './CasesView'
 import { openFindings } from './overview/brief'
 import { buildMatrix, type RuleSummary } from './overview/mitre'
 import { toCsv } from './report-csv'
@@ -106,8 +107,8 @@ export default function ReportView({ workspaceName, generatedBy, summary, findin
       <h3 id="report-cases">Cases</h3>
       <p className="report__scope">{cases.length ? `${openCases.length} open, ${cases.length - openCases.length} closed${cases.length >= 100 ? `, of the latest ${cases.length}` : ''}.` : 'No cases yet.'}</p>
       {openCases.length > 0 && <div className="report__table-wrap" role="region" aria-label="Open cases" tabIndex={0}><table className="report__table">
-        <thead><tr><th scope="col">Title</th><th scope="col">Disposition</th><th scope="col">Assignee</th><th scope="col">Updated</th></tr></thead>
-        <tbody>{openCases.map(item => <tr key={item.id}><td>{item.title}</td><td>{label(item.disposition)}</td><td>{item.assigneeName ?? 'Unassigned'}</td><td>{utc(item.updatedAt)}</td></tr>)}</tbody>
+        <thead><tr><th scope="col">Title</th><th scope="col">Outcome</th><th scope="col">Assigned to</th><th scope="col">Updated</th></tr></thead>
+        <tbody>{openCases.map(item => <tr key={item.id}><td>{item.title}</td><td>{OUTCOMES[item.disposition]}</td><td>{item.assigneeName ?? 'Nobody'}</td><td>{utc(item.updatedAt)}</td></tr>)}</tbody>
       </table></div>}
     </section>
 

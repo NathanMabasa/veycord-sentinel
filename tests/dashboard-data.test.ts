@@ -175,7 +175,7 @@ test('short times stay clear: today, yesterday, this year, another year', () => 
 
 test('the headline puts the most serious thing first and never claims calm it has not checked', () => {
   const now = Date.parse('2026-11-18T12:00:00.000Z')
-  const finding = (id: string, severity: 'high' | 'medium' | 'low', status: 'new' | 'investigating' | 'resolved' = 'new', timestamp = '2026-11-18T10:00:00.000Z') => ({ id, name: `Finding ${id}`, severity, status, timestamp })
+  const finding = (id: string, severity: 'high' | 'medium' | 'low', status: 'new' | 'investigating' | 'resolved' = 'new', timestamp = '2026-11-18T10:00:00.000Z') => ({ id, ruleId: 'VC-001', name: `Finding ${id}`, severity, status, timestamp })
   const calm: BriefInput = { findings: [], moreOpen: false, sitesDown: [], devicesWaiting: [], loading: [], failed: [], quietApps: [], outdated: false, eventsToday: 12, latestEventAt: '2026-11-18T11:59:00.000Z', storage: { percent: 40, refusedAt: null }, now }
   assert.match(writeBrief(calm).title, /^Nothing needs you today\.$/)
   assert.equal(writeBrief(calm).action, null)
@@ -186,6 +186,14 @@ test('the headline puts the most serious thing first and never claims calm it ha
   assert.equal(writeBrief({ ...calm, sitesDown: ['shop.example.test'] }).title, 'One thing needs you today.')
   assert.equal(writeBrief({ ...calm, devicesWaiting: ['FIN-MBP-11'] }).action?.open, 'devices')
   assert.equal(writeBrief({ ...calm, findings: [finding('a', 'medium')] }).title, 'Nothing urgent right now.')
+
+  const guessed = { ...finding('guessed', 'medium'), ruleId: 'VC-009', name: 'Sign-in worked after repeated failures' }
+  const alone = writeBrief({ ...calm, findings: [finding('newer', 'medium', 'new', '2026-11-18T11:00:00.000Z'), guessed] })
+  assert.deepEqual([alone.title, alone.action?.id], ['One thing needs you today.', 'guessed'], 'a password that may have been guessed never waits')
+  assert.equal(alone.detail, 'Start with “Sign-in worked after repeated failures”. One more finding can wait.')
+  assert.equal(writeBrief({ ...calm, findings: [guessed, finding('a', 'high')] }).action?.id, 'a')
+  assert.match(writeBrief({ ...calm, findings: [finding('a', 'high'), finding('b', 'low'), finding('c', 'low')] }).detail, /Two more findings can wait\.$/)
+  assert.doesNotMatch(writeBrief({ ...calm, findings: [finding('a', 'high'), finding('b', 'low')], moreOpen: true }).detail, /can wait/, 'not said about findings that were not loaded')
 
   for (const [name, unsure] of Object.entries<Partial<BriefInput>>({
     failed: { failed: ['websites'] }, loading: { loading: ['devices'] }, uncounted: { eventsToday: null }, silent: { eventsToday: 0 }, empty: { latestEventAt: null, eventsToday: 0 },

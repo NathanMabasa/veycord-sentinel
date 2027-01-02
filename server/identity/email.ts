@@ -105,12 +105,12 @@ export function createVerificationMailer(config: IdentityConfig, fetcher: typeof
         { heading: message.subject, preview: message.lines[0], paragraphs: [message.summary], facts: message.facts, host: message.host, tone: message.tone, action: { label: 'Open your workspace', url: workspaceUrl }, reason },
         'Uptime alert delivery failed')
     },
-    async sendFindingAlert(email: string, { subject, preview, heading, paragraphs, facts, note, text, page }: FindingMessage) {
-      const url = new URL(`/workspace#${page ?? 'findings'}`, config.origin).toString()
+    async sendFindingAlert(email: string, { subject, preview, heading, paragraphs, facts, note, text, page, tone = 'warning' }: FindingMessage) {
+      const url = new URL(page === 'overview' ? '/workspace' : `/workspace#${page ?? 'findings'}`, config.origin).toString()
       const label = page ? 'Open your workspace' : 'Open your findings'
       const reason = 'You get this because you are an administrator of a Veycord Sentinel workspace. An administrator can change these emails in Settings.'
       await deliver(email, subject, `${text}\n\n${label}: ${url}\n\n${reason}`,
-        { heading, preview, paragraphs, facts, note, tone: 'warning', action: { label, url }, reason },
+        { heading, preview, paragraphs, facts, note, tone, action: { label, url }, reason },
         'Finding alert delivery failed')
     },
   }

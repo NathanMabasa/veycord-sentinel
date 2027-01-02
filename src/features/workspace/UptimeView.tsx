@@ -6,7 +6,8 @@ import './uptime.css'
 
 const SETUP = 'https://github.com/NathanMabasa/veycord-sentinel/blob/main/docs/UPTIME.md'
 
-function status(monitor: Monitor, now: number): [string, string] {
+function status(monitor: Monitor, now: number, on: boolean): [string, string] {
+  if (!on) return ['Checks are off', 'is-new']
   if (isStale(monitor, now)) return ['Not checked', 'is-warn']
   return { waiting: ['First check soon', 'is-new'], up: ['Up', 'is-ok'], failing: ['Checking again', 'is-warn'], down: ['Down', 'is-down'] }[monitor.state] as [string, string]
 }
@@ -76,8 +77,8 @@ function History({ monitor, now }: { monitor: Monitor; now: number }) {
   </div>
 }
 
-function Website({ monitor, now, onRemove }: { monitor: Monitor; now: number; onRemove?: () => void }) {
-  const [label, tone] = status(monitor, now)
+function Website({ monitor, now, on, onRemove }: { monitor: Monitor; now: number; on: boolean; onRemove?: () => void }) {
+  const [label, tone] = status(monitor, now, on)
   const left = monitor.certificateExpiresAt ? daysLeft(monitor.certificateExpiresAt, now) : null
   return <li className="uptime-site">
     <div className="uptime-site__name"><strong>{shortAddress(monitor)}</strong>
@@ -106,7 +107,7 @@ export default function UptimeView({ uptime, role, workspaceId }: { uptime: Upti
     {data && !data.enabled && <section className="devices-panel is-padded"><h2>Website checks are off</h2><p>{monitors.length ? 'The websites below are not being checked. ' : ''}The person who runs this installation can switch checks on. They run in a separate, locked-down program on the server.</p><div className="devices-tools"><a className="devices-button" href={SETUP} target="_blank" rel="noreferrer">Read the setup guide</a></div></section>}
     {data?.enabled && !monitors.length && <section className="devices-panel is-padded"><h2>No websites yet</h2><p>{admin ? 'Add the address of a website you run. The first check happens straight away.' : 'An administrator can add the websites you run.'}</p>{add && <div className="devices-tools">{add}</div>}</section>}
     {data?.enabled && monitors.filter(monitor => monitor.state === 'down').map(monitor => <Down key={monitor.id} monitor={monitor} alerts={data.alerts} now={now} />)}
-    {monitors.length > 0 && <section className="devices-panel" aria-label="Websites"><ul className="uptime-list">{monitors.map(monitor => <Website key={monitor.id} monitor={monitor} now={now} onRemove={admin ? () => setRemoving(monitor) : undefined} />)}</ul>
+    {monitors.length > 0 && <section className="devices-panel" aria-label="Websites"><ul className="uptime-list">{monitors.map(monitor => <Website key={monitor.id} monitor={monitor} now={now} on={Boolean(data?.enabled)} onRemove={admin ? () => setRemoving(monitor) : undefined} />)}</ul>
       <div className="devices-panel-foot"><span>Last 30 days. Red is an outage, dark is not checked.</span></div></section>}
     {past.length > 0 && <section className="devices-panel" aria-labelledby="uptime-past"><div className="devices-panel-head"><h2 id="uptime-past">Past outages</h2></div>
       <ul className="uptime-past">{past.map(({ monitor, outage }) => <li key={`${monitor.id}-${outage.startedAt}`}><time dateTime={outage.startedAt}>{moment(outage.startedAt, now)}</time><strong>{shortAddress(monitor)}</strong><span>{duration(outage.startedAt, Date.parse(outage.endedAt!))}</span><p>{why(outage)}</p></li>)}</ul></section>}

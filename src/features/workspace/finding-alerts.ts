@@ -3,13 +3,14 @@ import { scope, send } from './devices'
 
 export type EmailLevel = 'medium' | 'high' | 'off'
 export type FindingAlert = { id: string; ruleId: string; name: string; severity: 'high' | 'medium'; source: string; firstSeenAt: string; lastSeenAt: string; count: number; unread: boolean; emailedAt: string | null; emailCount: number }
-export type FindingAlertData = { emailAlerts: boolean; level: EmailLevel; alerts: FindingAlert[]; unread: number }
+export type FindingAlertData = { emailAlerts: boolean; level: EmailLevel; weekly: boolean; alerts: FindingAlert[]; unread: number }
 export type FindingAlerts = { data: FindingAlertData | null; refresh: () => Promise<void> }
 
 const API = '/api/workspace/v1/finding-alerts'
 const json = (workspaceId: string) => ({ ...scope(workspaceId), 'Content-Type': 'application/json' })
 export const readAlerts = (workspaceId: string) => send<FindingAlertData>(API, { headers: scope(workspaceId) }, 'This setting could not be loaded.')
 export const saveEmailLevel = (workspaceId: string, level: EmailLevel) => send<{ level: EmailLevel }>(API, { method: 'PATCH', headers: json(workspaceId), body: JSON.stringify({ level }) }, 'This setting could not be saved.')
+export const saveWeekly = (workspaceId: string, weekly: boolean) => send<{ weekly: boolean }>(API, { method: 'PATCH', headers: json(workspaceId), body: JSON.stringify({ weekly }) }, 'This setting could not be saved.')
 export const markFindingsRead = (workspaceId: string, until: string) => send<{ read: boolean }>(`${API}/read`, { method: 'POST', headers: json(workspaceId), body: JSON.stringify({ until }) }, 'Alerts could not be marked as read.')
 
 /** Asks again when `changed` does, and every minute in case the live connection is down. */

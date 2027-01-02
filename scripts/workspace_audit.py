@@ -61,7 +61,7 @@ class Server:
     def __init__(self, day='busy'):
         self.hold, self.held, self.colleague, self.unloaded = False, [], None, 0
         self.day, self.queries, self.broken, self.signed_out = day, [], set(), False
-        self.stored, self.work, self.waiting, self.alerts, self.level = 0, 0, [], [], 'medium'
+        self.stored, self.work, self.waiting, self.alerts, self.level, self.weekly = 0, 0, [], [], 'medium', True
         busy = day == 'busy'
         self.findings = [finding(3, 'VC-WEB-004', 'Many refused requests', 'low', 'www.example.test', 'website', '12 refused requests in ten minutes.', technique='T1078', hours=9),
                          finding(1, 'VC-008', 'Repeated failed sign-ins', 'high', 'shop.example.test', 'online-shop', '14 failed sign-ins for one account in 6 minutes, then one that worked.', minutes=40),
@@ -107,8 +107,9 @@ class Server:
             next(item for item in self.keys if item['id'] == path.split('/')[2])['revokedAt'] = ago()
             return self.reply(route, {'revoked': True})
         if path == '/finding-alerts' and request.method == 'PATCH':
-            self.level = request.post_data_json['level']
-            return self.reply(route, {'level': self.level})
+            sent = request.post_data_json
+            self.level, self.weekly = sent.get('level', self.level), sent.get('weekly', self.weekly)
+            return self.reply(route, sent)
         if path == '/finding-alerts/read':
             self.alerts = []  # The server sends the newest thirty, so a read one can drop off the list.
             return self.reply(route, {'read': True})
@@ -122,6 +123,8 @@ class Server:
             kind, item_id = path.split('/')[1:3]
             item = next(item for item in (self.findings if kind == 'findings' else self.cases) if item['id'] == item_id)
             item.update({name: value for name, value in request.post_data_json.items() if name != 'version'})
+            if 'assigneeId' in request.post_data_json:
+                item['assigneeName'] = {'person-2': 'Andile Dube'}.get(item['assigneeId'])
             return self.reply(route, item)
         if path == '/cases' and request.method == 'POST':
             self.cases.append({**CASE, 'id': key(81), **request.post_data_json})
@@ -138,7 +141,7 @@ class Server:
                 place = (datetime.fromisoformat(item['timestamp'].replace('Z', '+00:00')) - start) / (end - start)
                 counts[min(23, int(place * 24))] += 1
             return self.reply(route, {'from': query['from'], 'to': query['to'], 'total': sum(counts), 'buckets': [{'timestamp': stamp(start + (end - start) * index / 24), 'count': count} for index, count in enumerate(counts)]})
-        fixed = {'/summary': {'eventCount': 0 if self.day == 'empty' else 21040, 'findingCount': len(self.findings) + self.unloaded, 'openCaseCount': len(self.cases), 'latestEventAt': self.latest, 'storage': {'percent': 42, 'refusedAt': None}}, '/findings': self.findings, '/cases': self.cases, '/audit': self.audit, '/members': [{'id': 'user-1', 'name': 'Thandi Synthetic', 'role': 'admin'}],
+        fixed = {'/summary': {'eventCount': 0 if self.day == 'empty' else 21040, 'findingCount': len(self.findings) + self.unloaded, 'openCaseCount': len(self.cases), 'latestEventAt': self.latest, 'storage': {'percent': 42, 'refusedAt': None}}, '/findings': self.findings, '/cases': self.cases, '/audit': self.audit, '/members': [{'id': 'user-1', 'name': 'Thandi Synthetic', 'role': 'admin'}, {'id': 'person-2', 'name': 'Andile Dube', 'role': 'analyst'}],
             '/rules': [{'id': 'VC-008', 'name': 'Repeated failed sign-ins', 'severity': 'high', 'techniqueId': 'T1110'}, {'id': 'VC-001', 'name': 'Unusual script', 'severity': 'medium', 'techniqueId': 'T1059.001'}, {'id': 'VC-009', 'name': 'New service', 'severity': 'medium', 'techniqueId': 'T1543.003'}],
             '/operations': {'limits': {'maxEvents': 1000000, 'maxEventBytes': 2000000000, 'maxCases': 1000, 'maxAuditEntries': 200000, 'retentionDays': 30}, 'usage': {'eventCount': 21040, 'eventBytes': 9000000, 'caseCount': 1, 'auditCount': 40}, 'retention': {'cutoff': ago(days=30), 'eligibleEvents': 0, 'heldEvents': 0}},
             '/source-health': {'enabled': True, 'windowHours': 24, 'sources': [] if self.day == 'empty' else [{'source': 'online-shop', 'eventsLast24Hours': 0 if self.day == 'silent' else 804, 'lastReceivedAt': None if self.day == 'silent' else self.latest, 'lastEventAt': None if self.day == 'silent' else self.latest, 'credentialStatus': 'active', 'credentialExpiresAt': ago(days=-60)},
@@ -147,7 +150,7 @@ class Server:
             '/analytics': {'from': ago(hours=24), 'to': ago(), 'buckets': [{'timestamp': ago(hours=24 - hour), 'count': count} for hour, count in enumerate(self.hours)], 'findingTimes': [{'timestamp': item['timestamp'], 'severity': item['severity'], 'count': 1} for item in self.findings], 'sources': [{'source': 'online-shop', 'count': 804}, {'source': 'office-login', 'count': 169}] if sum(self.hours) else [], 'severities': []},
             '/attack-origins': {'windowDays': 7, 'lookupConfigured': True, 'signInScope': 'workspace', 'countries': [{'country': 'NL', 'sourceEvents': 14, 'signInFailures': 22}, {'country': 'BR', 'sourceEvents': 9, 'signInFailures': 0}], 'other': {'sourceEvents': 2, 'signInFailures': 0, 'countries': 1}, 'unknown': {'sourceEvents': 0, 'signInFailures': 0}},
             '/endpoints': {'enabled': True, 'endpoints': self.devices}, '/uptime': {'enabled': True, 'emailAlerts': True, 'monitors': self.monitors, 'alerts': [], 'unread': 0},
-            '/detection-settings': {'failedSignInThreshold': 5}, '/finding-alerts': {'emailAlerts': True, 'level': self.level, 'alerts': self.alerts, 'unread': sum(item['unread'] for item in self.alerts)},
+            '/detection-settings': {'failedSignInThreshold': 5}, '/finding-alerts': {'emailAlerts': True, 'level': self.level, 'weekly': self.weekly, 'alerts': self.alerts, 'unread': sum(item['unread'] for item in self.alerts)},
             '/ai': {'connected': True, 'enabled': True, 'limits': {'person': 25, 'workspace': 50}, 'today': {'person': 0, 'workspace': 0}, 'week': {'requests': 0, 'hidden': 0, 'removed': 0, 'answers': 0, 'falseEvidence': 0, 'unsafe': 0}, 'recent': []}}
         if path in fixed:
             return self.reply(route, fixed[path], page={'nextCursor': None})
@@ -264,12 +267,21 @@ with sync_playwright() as play:
         check('choosing a value searches for it', page.get_by_role('combobox', name='Search events').input_value() == '203.0.113.9' and page.get_by_role('dialog').count() == 0)
         inspect(page, 'search', width)
         go(page, 'Cases')
-        page.get_by_role('button', name='Open Review: Repeated failed sign-ins').click()
+        page.get_by_role('button', name='View Review: Repeated failed sign-ins').click()
         page.get_by_label('Investigation notes').fill('It was not them.')
         expect(page.get_by_text('Not saved yet.')).to_be_visible()
         page.get_by_role('button', name='Save notes').click()
         expect(page.get_by_text('Case notes saved.')).to_be_visible()
+        person = page.get_by_label('Assigned to')
+        expect(person.get_by_role('option', name='Andile Dube')).to_be_attached()
+        page.get_by_label('Investigation notes').fill('Half a sentence')
+        person.select_option('person-2')
+        expect(page.get_by_text('Assigned to Andile Dube.')).to_be_visible()
+        page.get_by_label('Outcome').select_option('benign')
+        expect(page.get_by_text('Outcome saved: harmless.')).to_be_visible()
+        check('assigning a case keeps the notes someone is writing', page.get_by_label('Investigation notes').input_value() == 'Half a sentence' and server.cases[0]['note'] == 'It was not them.')
         inspect(page, 'case', width, full=False)
+        page.get_by_label('Investigation notes').fill('It was not them.')
         close(page)
         inspect(page, 'cases', width)
         go(page, 'Uptime')
@@ -346,7 +358,7 @@ with sync_playwright() as play:
     # Leaving through a link asks first while a note is unsaved.
     context, page = visit(browser, Server())
     go(page, 'Cases')
-    page.get_by_role('button', name='Open Review: Repeated failed sign-ins').click()
+    page.get_by_role('button', name='View Review: Repeated failed sign-ins').click()
     page.get_by_label('Investigation notes').press_sequentially('Not saved')
     asked = []
     page.once('dialog', lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
@@ -360,7 +372,7 @@ with sync_playwright() as play:
     page.goto(BASE + '/no-such-page')
     page.get_by_role('link', name='Open your workspace').click()
     go(page, 'Cases')
-    page.get_by_role('button', name='Open Review: Repeated failed sign-ins').click()
+    page.get_by_role('button', name='View Review: Repeated failed sign-ins').click()
     page.get_by_label('Investigation notes').press_sequentially('Not saved')
     page.go_back()
     expect(page.get_by_role('heading', level=1, name='Dashboard', exact=True)).to_be_visible()
@@ -370,7 +382,7 @@ with sync_playwright() as play:
     page.wait_for_timeout(300)
     check(f'Back asks before a note is lost: {asked}', asked == ['Leave without saving your case notes?'] and page.url.endswith('/workspace'))
     go(page, 'Cases')
-    page.get_by_role('button', name='Open Review: Repeated failed sign-ins').click()
+    page.get_by_role('button', name='View Review: Repeated failed sign-ins').click()
     check('staying keeps the note', 'Not saved' in page.get_by_label('Investigation notes').input_value())
     page.once('dialog', lambda dialog: dialog.accept())
     page.go_back(); page.go_back()
@@ -406,7 +418,7 @@ with sync_playwright() as play:
 
     # Two people on one case: nothing is overwritten without being shown first.
     go(page, 'Cases')
-    page.get_by_role('button', name='Open Review: Repeated failed sign-ins').click()
+    page.get_by_role('button', name='View Review: Repeated failed sign-ins').click()
     page.get_by_label('Investigation notes').fill('Mine.')
     server.colleague = {'note': 'Written by a colleague.'}
     page.get_by_role('button', name='Save notes').click()
@@ -503,6 +515,9 @@ with sync_playwright() as play:
             page.get_by_label('Email administrators about findings').select_option('high')
             expect(page.get_by_text('Saved.')).to_be_visible()
             check('the email setting is saved', server.level == 'high')
+            weekly = page.get_by_role('switch', name='Weekly summary for administrators'); weekly.click()
+            expect(weekly).to_have_attribute('aria-checked', 'false')
+            check('the weekly summary can be turned off by itself', server.weekly is False and server.level == 'high')
             inspect(page, 'settings-alerts', width)
             page.get_by_role('switch', name='Live updates').click()
             server.findings.insert(0, finding(6, 'VC-005', 'Unapproved scheduled task creation', 'medium', 'db-01.example.test', 'accounts-server', 'A task was created.', minutes=1))
@@ -523,7 +538,7 @@ with sync_playwright() as play:
     page.get_by_label('Investigation notes').fill('Half a sentence')
     server.cases = [{**CASE, 'id': key(82), 'title': 'A newer case'}]
     server.news(work=1)
-    expect(page.get_by_role('button', name='Open A newer case')).to_be_visible(timeout=30000)
+    expect(page.get_by_role('button', name='View A newer case')).to_be_visible(timeout=30000)
     check('news never takes away a note someone is writing', page.get_by_label('Investigation notes').input_value() == 'Half a sentence')
     context.close()
     server = Server()

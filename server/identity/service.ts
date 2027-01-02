@@ -15,9 +15,11 @@ import { finishAuthenticatorChange, replaceRecoveryCodes, startAuthenticatorChan
 import { isLeakedPassword } from './leaked-password.js'
 import type { CountryOf } from '../geo/country-lookup.js'
 import { parseBugReport } from './bug-report.js'
-import type { FindingEmail, UptimeEmail } from '../data-model.js'
+import type { FindingEmail, UptimeEmail, WeeklyEmail } from '../data-model.js'
 import { findingMessage, type FindingMessage } from '../finding-alerts.js'
+import { weeklyMessage } from '../weekly-email.js'
 import { uptimeMessage } from '../uptime/message.js'
+import { reportTrouble } from '../uptime/schedule.js'
 import { isEmail, isPlainEmail, ValidationError } from '../private-validation.js'
 import { BodyLimitError, BodyTimeoutError, readBoundedJson } from '../receiver-guard.js'
 
@@ -516,7 +518,7 @@ export async function createIdentityService(config: IdentityConfig, options: { c
       // Opaque cookies handle sessions. Never send the raw library token to the browser JSON client.
       delete data.token; delete data.session; delete data.user
       return new Response(JSON.stringify(data),{status:result.status,headers:responseHeaders})
-    } catch {return identityError(503,'AUTH_UNAVAILABLE','Authentication is temporarily unavailable. Contact your operator.')}
+    } catch {reportTrouble('identity.request_failed');return identityError(503,'AUTH_UNAVAILABLE','Authentication is temporarily unavailable. Contact your operator.')}
   }
   async function authorizeMember(request: Request) {
     const url = new URL(request.url)
@@ -660,6 +662,11 @@ export async function createIdentityService(config: IdentityConfig, options: { c
   async function emailFindingMessage(workspaceId: string, message: FindingMessage): Promise<{ sent: number; failed: number }> {
     return mailer ? emailAdministrators(workspaceId, email => mailer.sendFindingAlert(email, message)) : { sent: 0, failed: 0 }
   }
+  /** Names the workspace, because one person can be an administrator of several. */
+  async function sendWeeklyEmail(summary: WeeklyEmail): Promise<{ sent: number; failed: number }> {
+    const name = (await pool.query<{ name: string }>('SELECT name FROM sentinel_identity.workspace_directory WHERE workspace_id=$1', [summary.workspaceId])).rows[0]?.name
+    return emailFindingMessage(summary.workspaceId, weeklyMessage(summary, name ?? 'your workspace'))
+  }
   /** Each person gets a second try, because an alert counts as sent once anyone received it. */
   async function emailAdministrators(workspaceId: string, deliver: (email: string) => Promise<void>): Promise<{ sent: number; failed: number }> {
     const people = (await pool.query<{ email: string }>(`SELECT u.email FROM sentinel_identity.memberships m JOIN sentinel_identity."user" u ON u.id=m.user_id
@@ -670,5 +677,5 @@ export async function createIdentityService(config: IdentityConfig, options: { c
     const sent = results.filter(result => result.status === 'fulfilled').length
     return { sent, failed: results.length - sent }
   }
-  return {handle,sendUptimeAlert,sendFindingAlert,emailFindingMessage,authorize,authorizeMember,issueInvitation,listTeam,cancelInvitation,changeMember,authorizeFreshWorkspaceAdmin,submitBugReport,listBugReports,authFailureOrigins,close:()=>pool.end()}
+  return {handle,sendUptimeAlert,sendFindingAlert,sendWeeklyEmail,emailFindingMessage,authorize,authorizeMember,issueInvitation,listTeam,cancelInvitation,changeMember,authorizeFreshWorkspaceAdmin,submitBugReport,listBugReports,authFailureOrigins,close:()=>pool.end()}
 }

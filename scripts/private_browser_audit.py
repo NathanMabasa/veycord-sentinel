@@ -230,7 +230,7 @@ try:
         panel.get_by_role('button',name='Open case',exact=True).click()
         expect(page.get_by_role('dialog',name='Synthetic browser investigation')).to_be_visible()
         go(page,'Cases')
-        page.get_by_role('button',name='Open Synthetic browser investigation').click()
+        page.get_by_role('button',name='View Synthetic browser investigation').click()
         page.get_by_label('Investigation notes',exact=True).fill('Synthetic evidence reviewed.')
         with page.expect_response(lambda r:'/v1/cases/' in r.url and r.request.method=='PATCH') as saved:
             page.get_by_role('button',name='Save notes',exact=True).click()
@@ -283,7 +283,7 @@ try:
         expect(page.get_by_role('heading',level=1,name='Dashboard',exact=True)).to_be_visible()
         go(page,'Cases')
         page.get_by_role('group',name='Show cases').get_by_role('button',name='Closed 1').click()
-        page.get_by_role('button',name='Open Synthetic browser investigation').click()
+        page.get_by_role('button',name='View Synthetic browser investigation').click()
         expect(page.get_by_label('Investigation notes',exact=True)).to_have_value('Synthetic evidence reviewed.')
         expect(page.get_by_role('button',name='Reopen case',exact=True)).to_be_visible()
         check('database case survives signing in again',True)

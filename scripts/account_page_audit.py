@@ -114,11 +114,14 @@ with sync_playwright() as p:
     page.keyboard.press('Enter')
     expect(page.get_by_role('img', name='Authenticator setup code', exact=True)).to_be_visible()
     check('authenticator setup reuses the password just entered', state['posts'][-1][0] == '/two-factor/enable' and state['posts'][-1][1]['password'] == PASSWORD)
-    verify = page.get_by_role('button', name='Verify authenticator', exact=True)
-    check('recovery codes must be saved first', verify.is_disabled())
-    page.get_by_label('I have saved these recovery codes privately').check()
-    check('saving the codes unlocks verification', verify.is_enabled())
     page.screenshot(path=str(output / 'authenticator-1440.png'), full_page=True)
+    page.get_by_role('button', name='Next', exact=True).click()
+    onward = page.get_by_role('button', name='Continue', exact=True)
+    check('recovery codes must be saved first', onward.is_disabled())
+    page.get_by_label('I have saved these recovery codes privately').check()
+    onward.click()
+    expect(page.get_by_role('heading', level=1, name='Enter the code. From your authenticator app.', exact=True)).to_be_focused()
+    check('saving the codes unlocks the last part', page.get_by_role('button', name='Finish', exact=True).is_enabled())
     page.context.close()
 
     for width in (1024, 768, 390, 320):

@@ -5,6 +5,7 @@ import { createServer as createHttpsServer } from 'node:https'
 import { readFile } from 'node:fs/promises'
 import { createGateway } from './gateway.js'
 import { isApplicationPage, securityHeaders } from './node-headers.js'
+import { reportTrouble } from './uptime/schedule.js'
 import { assertRuntimeEnvironment } from './runtime-environment.js'
 
 async function main() {
@@ -29,7 +30,7 @@ async function main() {
     const response=await page(c,next)
     return response&&!isApplicationPage(c.req.path)?new Response(response.body,{status:404,headers:response.headers}):response
   })
-  app.onError((_error,c)=>c.json({error:{code:'INTERNAL_ERROR',message:'The request could not be completed'}},500))
+  app.onError((_error,c)=>{reportTrouble('server.request_failed');return c.json({error:{code:'INTERNAL_ERROR',message:'The request could not be completed'}},500)})
   const listening = () => { process.stdout.write(`Veycord Sentinel is listening on ${tlsCertificatePath ? 'https' : 'http'}://${hostname}:${port}\n`) }
   const server = tlsCertificatePath && tlsPrivateKeyPath
     ? serve({fetch:app.fetch,hostname,port,createServer:createHttpsServer,serverOptions:{cert:await readFile(tlsCertificatePath),key:await readFile(tlsPrivateKeyPath)}},listening)
