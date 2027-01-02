@@ -123,6 +123,8 @@ class Server:
             kind, item_id = path.split('/')[1:3]
             item = next(item for item in (self.findings if kind == 'findings' else self.cases) if item['id'] == item_id)
             item.update({name: value for name, value in request.post_data_json.items() if name != 'version'})
+            if 'assigneeId' in request.post_data_json:
+                item['assigneeName'] = {'person-2': 'Andile Dube'}.get(item['assigneeId'])
             return self.reply(route, item)
         if path == '/cases' and request.method == 'POST':
             self.cases.append({**CASE, 'id': key(81), **request.post_data_json})
@@ -265,12 +267,21 @@ with sync_playwright() as play:
         check('choosing a value searches for it', page.get_by_role('combobox', name='Search events').input_value() == '203.0.113.9' and page.get_by_role('dialog').count() == 0)
         inspect(page, 'search', width)
         go(page, 'Cases')
-        page.get_by_role('button', name='Open Review: Repeated failed sign-ins').click()
+        page.get_by_role('button', name='View Review: Repeated failed sign-ins').click()
         page.get_by_label('Investigation notes').fill('It was not them.')
         expect(page.get_by_text('Not saved yet.')).to_be_visible()
         page.get_by_role('button', name='Save notes').click()
         expect(page.get_by_text('Case notes saved.')).to_be_visible()
+        person = page.get_by_label('Assigned to')
+        expect(person.get_by_role('option', name='Andile Dube')).to_be_attached()
+        page.get_by_label('Investigation notes').fill('Half a sentence')
+        person.select_option('person-2')
+        expect(page.get_by_text('Assigned to Andile Dube.')).to_be_visible()
+        page.get_by_label('Outcome').select_option('benign')
+        expect(page.get_by_text('Outcome saved: harmless.')).to_be_visible()
+        check('assigning a case keeps the notes someone is writing', page.get_by_label('Investigation notes').input_value() == 'Half a sentence' and server.cases[0]['note'] == 'It was not them.')
         inspect(page, 'case', width, full=False)
+        page.get_by_label('Investigation notes').fill('It was not them.')
         close(page)
         inspect(page, 'cases', width)
         go(page, 'Uptime')
@@ -347,7 +358,7 @@ with sync_playwright() as play:
     # Leaving through a link asks first while a note is unsaved.
     context, page = visit(browser, Server())
     go(page, 'Cases')
-    page.get_by_role('button', name='Open Review: Repeated failed sign-ins').click()
+    page.get_by_role('button', name='View Review: Repeated failed sign-ins').click()
     page.get_by_label('Investigation notes').press_sequentially('Not saved')
     asked = []
     page.once('dialog', lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
@@ -361,7 +372,7 @@ with sync_playwright() as play:
     page.goto(BASE + '/no-such-page')
     page.get_by_role('link', name='Open your workspace').click()
     go(page, 'Cases')
-    page.get_by_role('button', name='Open Review: Repeated failed sign-ins').click()
+    page.get_by_role('button', name='View Review: Repeated failed sign-ins').click()
     page.get_by_label('Investigation notes').press_sequentially('Not saved')
     page.go_back()
     expect(page.get_by_role('heading', level=1, name='Dashboard', exact=True)).to_be_visible()
@@ -371,7 +382,7 @@ with sync_playwright() as play:
     page.wait_for_timeout(300)
     check(f'Back asks before a note is lost: {asked}', asked == ['Leave without saving your case notes?'] and page.url.endswith('/workspace'))
     go(page, 'Cases')
-    page.get_by_role('button', name='Open Review: Repeated failed sign-ins').click()
+    page.get_by_role('button', name='View Review: Repeated failed sign-ins').click()
     check('staying keeps the note', 'Not saved' in page.get_by_label('Investigation notes').input_value())
     page.once('dialog', lambda dialog: dialog.accept())
     page.go_back(); page.go_back()
@@ -407,7 +418,7 @@ with sync_playwright() as play:
 
     # Two people on one case: nothing is overwritten without being shown first.
     go(page, 'Cases')
-    page.get_by_role('button', name='Open Review: Repeated failed sign-ins').click()
+    page.get_by_role('button', name='View Review: Repeated failed sign-ins').click()
     page.get_by_label('Investigation notes').fill('Mine.')
     server.colleague = {'note': 'Written by a colleague.'}
     page.get_by_role('button', name='Save notes').click()
@@ -527,7 +538,7 @@ with sync_playwright() as play:
     page.get_by_label('Investigation notes').fill('Half a sentence')
     server.cases = [{**CASE, 'id': key(82), 'title': 'A newer case'}]
     server.news(work=1)
-    expect(page.get_by_role('button', name='Open A newer case')).to_be_visible(timeout=30000)
+    expect(page.get_by_role('button', name='View A newer case')).to_be_visible(timeout=30000)
     check('news never takes away a note someone is writing', page.get_by_label('Investigation notes').input_value() == 'Half a sentence')
     context.close()
     server = Server()

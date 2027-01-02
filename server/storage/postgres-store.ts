@@ -1105,7 +1105,7 @@ export class PostgresStore implements DataStore, EndpointStore, UptimeStore, Upt
         `UPDATE cases SET note = COALESCE($3, note), status = COALESCE($4, status), disposition=COALESCE($5,disposition),
              assignee_id=CASE WHEN $6::boolean THEN $7::text ELSE assignee_id END, version=version+1, updated_at=now()
           WHERE workspace_id = $1 AND id = $2 AND version=$8
-         RETURNING id, title, note, status, finding_id, disposition, assignee_id, version, created_at, updated_at`,
+         RETURNING id, title, note, status, finding_id, disposition, assignee_id, ${this.identityEnabled ? '(SELECT u.name FROM sentinel_identity."user" u WHERE u.id=assignee_id)' : 'NULL::text'} assignee_name, version, created_at, updated_at`,
         [this.workspaceId, id, patch.note ?? null, patch.status ?? null, patch.disposition ?? null, patch.assigneeId !== undefined, patch.assigneeId ?? null, patch.version],
       )
       if (!result.rows[0]) {

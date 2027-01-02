@@ -196,6 +196,8 @@ p.wk-watch__all { color: var(--wk-muted); }
 .wk-fields > div { display: grid; grid-template-columns: minmax(90px, 130px) minmax(0, 1fr); gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--wk-line); }
 .wk-fields dt { color: var(--wk-muted); overflow-wrap: anywhere; }
 .wk-fields dd { margin: 0; color: #e3e9f1; overflow-wrap: anywhere; }
+.wk-fields select { width: 100%; min-height: 40px; padding: 6px 10px; border: 1px solid #354355; border-radius: 9px; background: #080d14; color: #f1f4f8; font: inherit; }
+.wk-fields div:has(select) { align-items: center; }
 
 @media (min-width: 1180px) {
   .wk-split.has-panel { grid-template-columns: minmax(0, 1fr) minmax(380px, 440px); align-items: start; }

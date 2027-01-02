@@ -3,7 +3,7 @@ import { forgetSession } from "./features/account/session";
 import { LoadingShapes } from "./features/workspace/WorkspaceLoading";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import CasesView, { type CaseDrafts } from "./features/workspace/CasesView";
+import CasesView, { OUTCOMES, type CaseChange, type CaseDrafts } from "./features/workspace/CasesView";
 import type { DeviceList } from "./features/workspace/devices";
 import EventsView, { type EventRange, type Filters } from "./features/workspace/EventsView";
 import FindingsView from "./features/workspace/FindingsView";
@@ -14,6 +14,7 @@ import { Link, useLocation } from "react-router-dom";
 import { Check, CircleAlert, Database, Plus, RefreshCw, X } from "lucide-react";
 import type {
   StoredCase,
+  WorkspaceMember,
   EventCounts,
   StoredEvent,
   StoredFinding,
@@ -607,7 +608,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
     }
   }
 
-  async function updateCase(item: StoredCase, status = item.status) {
+  async function updateCase(item: StoredCase, status = item.status, change?: CaseChange) {
     if (sessionEnded) return;
     cancelRequest();
     const controller = new AbortController();
@@ -621,20 +622,21 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
         controller.signal,
         {
           method: "PATCH",
-          body: JSON.stringify({ note: caseDrafts[item.id]?.note ?? item.note, status, version: item.version }),
+          body: JSON.stringify(change ? { ...change, version: item.version } : { note: caseDrafts[item.id]?.note ?? item.note, status, version: item.version }),
         },
       );
       if (sequenceRef.current !== sequence) return;
       const updated = result.data;
       setCases((items) => items.map((current) => (current.id === updated.id ? updated : current)));
-      setCaseDrafts(({ [updated.id]: _saved, ...others }) => others);
+      // Notes that are still being written stay, because only the name or the outcome was saved.
+      if (!change) setCaseDrafts(({ [updated.id]: _saved, ...others }) => others);
       if (item.status !== updated.status) {
         setSummary((current) => current ? {
           ...current,
           openCaseCount: Math.max(0, current.openCaseCount + (updated.status === "open" ? 1 : -1)),
         } : current);
       }
-      setNotice(status === item.status ? "Case notes saved." : `Case ${status}.`);
+      setNotice(change ? ("disposition" in change ? `Outcome saved: ${OUTCOMES[updated.disposition].toLowerCase()}.` : updated.assigneeName ? `Assigned to ${updated.assigneeName}.` : "Assigned to nobody.") : status === item.status ? "Case notes saved." : `Case ${status}.`);
       void refreshOperationsAndAudit();
     } catch (caught) {
       if (!controller.signal.aborted && sequenceRef.current === sequence) {
@@ -737,7 +739,7 @@ export default function PrivateWorkspace({ sessionAccess, view, active, onNaviga
             onTriage={(finding, status) => void triageFinding(finding, status)} onCreateCase={(finding) => { setCaseFinding(finding); setCaseTitle(`Review: ${finding.name}`); setCaseNote(""); }} caseId={cases.find((item) => item.findingId === selectedFinding?.id)?.id ?? null} onOpenCase={(id) => { setCaseId(id); onNavigate("cases"); }} onExplain={onExplain} onSearch={(host) => { if (!saving) showEvents({ q: host.slice(0, 120) }); }} />}
 
           {view === "cases" && <CasesView cases={cases} findings={findings} drafts={caseDrafts} onNote={(id, note) => setCaseDrafts((drafts) => ({ ...drafts, [id]: { note, from: drafts[id]?.from ?? cases.find((item) => item.id === id)?.note ?? "" } }))} selected={selectedCase} onSelect={setCaseId} saving={pending === `case:${caseId}`} busy={pending !== null} canWrite={canWrite} status={message}
-            onSave={(item, status) => void updateCase(item, status)} onExplain={onExplain} onFinding={openFinding} />}
+            onSave={(item, status) => void updateCase(item, status)} onChange={(item, change) => void updateCase(item, item.status, change)} loadMembers={async () => (await requestJson<ApiData<WorkspaceMember[]>>("/members", new AbortController().signal)).data} onExplain={onExplain} onFinding={openFinding} />}
 
           {view === "operations" && administrator && <section className="private-workspace__section private-workspace__operations" aria-labelledby="private-operations-title">
             <div className="private-workspace__section-heading">

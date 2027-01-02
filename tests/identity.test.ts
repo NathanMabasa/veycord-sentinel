@@ -786,6 +786,16 @@ test('private identity integration: MFA, recovery, revocation, roles, expiry and
         assert.equal(update.status,role==='viewer'?403:200)
         if(role!=='viewer')version=((await update.json()) as {data:{version:number}}).data.version
       }
+      const change=async(role:string,body:object)=>{const answer=await users[role].client.request('/api/workspace/v1/cases/'+id,{...body,version},{},'PATCH');const item=(await answer.json() as {data?:{version:number;assigneeName:string|null;disposition:string}}).data;if(item)version=item.version;return {status:answer.status,name:item?.assigneeName,outcome:item?.disposition}}
+      const name=(await admin.query('SELECT name FROM sentinel_identity."user" WHERE id=$1',[users.analyst.id])).rows[0].name
+      assert.deepEqual(await change('admin',{assigneeId:users.analyst.id}),{status:200,name,outcome:'undetermined'})
+      assert.deepEqual(await change('analyst',{note:'Written later'}),{status:200,name,outcome:'undetermined'},'saving notes does not make the screen forget who has the case')
+      assert.deepEqual(await change('analyst',{disposition:'benign'}),{status:200,name,outcome:'benign'})
+      assert.equal((await change('viewer',{assigneeId:null})).status,403)
+      const outsider=randomUUID();await admin.query('INSERT INTO sentinel_identity."user"(id,name,email,"emailVerified") VALUES ($1,$2,$3,true)',[outsider,'Outsider',`${outsider}@example.test`])
+      assert.equal((await change('admin',{assigneeId:outsider})).status,404,'only someone in this workspace can get a case')
+      await admin.query('DELETE FROM sentinel_identity."user" WHERE id=$1',[outsider])
+      assert.deepEqual(await change('admin',{assigneeId:null}),{status:200,name:null,outcome:'benign'})
     })
     await t.test('encoded admin-only routes cannot bypass role checks',async()=>{
       for(const role of ['analyst','viewer'])for(const path of ['/%61udit','/%6fperations'])assert.equal((await users[role].client.request('/api/workspace/v1'+path)).status,400)

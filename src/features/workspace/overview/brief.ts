@@ -2,7 +2,7 @@ import type { StoredFinding, StoreSummary } from '../../../../server/data-model'
 import { inSentence, when } from '../when'
 
 export type BriefInput = {
-  findings: Pick<StoredFinding, 'id' | 'name' | 'severity' | 'status' | 'timestamp'>[]
+  findings: Pick<StoredFinding, 'id' | 'ruleId' | 'name' | 'severity' | 'status' | 'timestamp'>[]
   /** Open findings come first and most serious first, but the list has an end. */
   moreOpen: boolean
   sitesDown: string[]
@@ -27,6 +27,8 @@ export type Brief = {
 
 const WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine']
 const DAY_MS = 86_400_000
+/** A password that may have been guessed means someone could be inside now, so it never waits, whatever its severity. */
+const MAYBE_INSIDE = 'VC-009'
 const RANK = { high: 0, medium: 1, low: 2 } as const
 const join = (items: string[]) => items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : items[0]
 
@@ -37,7 +39,9 @@ export function openFindings<T extends Pick<StoredFinding, 'severity' | 'status'
 
 export function writeBrief(input: BriefInput): Brief {
   const open = openFindings(input.findings)
-  const urgent = open.filter(item => item.severity === 'high')
+  const urgent = open.filter(item => item.severity === 'high' || item.ruleId === MAYBE_INSIDE)
+  const later = open.length - urgent.length
+  const wait = later ? ` ${later === 1 ? 'One more finding' : `${WORDS[later] ?? later} more findings`} can wait.` : ''
   // Events that did not fit were never checked, so this outranks everything the workspace does know about.
   const refused = Boolean(input.storage?.refusedAt && input.now - Date.parse(input.storage.refusedAt) < DAY_MS)
   const things = Number(refused) + urgent.length + input.sitesDown.length + input.devicesWaiting.length
@@ -45,9 +49,9 @@ export function writeBrief(input: BriefInput): Brief {
     const title = `${WORDS[things] ?? things} ${things === 1 ? 'thing needs' : 'things need'} you today.`
     const label = things === 1 ? 'Review it' : 'Review the first one'
     if (refused) return { title, detail: 'Start with storage. In the last 24 hours some events did not fit, so they were not checked.', action: { label: 'See storage', open: 'operations' } }
-    if (urgent[0]) return { title, detail: `Start with “${urgent[0].name}”.`, action: { label, open: 'finding', id: urgent[0].id } }
-    if (input.sitesDown[0]) return { title, detail: `Start with ${input.sitesDown[0]}, which is down.`, action: { label, open: 'uptime' } }
-    return { title, detail: `Start with the device ${input.devicesWaiting[0]}.`, action: { label, open: 'devices' } }
+    if (urgent[0]) return { title, detail: `Start with “${urgent[0].name}”.${wait}`, action: { label, open: 'finding', id: urgent[0].id } }
+    if (input.sitesDown[0]) return { title, detail: `Start with ${input.sitesDown[0]}, which is down.${wait}`, action: { label, open: 'uptime' } }
+    return { title, detail: `Start with the device ${input.devicesWaiting[0]}.${wait}`, action: { label, open: 'devices' } }
   }
   const almostFull = (input.storage?.percent ?? 0) >= 80
   const used = almostFull ? `Your workspace is ${input.storage!.percent}% full.` : ''

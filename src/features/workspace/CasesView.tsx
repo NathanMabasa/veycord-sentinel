@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react'
-import type { StoredCase, StoredFinding } from '../../../server/data-model'
+import { useEffect, useState, type ReactNode } from 'react'
+import type { CaseDisposition, StoredCase, StoredFinding, WorkspaceMember } from '../../../server/data-model'
 import type { Subject } from './ai'
 import SidePanel from './SidePanel'
 import ShortTime from './ShortTime'
@@ -7,9 +7,12 @@ import { fullTime } from './when'
 
 /** Only notes someone has typed in, with the saved text they started from. */
 export type CaseDrafts = Record<string, { note: string; from: string }>
+/** What saving a case can change, apart from its notes. */
+export type CaseChange = { assigneeId: string | null } | { disposition: CaseDisposition }
+export const OUTCOMES: Record<CaseDisposition, string> = { undetermined: 'Not decided', benign: 'Harmless', confirmed: 'Real attack', escalated: 'Passed on' }
 type Show = 'open' | 'closed' | 'all'
 
-export default function CasesView({ cases, findings, drafts, onNote, selected, onSelect, saving, busy, canWrite, status, onSave, onExplain, onFinding }: {
+export default function CasesView({ cases, findings, drafts, onNote, selected, onSelect, saving, busy, canWrite, status, onSave, onChange, loadMembers, onExplain, onFinding }: {
   cases: StoredCase[]
   findings: StoredFinding[]
   drafts: CaseDrafts
@@ -21,10 +24,17 @@ export default function CasesView({ cases, findings, drafts, onNote, selected, o
   canWrite: boolean
   status: ReactNode
   onSave: (item: StoredCase, status?: StoredCase['status']) => void
+  onChange: (item: StoredCase, change: CaseChange) => void
+  loadMembers: () => Promise<WorkspaceMember[]>
   onExplain?: (subject: Subject) => void
   onFinding: (id: string) => void
 }) {
   const [show, setShow] = useState<Show>('open')
+  const [members, setMembers] = useState<WorkspaceMember[]>([])
+  const wanted = Boolean(selected) && canWrite
+  // Without the names a case can still be read, closed and given an outcome.
+  useEffect(() => { if (wanted) void loadMembers().then(setMembers, () => {}) }, [wanted]) // eslint-disable-line react-hooks/exhaustive-deps
+  const people = selected?.assigneeId && !members.some(member => member.id === selected.assigneeId) ? [{ id: selected.assigneeId, name: selected.assigneeName ?? 'Someone who left' }, ...members] : members
   const rows = cases.filter(item => show === 'all' || item.status === show)
   const finding = selected?.findingId ? findings.find(item => item.id === selected.findingId) : undefined
   const draft = selected ? drafts[selected.id] : undefined
@@ -37,7 +47,7 @@ export default function CasesView({ cases, findings, drafts, onNote, selected, o
         <thead><tr><th scope="col">Case</th><th scope="col">Assigned to</th><th scope="col">Status</th><th scope="col">Updated</th><th scope="col"><span className="sr-only">Action</span></th></tr></thead>
         <tbody>{rows.map(item => <tr key={item.id} className={`is-link${selected?.id === item.id ? ' is-selected' : ''}`} onClick={() => onSelect(item.id)}>
           <td className="wk-main"><strong>{item.title}</strong></td><td className="wk-where">{item.assigneeName ?? 'Nobody'}</td><td className="wk-state">{item.status === 'open' ? 'Open' : 'Closed'}</td><td className="wk-time"><ShortTime value={item.updatedAt} /></td>
-          <td className="wk-act"><button type="button" className="wk-link" data-row={item.id} aria-current={selected?.id === item.id || undefined} onClick={event => { event.stopPropagation(); onSelect(item.id) }}>Open <span className="sr-only">{item.title}</span></button></td></tr>)}</tbody></table>
+          <td className="wk-act"><button type="button" className="wk-link" data-row={item.id} aria-current={selected?.id === item.id || undefined} onClick={event => { event.stopPropagation(); onSelect(item.id) }}>View <span className="sr-only">{item.title}</span></button></td></tr>)}</tbody></table>
         : <p className="wk-empty">{cases.length ? `No ${show} cases.` : 'No cases yet. Create one from a finding when you want to keep notes on it.'}</p>}
     </section>
     {selected && <SidePanel rowId={selected.id} title={selected.title} onClose={() => onSelect(null)}>
@@ -56,7 +66,10 @@ export default function CasesView({ cases, findings, drafts, onNote, selected, o
       <h3>Details</h3>
       <dl className="wk-fields">
         <div><dt>Finding</dt><dd>{finding ? <button type="button" className="wk-link" onClick={() => onFinding(finding.id)}>{finding.name}</button> : selected.findingId ?? 'None linked'}</dd></div>
-        <div><dt>Assigned to</dt><dd>{selected.assigneeName ?? 'Nobody'}</dd></div>
+        <div><dt><label htmlFor="case-person">Assigned to</label></dt><dd>{canWrite ? <select id="case-person" value={selected.assigneeId ?? ''} disabled={busy} onChange={event => onChange(selected, { assigneeId: event.target.value || null })}>
+          <option value="">Nobody</option>{people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select> : selected.assigneeName ?? 'Nobody'}</dd></div>
+        <div><dt><label htmlFor="case-outcome">Outcome</label></dt><dd>{canWrite ? <select id="case-outcome" value={selected.disposition} disabled={busy} onChange={event => onChange(selected, { disposition: event.target.value as CaseDisposition })}>
+          {Object.entries(OUTCOMES).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select> : OUTCOMES[selected.disposition]}</dd></div>
         <div><dt>Created</dt><dd>{fullTime(selected.createdAt)}</dd></div>
         <div><dt>Case ID</dt><dd>{selected.id}</dd></div>
       </dl>
